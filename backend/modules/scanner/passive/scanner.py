@@ -1,4 +1,10 @@
+import asyncio
+import hashlib
 import logging
+import time
+from collections import OrderedDict
+
+from core.config import settings
 from core.events.bus import EventBus
 from modules.scanner.base_check import BaseCheck
 from core.storage.finding_events import persist_results
@@ -217,11 +223,30 @@ from modules.scanner.passive.checks.xxe_xlsx_upload import XxeXlsxUploadCheck
 
 logger = logging.getLogger(__name__)
 
+# Both caches are bounded: a long pentest captures hundreds of thousands of
+# responses, and the old unbounded set grew forever (one dedup key per finding)
+# in a process meant to run for a whole engagement.
+MAX_SEEN_FINDINGS = 20_000
+MAX_RESPONSE_FINGERPRINTS = 2_000
+
 
 class PassiveScanner:
     def __init__(self, event_bus: EventBus):
         self.event_bus = event_bus
-        self.seen_findings = set()
+        self.seen_findings: OrderedDict[str, None] = OrderedDict()
+        # Responses already analysed, keyed by a cheap fingerprint (method, URL,
+        # status, relevant request headers and body digest). Browsers repeat
+        # the exact same asset/API response constantly; re-running 212 checks
+        # on each duplicate is pure CPU with no new findings.
+        self._response_fingerprints: OrderedDict[str, None] = OrderedDict()
+        self.stats = {
+            "responses_seen": 0,
+            "responses_analysed": 0,
+            "duplicates_skipped": 0,
+            "checks_run": 0,
+            "checks_failed": 0,
+            "findings_emitted": 0,
+        }
         self.checks: list[BaseCheck] = [
             AlapcaCheck(),
             AuthAccountLockoutCheck(),
@@ -443,11 +468,70 @@ class PassiveScanner:
     def unregister(self):
         self.event_bus.unsubscribe("response.received", self._on_response)
 
+    @staticmethod
+    def _remember(store: OrderedDict, key: str, cap: int) -> None:
+        """Insert *key* into a bounded FIFO cache (oldest evicted first)."""
+        store[key] = None
+        store.move_to_end(key)
+        while len(store) > cap:
+            store.popitem(last=False)
+
+    @staticmethod
+    def _fingerprint(event: dict) -> str:
+        """Cheap identity for a response: method, URL, status, headers, body.
+
+        Request headers are included because authorization/cookie differences
+        legitimately change what the same URL returns; the body digest catches
+        dynamic responses that happen to share status and length.
+        """
+        body = event.get("body") or ""
+        digest = hashlib.blake2b(
+            body.encode("utf-8", errors="replace") if isinstance(body, str) else bytes(body),
+            digest_size=12,
+        ).hexdigest() if body else ""
+        headers = event.get("request_headers") or event.get("headers") or {}
+        header_sig = ";".join(
+            f"{str(k).lower()}={headers[k]}"
+            for k in sorted(headers, key=lambda n: str(n).lower())
+            if str(k).lower() in ("authorization", "cookie", "content-type", "origin")
+        )
+        return "|".join((
+            str(event.get("method", "")),
+            str(event.get("url", "")),
+            str(event.get("status", "")),
+            header_sig,
+            digest,
+        ))
+
+    def _is_duplicate(self, event: dict) -> bool:
+        key = self._fingerprint(event)
+        if key in self._response_fingerprints:
+            # Refresh recency: an endpoint polled every second must not age out
+            # of the cache while genuinely new responses are being seen.
+            self._response_fingerprints.move_to_end(key)
+            return True
+        self._remember(self._response_fingerprints, key, MAX_RESPONSE_FINGERPRINTS)
+        return False
+
     async def _on_response(self, event):
+        if not event:
+            return
+        self.stats["responses_seen"] += 1
+        if self._is_duplicate(event):
+            self.stats["duplicates_skipped"] += 1
+            return
+        self.stats["responses_analysed"] += 1
         for check in self.checks:
+            self.stats["checks_run"] += 1
             try:
-                results = await check.run(event, {})
-                
+                # Per-check timeout: a hung/ReDoS check must not block the
+                # whole passive scanner on one response. Same budget as the
+                # active scanner (SCAN_CHECK_TIMEOUT_SECONDS).
+                results = await asyncio.wait_for(
+                    check.run(event, {}),
+                    timeout=settings.SCAN_CHECK_TIMEOUT_SECONDS,
+                )
+
                 unique_results = []
                 for result in results:
                     if result.triggered:
@@ -461,7 +545,8 @@ class PassiveScanner:
                         )
                         if dedup_key in self.seen_findings:
                             continue
-                        self.seen_findings.add(dedup_key)
+                        self._remember(self.seen_findings, dedup_key, MAX_SEEN_FINDINGS)
+                        self.stats["findings_emitted"] += 1
                         
                         cvss_info = get_cvss_for_cwe(result.cwe) if result.cwe else None
                         if cvss_info:
@@ -479,4 +564,5 @@ class PassiveScanner:
                 if unique_results:
                     await persist_results(self.event_bus, unique_results, event, check.name, source="passive")
             except Exception as e:
+                self.stats["checks_failed"] += 1
                 logger.error("Passive check %s failed: %s", check.name, e)
