@@ -9,14 +9,22 @@ export function Settings() {
   const [mode, setMode] = useState('regular')
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState('')
+  const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
+    let mounted = true
     getAllSettings().then(s => {
+      if (!mounted) return
       setSettings(s)
       setHost(s.proxy.host)
       setPort(s.proxy.port)
       setMode(s.proxy.mode)
-    }).catch(() => {})
+    }).catch((e: any) => {
+      if (!mounted) return
+      // No silent catch: the operator must know settings could not load.
+      setLoadError(e?.response?.data?.detail || e?.message || 'Could not load settings')
+    })
+    return () => { mounted = false }
   }, [])
 
   const handleSave = async () => {
@@ -36,6 +44,12 @@ export function Settings() {
         <Settings2 className="w-6 h-6 text-purple-400" />
         <h1 className="text-xl font-bold text-gray-100">Settings</h1>
       </div>
+
+      {loadError && (
+        <div role="alert" className="p-3 rounded bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+          {loadError}
+        </div>
+      )}
 
       {settings && (
         <div className="bg-gray-900 border border-gray-800 rounded-lg p-5 space-y-4">
