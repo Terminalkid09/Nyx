@@ -10,6 +10,7 @@ Every packet and every protocol frame is buffered (bounded) for the API/UI
 and published on the event bus / pushed to registered callbacks (WebSocket).
 """
 import asyncio
+import inspect
 import logging
 from collections import deque
 from datetime import datetime, timedelta
@@ -336,7 +337,7 @@ class NetworkEngine:
 
         for cb in self._packet_callbacks:
             try:
-                if asyncio.iscoroutinefunction(cb):
+                if inspect.iscoroutinefunction(cb):
                     await cb(pkt)
                 else:
                     cb(pkt)
@@ -382,7 +383,7 @@ class NetworkEngine:
             await self._handle_stream(stream)
             for cb in self._stream_callbacks:
                 try:
-                    if asyncio.iscoroutinefunction(cb):
+                    if inspect.iscoroutinefunction(cb):
                         await cb(stream)
                     else:
                         cb(stream)
@@ -541,7 +542,7 @@ class NetworkEngine:
         self.recent_frames.append(data)
         for cb in self._frame_callbacks:
             try:
-                if asyncio.iscoroutinefunction(cb):
+                if inspect.iscoroutinefunction(cb):
                     await cb(data)
                 else:
                     cb(data)
