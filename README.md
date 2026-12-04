@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/python-3.10-blue?style=flat-square&logo=python&logoColor=white" alt="Python 3.10" />
+  <img src="https://img.shields.io/badge/python-3.12%E2%80%933.15-blue?style=flat-square&logo=python&logoColor=white" alt="Python 3.12-3.15" />
   <img src="https://img.shields.io/badge/react-18-61dafb?style=flat-square&logo=react&logoColor=white" alt="React 18" />
   <img src="https://img.shields.io/badge/electron-43-47848f?style=flat-square&logo=electron&logoColor=white" alt="Electron 43" />
   <img src="https://img.shields.io/badge/Go-1.22-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.22" />
@@ -51,7 +51,7 @@
 | **Auto Exploit** | URL structure analysis + DB findings lookup → smart CWE suggestions with ranking |
 | **Compliance Reports** | OWASP Top 10, PCI-DSS v4.0, GDPR Art. 32, NIS2 Art. 21(2) and ISO/IEC 27001:2022 Annex A reports auto-generated from findings; measures a scan cannot evidence are marked NOT ASSESSED instead of passing |
 | **Security Hardening** | Host/Origin validation, token-bucket rate limiting, Prometheus metrics, structured JSON logging, sensitive header redaction, immutable audit trail; **optional** SQLCipher AES-256 encryption at-rest (off by default — the SQLite file is plaintext unless `NYX_SQLCIPHER_KEY` is set) |
-| **Operations & Compliance** | Health checks (`/health`, `/healthz`), `/metrics` endpoint, 900+ tests, CI/CD pipeline, Electron code signing |
+| **Operations & Compliance** | Health checks (`/health`, `/healthz`), `/api/version`, `/metrics` endpoint, 1300+ tests, CI/CD pipeline, Electron code signing |
 
 Nyx is an open-source web security testing platform. It provides traffic interception, automated scanning, fuzzing, and reporting — with a focus on LAN-based zero-config MITM interception and self-hosted OAST.
 
@@ -63,6 +63,7 @@ Nyx is an open-source web security testing platform. It provides traffic interce
 | Module | Description |
 |--------|-------------|
 | **Proxy** | HTTP/HTTPS intercepting proxy with live WebSocket streaming |
+| **Site Map** | Aggregated host/path tree for the current session — methods, status codes, hit counts and filters, like Burp's target tree |
 | **Interceptor** | Pause, inspect, and modify requests/responses in real time |
 | **Repeater** | Manually craft and replay HTTP requests with full header control |
 | **Match & Replace** | Automated request/response rewriting rules (regex supported) |
@@ -544,6 +545,15 @@ NYX_DOCKER_SUBNET=172.30.0.0/24 TRUSTED_PROXY_CIDRS=172.30.0.0/24 \
 
 ### Source (development)
 
+> **Python 3.12–3.15 is required for source installs** (3.15 is the primary
+> target). mitmproxy 12.3.1 supports 3.15 natively and uses the standard-library
+> Zstandard module on 3.14+, so a clean install needs no compiler or Microsoft
+> C++ Build Tools. Python 3.10/3.11 are no longer supported by mitmproxy 12.
+> The packaged desktop app bundles its own runtime and is not affected.
+> PDF report export additionally needs the native Pango/GObject libraries
+> (GTK on Windows, `libpango` on Linux); without them PDF export returns a
+> clear 400 and HTML/Markdown reports keep working.
+
 ```bash
 # Backend
 cd backend
@@ -647,7 +657,7 @@ ProxyEngine (mitmproxy thread)
 |-------|-----------|---------|
 | **Desktop** | Electron 43 | Native wrapper with auto-update, system tray, one-click launch |
 | **Frontend** | React 18, TypeScript, Tailwind CSS, Vite | Modern dark-theme SPA with live WebSocket updates |
-| **Backend** | Python 3.10, FastAPI, SQLAlchemy, mitmproxy | REST/WS API, proxy engine, scanners, fuzzer, auto-exploit, reports |
+| **Backend** | Python 3.12–3.15, FastAPI, SQLAlchemy, mitmproxy 12 | REST/WS API, proxy engine, scanners, fuzzer, auto-exploit, reports |
 | **Collaborator** | Go 1.22, custom DNS/HTTP server | Out-of-band (OAST) interaction detection — records DNS + HTTP callbacks, forwards via webhook |
 | **Native module** | C++17, pybind11 | High-performance gRPC protobuf frame parser for inspecting gRPC traffic |
 | **Database** | SQLite (default) or PostgreSQL | Persistent storage for all traffic, findings, and configs |
@@ -932,7 +942,7 @@ To intercept HTTPS, install the Nyx CA certificate on the target device:
 ### Running Tests
 
 ```bash
-# Full backend suite (~1350 tests: modules, API contracts, scanners)
+# Full backend suite (1370 backend + 43 frontend tests: modules, API contracts, scanners)
 cd backend
 python -m pytest -q
 
@@ -974,7 +984,7 @@ nyx/
 │   ├── core/                # Database, events, storage, scope, OS abstractions
 │   ├── modules/             # Scanner, fuzzer, auto-exploit, decoder, etc.
 │   ├── reporter/            # Report generation (HTML/JSON/MD)
-│   ├── tests/               # 460+ pytest tests (CI-verified)
+│   ├── tests/               # 1300+ pytest tests (CI-verified)
 │   └── wordlists/           # Built-in wordlists for fuzzer
 ├── frontend/                # React/TypeScript SPA
 │   ├── src/components/      # UI component directories
