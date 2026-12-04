@@ -83,16 +83,25 @@ _bg_tasks: set[asyncio.Task] = set()
 
 
 def init_mitm(engine: ProxyEngine):
+    """Wire the engine into the MITM routes. Side-effect free on purpose:
+    importing/ constructing the app (tests, CLI checks, CI) must not touch the
+    OS firewall. The rules are created once at real startup."""
     global _engine
     _engine = engine
-    # Open the proxy port in Windows Firewall on boot so a phone/tablet using
-    # the manual proxy (Stealth Mode) is never silently dropped. The rule is
-    # kept for the whole backend lifetime — it is only removed at shutdown —
-    # because a manual-proxy device must be able to reach Nyx regardless of
-    # whether ARP/DNS interception is currently running.
-    if engine is not None:
-        _ensure_windows_firewall(engine.port)
-        _ensure_windows_firewall(TRANSPARENT_PORT)
+
+
+def startup_mitm():
+    """Open the proxy ports in Windows Firewall for this backend run.
+
+    Kept for the whole backend lifetime (removed in shutdown_mitm) so a device
+    using the manual proxy (Stealth Mode) can always reach Nyx, regardless of
+    whether ARP/DNS interception is currently running. Called from the app
+    lifespan, never at import time.
+    """
+    if _engine is None:
+        return
+    _ensure_windows_firewall(_engine.port)
+    _ensure_windows_firewall(TRANSPARENT_PORT)
 
 
 async def shutdown_mitm():
@@ -486,6 +495,13 @@ async def _mitm_start_locked(req: MITMStartRequest):
                 "WinDivert transparent transport NOT ready — refusing to start "
                 "spoofing (would blackhole targets)."
             )
+            # Transactional: roll back any partially-applied transport so a
+            # failed start does not leave redirection/firewall half-configured.
+            try:
+                stop_transparent_transport()
+            except Exception:
+                logger.warning("WinDivert rollback failed", exc_info=True)
+            _engine.transport_ready = False
             # Surface the REAL failure cause (e.g. port 8080 in use by
             # another instance, a leftover WinDivert API on 8085) instead of
             # the generic WinDivert guess.
@@ -536,6 +552,11 @@ async def _mitm_start_locked(req: MITMStartRequest):
                 "(would blackhole targets).",
                 sys_platform,
             )
+            # Transactional: undo any partially-applied rules.
+            try:
+                _exec_admin_redirect(TRANSPARENT_PORT, enable=False)
+            except Exception:
+                logger.warning("Port redirect rollback failed", exc_info=True)
             raise HTTPException(
                 status_code=400,
                 detail=(
