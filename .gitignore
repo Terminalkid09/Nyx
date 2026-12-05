@@ -166,3 +166,6 @@ freebuff-chat-*.md
 .live_test/*.png
 /stats/
 session-*.md
+
+# Cold-start verification checkout
+.coldstart/
