@@ -7,6 +7,26 @@ import site
 ROOT = Path(os.getcwd())
 BACKEND = ROOT / "backend"
 
+
+def _modules_in(package_rel: str, prefix: str) -> list[str]:
+    """Every top-level module in a package, for PyInstaller hiddenimports.
+
+    Several packages are discovered at runtime with ``pkgutil.iter_modules``
+    (e.g. ``modules.scanner.active.registry``); PyInstaller cannot see that, so
+    every module must be listed explicitly or the packaged backend silently
+    ships only a subset. ``__init__.py`` is skipped: importing the package
+    itself is always done by its importer.
+    """
+    package_dir = BACKEND / package_rel
+    if not package_dir.is_dir():
+        return [prefix]
+    modules = [prefix]
+    for py in sorted(package_dir.glob("*.py")):
+        if py.name == "__init__.py":
+            continue
+        modules.append(f"{prefix}.{py.stem}")
+    return modules
+
 # Find asyncpg.pgproto .pyd file for bundled inclusion
 _asyncpg_pgproto_pyd = None
 for _dir in site.getsitepackages():
@@ -138,7 +158,12 @@ a = Analysis(
         "core.proxy.addons.activity",
         "core.api_auth",
         "qrcode",
-    ],
+    ]
+    # ``modules.scanner.active.registry`` discovers checks with
+    # ``pkgutil.iter_modules`` at runtime; list every module explicitly so the
+    # packaged backend ships every check, not just the hand-picked ones above.
+    + _modules_in("modules/scanner/active/checks", "modules.scanner.active.checks")
+    + _modules_in("modules/scanner/passive/checks", "modules.scanner.passive.checks"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

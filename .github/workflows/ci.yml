@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, dev, dev-web]
+    branches: ['**']
   pull_request:
-    branches: [main, dev, dev-web]
+    branches: ['**']
 
 jobs:
   backend-unit:
@@ -19,7 +19,7 @@ jobs:
           python-version: '3.15'
 
       - name: Install Python dependencies
-        run: pip install -r backend/requirements-dev.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Run unit tests
         working-directory: .
@@ -46,7 +46,7 @@ jobs:
           python-version: '3.15'
 
       - name: Install Python dependencies
-        run: pip install -r backend/requirements-dev.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Run full backend test suite
         working-directory: .
@@ -66,7 +66,7 @@ jobs:
           python-version: '3.15'
 
       - name: Install Python dependencies
-        run: pip install -r backend/requirements.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Compile all backend modules
         run: python -m compileall backend/ -q
@@ -103,7 +103,7 @@ jobs:
       # the test. It also proves the 3.15 wheels exist on Windows (the CI
       # runner has no MSVC, so any source build fails here).
       - name: Install exactly what the README tells users to install
-        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Import the app from a clean install
         working-directory: backend
@@ -131,7 +131,7 @@ jobs:
       # dependency that silently drops 3.12 must fail here, not in a user's
       # environment.
       - name: Install dependencies from the lockstep requirements
-        run: pip install -r backend/requirements.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Import the app
         working-directory: backend

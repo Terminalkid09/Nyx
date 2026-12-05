@@ -41,7 +41,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          pip install -r backend/requirements.txt
+          python backend/scripts/install_deps.py --no-dev
           pip install pyinstaller
 
       - name: Build backend binary (PyInstaller)
