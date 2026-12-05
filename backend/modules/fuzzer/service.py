@@ -670,8 +670,10 @@ class FuzzerService:
         # Bounded worker pool over a queue: at most FUZZ_WORKERS payloads are
         # in flight, and cancellation is honoured between items.
         work_queue: asyncio.Queue = asyncio.Queue()
-        for payload_map in payload_mappings:
-            work_queue.put_nowait(payload_map)
+        # Carry the payload's position so ``seq`` reflects request order, not
+        # the order in which concurrent workers happen to finish.
+        for index, payload_map in enumerate(payload_mappings):
+            work_queue.put_nowait((index, payload_map))
 
         # Results are streamed to fuzz_results in batches instead of being
         # accumulated and written as one JSON blob at the end (BUG-04 fase B).
@@ -696,14 +698,14 @@ class FuzzerService:
             nonlocal stored
             while True:
                 try:
-                    payload_map = work_queue.get_nowait()
+                    index, payload_map = work_queue.get_nowait()
                 except asyncio.QueueEmpty:
                     return
                 if job_id in self._cancel_flags:
                     continue
                 result = await send_one(payload_map)
                 if result is not None and stored < MAX_STORED_RESULTS:
-                    batch.append(build_result_row(job_id, stored, result))
+                    batch.append(build_result_row(job_id, index, result))
                     stored += 1
                     if len(batch) >= RESULTS_BATCH:
                         await flush_results()
