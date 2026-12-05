@@ -153,6 +153,9 @@ tests/__pycache__/
 .freebuff/
 freebuff-chat-*.md
 
+# Local agent skills/instructions (tooling, not product code)
+.agents/
+
 
 # Live-test scratch data (isolated databases, session tokens, generated TLS)
 .live_test/live_run/
