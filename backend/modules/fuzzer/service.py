@@ -146,11 +146,11 @@ class PayloadProcessor:
 
     @staticmethod
     def md5_hash(payload: str) -> str:
-        return hashlib.md5(payload.encode()).hexdigest()
+        return hashlib.md5(payload.encode(), usedforsecurity=False).hexdigest()
 
     @staticmethod
     def sha1_hash(payload: str) -> str:
-        return hashlib.sha1(payload.encode()).hexdigest()
+        return hashlib.sha1(payload.encode(), usedforsecurity=False).hexdigest()
 
     @staticmethod
     def sha256_hash(payload: str) -> str:

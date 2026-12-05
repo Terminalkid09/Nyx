@@ -88,8 +88,8 @@ class ActiveSqliBlindCheck(BaseCheck):
                     )
 
         # 2. Content hash difference (TRUE page contains extra rows/data)
-        t_hash = hashlib.md5((true_resp.text or "").encode()).hexdigest()
-        f_hash = hashlib.md5((false_resp.text or "").encode()).hexdigest()
+        t_hash = hashlib.md5((true_resp.text or "").encode(), usedforsecurity=False).hexdigest()
+        f_hash = hashlib.md5((false_resp.text or "").encode(), usedforsecurity=False).hexdigest()
         hash_diff = t_hash != f_hash
         if hash_diff:
             # Check if TRUE response has extra list/table items

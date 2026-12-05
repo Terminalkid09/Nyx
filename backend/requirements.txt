@@ -34,3 +34,4 @@ qrcode[pil]>=7.4.0
 
 # Optional: SQLCipher encrypted database (set NYX_SQLCIPHER_KEY to enable)
 # pysqlcipher3>=1.2.0  # uncomment to enable at-rest encryption
+defusedxml>=0.7.1
