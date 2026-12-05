@@ -1,0 +1,36 @@
+# Security review results
+
+## Tools run
+
+- `pip-audit` backend → **No known vulnerabilities found** after Tornado 6.6.1 + mitmproxy metadata reconciliation.
+- `npm audit --omit=dev` frontend → **0**.
+- `npm audit --omit=dev` desktop → **0**.
+- `npm audit` full frontend → **dev-only** remains (`vitest`/`tinypool`/`esbuild`/`vite-node`); not production.
+- `pip check` → no broken requirements.
+- `bandit -r backend` → noisy; triage below.
+- `go vet ./...` collaborator → clean.
+- Full backend **1395 passed, 1 skipped** after fixes.
+
+## Fixed in this pass
+
+- Tornado CVEs via **6.6.1** + `backend/scripts/install_deps.py`; CI/release use it.
+- XML untrusted parsing → **defusedxml** for crawler sitemap + Burp import; `DefusedXmlException` handled.
+- Weak hash calls in Decoder/Fuzzer/SQLi-blind marked **`usedforsecurity=False`** (not security hashes).
+- Frontend/desktop production vulns patched; React Router v7.
+- Packaged scanner check inclusion + Playwright fallback.
+
+## Bandit triage (not automatically vulnerabilities)
+
+482 raw findings. Production-relevant considered:
+
+- **B501 `verify=False`**: Nyx is a security testing tool; scanning self-signed/untrusted targets intentionally ignores TLS. **CA-trusted vs CA-untrusted paths tested** (`docs/TESTING_MITM.md`). Not a web-app vulnerability by itself; risk is operator trust. Keep scoped to testing targets; API/proxy auth separate.
+- **B104 bind `0.0.0.0`**: proxy/MITM/LAN capture require it; **set `PROXY_HOST=127.0.0.1`** to bind loopback; `API_HOST=127.0.0.1`; token auth. Note code default `PROXY_HOST=0.0.0.0`.
+- **B324 MD5/SHA1**: remaining uses are **non-security** (Decoder, fuzzing comparison); marked `usedforsecurity=False`. No security auth uses MD5/SHA1.
+- **B314 XML**: fixed with defusedxml.
+- **B310 URL open**: fixed HTTPS hosts; not arbitrary user scheme after normalization; scope/RoE for scanner.
+- **B602/B603/B607 subprocess**: shell commands are admin-only MITM operations; not automatically user-web input. Should still sandbox elevated app.
+- **B108 temp**: normal.
+- **B105 hardcoded password**: CSRF regex examples/test strings, not secrets.
+- **B110/B112 try/except pass**: robustness noise, not automatically security.
+
+**No absolute 0-vulnerability claim.** Review is evidence, not proof. Production hardening still needed for deployment.

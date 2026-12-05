@@ -6,6 +6,39 @@ All notable, user-visible changes to Nyx. Format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Packaged desktop backend now ships **every** active scanner check. The
+  PyInstaller bundle previously included only 4 of ~150 active checks because
+  checks are discovered at runtime with `pkgutil`, so packaged active scans and
+  auth scans returned no findings. `desktop/nyx-backend.spec` now lists every
+  module in `modules.scanner.active.checks` / `modules.scanner.passive.checks`.
+- Packaged crawler no longer fails when Playwright's Chromium is not present.
+  It tries Playwright's bundled Chromium, then a system Edge/Chrome
+  (`channel="msedge"`/`channel="chrome"`), then falls back to plain-HTTP BFS
+  instead of marking the job failed. `PLAYWRIGHT_BROWSERS_PATH` can point at a
+  bundled browser directory.
+
+### Changed
+
+- CI now runs on **every branch** (`push.branches=['**']`) and on pull
+  requests to any target branch, so a PR can't skip the full backend/frontend/
+  desktop gates just because the base is `dev-web`, `dev-network`, a feature
+  branch, or a release branch.
+
+### Security
+
+- Frontend production dependencies are patched to **0 known vulnerabilities**:
+  `axios`, `follow-redirects`, `react-router`, `react-router-dom`. React Router
+  upgraded to v7 (no API break in tests/build).
+- Desktop production `js-yaml` patched; `electron-updater` tree has **0 known
+  vulnerabilities** on `npm audit --omit=dev`.
+- **Tornado upgraded to `6.6.1`**, patching CVE-2026-116577, CVE-2026-115927,
+  CVE-2026-116578, CVE-2026-126347. `backend/scripts/install_deps.py` installs
+  it with `--no-deps` and reconciles `mitmproxy 12.3.1`'s stale
+  `tornado<=6.5.10` installed-metadata upper bound (code is not modified); CI
+  and release use it; `pip check` and `pip-audit` are green.
+
 ### Added
 
 - **Site Map** (`/sitemap`): every host and path captured in the current
