@@ -12,6 +12,7 @@ import {
   Lightbulb, ChevronRight, X,
 } from 'lucide-react'
 import { apiClient } from '../api/client'
+import { readLocal, writeLocal } from '../utils/storage'
 import { useSessionStore } from '../store/useSessionStore'
 import { UnifiedProgress } from './UnifiedProgress'
 import { OnboardingTutorial } from './OnboardingTutorial'
@@ -95,7 +96,7 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [showTutorial, setShowTutorial] = useState(() => {
-    return localStorage.getItem('nyx_tutorial_dismissed') !== 'true'
+    return readLocal('nyx_tutorial_dismissed') !== 'true'
   })
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -216,7 +217,7 @@ export function Dashboard() {
             onClick={() => {
               const newState = !showTutorial
               setShowTutorial(newState)
-              localStorage.setItem('nyx_tutorial_dismissed', (!newState).toString())
+              writeLocal('nyx_tutorial_dismissed', (!newState).toString())
             }}
             className="flex items-center gap-1 text-[10px] text-purple-400 hover:text-purple-300 transition-colors"
           >
@@ -237,7 +238,7 @@ export function Dashboard() {
 
         {showTutorial && <OnboardingTutorial onClose={() => {
           setShowTutorial(false)
-          localStorage.setItem('nyx_tutorial_dismissed', 'true')
+          writeLocal('nyx_tutorial_dismissed', 'true')
         }} />}
 
         {/* Quick Actions */}
