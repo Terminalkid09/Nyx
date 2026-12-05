@@ -41,6 +41,7 @@
 | **Traffic interception** | ARP spoofing (zero-config LAN MITM), transparent proxy, regular forward proxy, WebSocket capture |
 | **Network layer (passive)** | Wireshark-style LAN capture: live packet list with detail dissection, TCP/UDP stream reassembly, protocol decoders (TLS/HTTP/HTTP2/DNS/QUIC), PCAP/PCAPNG export, ARP-spoof & ICMP-tunnel detection |
 | **Vulnerability scanning** | 210+ passive checks, 110+ active probes, custom regex checks, content discovery, JS-aware crawler |
+| **Scan stealth** | Three profiles (`off`, `balanced`, `paranoid`) with per-host pacing, jitter, browser-like headers and adaptive backoff on 403/429/503 — without altering Repeater or proxy requests |
 | **Automation** | Scheduled scans, webhooks, auto-reports, auto-exploit PoC generator (21+ CWE types) |
 | **Testing tools** | Repeater, Fuzzer (multi-mode), Sequencer, Comparer, Decoder, Session Handling, A/B replay (two identities + anonymous leg) |
 | **API inventory** | OpenAPI 2.0/3.x documents and Burp XML exports become an endpoint inventory with contract warnings, optionally added to the session scope |
@@ -51,7 +52,7 @@
 | **Auto Exploit** | URL structure analysis + DB findings lookup → smart CWE suggestions with ranking |
 | **Compliance Reports** | OWASP Top 10, PCI-DSS v4.0, GDPR Art. 32, NIS2 Art. 21(2) and ISO/IEC 27001:2022 Annex A reports auto-generated from findings; measures a scan cannot evidence are marked NOT ASSESSED instead of passing |
 | **Security Hardening** | Host/Origin validation, token-bucket rate limiting, Prometheus metrics, structured JSON logging, sensitive header redaction, immutable audit trail; **optional** SQLCipher AES-256 encryption at-rest (off by default — the SQLite file is plaintext unless `NYX_SQLCIPHER_KEY` is set) |
-| **Operations & Compliance** | Health checks (`/health`, `/healthz`), `/api/version`, `/metrics` endpoint, 1300+ tests, CI/CD pipeline, Electron code signing |
+| **Operations & Compliance** | Health checks (`/health`, `/healthz`), `/api/version`, `/metrics` endpoint, 1395 tests, CI/CD pipeline, Electron code signing |
 
 Nyx is an open-source web security testing platform. It provides traffic interception, automated scanning, fuzzing, and reporting — with a focus on LAN-based zero-config MITM interception and self-hosted OAST.
 
@@ -220,6 +221,23 @@ Proactively probes targets with 110+ check modules.
 1. **Scanner** → **Active Scan** → configure target
 2. Select check modules and speed (Slow/Medium/Fast)
 3. Click **Start Scan** → findings appear in real-time
+
+---
+
+#### Scan Stealth
+Shapes how active scans, fuzzing, discovery and automation reach the target.
+
+- **`off`** sends no shaping and identifies Nyx; use it only on targets you own.
+- **`balanced` (default)** spaces requests per host (50 ms + 0–150 ms jitter),
+  fills browser-like `User-Agent`/`Accept` headers only when the request has
+  none, and backs off on `403`/`429`/`503`.
+- **`paranoid`** uses 400 ms + 0–800 ms jitter for monitored targets.
+
+**How to use:** **Settings → Scan Stealth**, pick a profile and click Apply.
+The panel shows paced requests, blocked answers, backoffs and hosts tracked.
+`GET/PUT /api/stealth` exposes the same controls; `NYX_STEALTH_PROFILE` sets the
+startup default. Repeater and the proxy never apply the profile: they send
+exactly the request you wrote.
 
 ---
 
@@ -984,7 +1002,7 @@ nyx/
 │   ├── core/                # Database, events, storage, scope, OS abstractions
 │   ├── modules/             # Scanner, fuzzer, auto-exploit, decoder, etc.
 │   ├── reporter/            # Report generation (HTML/JSON/MD)
-│   ├── tests/               # 1300+ pytest tests (CI-verified)
+│   ├── tests/               # 1390+ pytest tests (CI-verified)
 │   └── wordlists/           # Built-in wordlists for fuzzer
 ├── frontend/                # React/TypeScript SPA
 │   ├── src/components/      # UI component directories
@@ -1013,7 +1031,9 @@ nyx/
 | [`docs/NYX_USER_GUIDE.md`](docs/NYX_USER_GUIDE.md) | Install, first scan, each tab explained |
 | [`docs/NYX_TEST_GUIDE.md`](docs/NYX_TEST_GUIDE.md) | How to test the build end to end |
 | [`docs/NYX_TEST_MATRIX.md`](docs/NYX_TEST_MATRIX.md) | Generated API coverage matrix (endpoint × test × live status) |
-| [`docs/NYX_REVIEW_v1.0.0.md`](docs/NYX_REVIEW_v1.0.0.md) | Security/code review, findings and roadmap |
+| [`docs/NYX_LIVE_TEST_REPORT.md`](docs/NYX_LIVE_TEST_REPORT.md) | Live verification evidence for 2.0.0 (Python 3.15, E2E, browser, packaging) |
+| [`docs/MITM_BEYOND_LAN.md`](docs/MITM_BEYOND_LAN.md) | Four ways to extend interception beyond the LAN, with scope/RoE constraints |
+| [`docs/NYX_REVIEW_v1.0.0.md`](docs/NYX_REVIEW_v1.0.0.md) | Archived v1.0.0 security/code review (historical) |
 | [`docs/threat-model.md`](docs/threat-model.md) | Assets, trust boundaries, threats |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability disclosure, scope, safe defaults |
 

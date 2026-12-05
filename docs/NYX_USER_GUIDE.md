@@ -1,6 +1,7 @@
 # Nyx User Guide
 
-> **Version:** 1.0.0  
+> **Version:** 2.0.0
+> **Runtime:** Python 3.12–3.15 (3.15 primary)
 > **Platform:** Windows / macOS / Linux
 
 ---
@@ -31,10 +32,11 @@
 
 ### Development Mode
 
-**Terminal 1 — Backend:**
+**Terminal 1 — Backend** (Python 3.12–3.15):
 ```bash
 cd backend
-uvicorn main:app --host 127.0.0.1 --port 8000
+pip install -r requirements.txt -r requirements-dev.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 **Terminal 2 — Frontend:**
@@ -102,6 +104,31 @@ For intercepting traffic from other devices:
 Go to **Proxy** → all requests appear in real-time.
 Filter by method, host, or status code.
 Click a request to view headers and body.
+
+### Site Map
+
+Go to **Site Map** for the target tree of the current session: every host,
+every path, the HTTP methods seen, response status codes and hit counts.
+Use the filter to search by host, path or method, and copy a path's URL with
+one click. The map is aggregated in the backend, so it stays fast on sessions
+with tens of thousands of requests. When the capture is larger than the map
+limit, the header shows **partial** instead of silently hiding hosts.
+
+### Beyond the LAN (WAN / VPN)
+
+Nyx intercepts any device that can reach the proxy port; the physical LAN is
+not a requirement. These topologies are supported today:
+
+| Strategy | How | Notes |
+|---|---|---|
+| **Manual proxy over a routed network** | Set **Proxy Host** to `0.0.0.0`, forward TCP 8080 on the router/firewall, then point the target's HTTP and HTTPS proxy at `<public-ip>:8080` | Works across the internet; the target must trust the Nyx CA for HTTPS |
+| **VPN (site-to-site or client)** | Put the target and the Nyx host on the same VPN (WireGuard, OpenVPN, Tailscale) and use Nyx's VPN address as the proxy | Recommended: the proxy port is never exposed publicly |
+| **Reverse SSH tunnel** | On a public VPS: `ssh -R 8080:127.0.0.1:8080 user@vps`; point the target at `vps:8080` | No inbound port on the Nyx machine; the tunnel dies with the SSH session |
+| **Dedicated relay/agent** | A small relay on a VPS with authenticated proxy access | Not bundled: requires infrastructure and certificate handling outside Nyx |
+
+> **Security:** the proxy has no built-in authentication. Expose it only over a
+> VPN or a firewall rule restricted to the target's address; never on an open
+> public interface. Stop interception when the engagement ends.
 
 ### Stop Interception
 
@@ -174,6 +201,24 @@ Runs automatically on proxied traffic:
    - SSRF, Open Redirect, LFI, IDOR, SSTI, XXE
 4. Click **Run Scan**
 5. Results appear below with title, description, and evidence
+
+### Scan Stealth
+
+Controls how active scanning, fuzzing, discovery and automation reach the
+target. Open **Settings → Scan Stealth** and choose a profile:
+
+| Profile | Spacing | Use it when |
+|---|---|---|
+| `off` | none | The target is yours and speed matters most. Nyx identifies itself. |
+| `balanced` (default) | 50 ms + 0–150 ms jitter | Normal engagements. Browser-like headers and adaptive backoff on block responses. |
+| `paranoid` | 400 ms + 0–800 ms jitter | Monitored targets. Slower, irregular probing. |
+
+Requests are spaced per host, jittered, and slowed further when the target
+answers 403, 429 or 503. Explicit headers (including a `User-Agent` in a raw
+request) are never overwritten, and the Repeater and proxy always send exactly
+what you wrote. `NYX_STEALTH_PROFILE` sets the startup default; `PUT
+/api/stealth` changes it at runtime. The panel shows paced requests, blocked
+answers, backoffs and hosts tracked.
 
 ### Custom Checks
 
@@ -290,13 +335,21 @@ Pause and modify traffic in real-time:
 | Active Scanner no results | Select a request from proxy first |
 | Electron app won't start | Run as administrator (Windows) or check Python install |
 | MITM not intercepting | Ensure target and gateway IPs are correct on the same subnet |
+| Site Map empty | Traffic was captured under another session; switch session or browse through the proxy again |
+| Crawler stuck on running | Install Playwright Chromium and confirm the crawler uses the live proxy port shown in Settings |
+| Scans feel slow | Check the Scan Stealth profile; `balanced` adds spacing and jitter by design |
 
 ### Known Limitations
 
-- Active scanner checks run sequentially (not parallel)
+- The proxy has no built-in authentication: reach it over a VPN or a
+  firewalled address when the target is outside the LAN
 - Crawler requires Playwright browsers (`playwright install chromium`)
 - HTTPS interception requires CA certificate installation
-- ARP spoofing requires admin/root privileges
+- ARP/DHCP/NDP spoofing requires admin/root privileges
+- Stealth pacing trades speed for lower observability. A `paranoid` scan of a
+  large parameter set legitimately takes much longer than `off`.
+- PDF reports need WeasyPrint and native Pango/GTK; without them the API
+  returns a 400 and HTML/Markdown/JSON reports keep working.
 
 ### Logs
 

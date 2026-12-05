@@ -1,9 +1,9 @@
 # Nyx — Automated Web Security Testing Suite
 
-> **Storico / historical snapshot.** This document describes the 0.1.x
-> architecture and is kept for context only. For the current state use
-> [`NYX_REVIEW_v1.0.0.md`](NYX_REVIEW_v1.0.0.md) (findings + status),
-> [`NYX_TEST_MATRIX.md`](NYX_TEST_MATRIX.md) (API coverage) and
+> **Historical snapshot.** This document describes the 0.1.x architecture and
+> is kept for context only. For the current state use [`README.md`](../README.md),
+> [`CHANGELOG.md`](../CHANGELOG.md), [`NYX_LIVE_TEST_REPORT.md`](NYX_LIVE_TEST_REPORT.md)
+> (2.0.0 evidence), [`NYX_TEST_MATRIX.md`](NYX_TEST_MATRIX.md) (API coverage) and
 > [`NYX_USER_GUIDE.md`](NYX_USER_GUIDE.md) (usage). Numbers and file paths
 > below may no longer match the tree.
 

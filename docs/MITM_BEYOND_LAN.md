@@ -1,131 +1,130 @@
-# MITM oltre LAN — analisi tecnica (4 strategie)
+# MITM Beyond the LAN — Four Strategies
 
-> Documento tecnico preliminare richiesto prima di pianificare la **Fase G**.
-> Non implementa nulla. Obiettivo: capire **se serve un altro dispositivo**,
-> **cosa è gratis senza problemi**, **cosa Nyx può/non può vedere**, e
-> **come mantenere scope/RoE** quando si esce dalla LAN. Non si promette
-> "100% senza problemi".
+> **Status:** technical analysis, not an implemented feature. This document
+> answers four questions: does a strategy need another device, what is free,
+> what can Nyx actually see, and how are scope and the RoE preserved once the
+> target is outside the local segment.
 
-**Stato oggi.** Nyx intercetta sul **segmento in cui gira**. MITM locale
-(`backend/api/routes/mitm.py`, `backend/core/proxy/engine.py`, `modules/arp_spoof.py`,
-`dns_spoof`, `dhcp_spoof`, `ndp_spoof`, `modules/wifi_ap.py`, `modules/mitm_admin.py`,
-`core/proxy/engine.py`, `modules/ca_portal.py`): `Auto`/`ARP-classic`/`ARP-reactive`/
-`DHCP`/**WiFi AP**, `RA IPv6`, transparent **WinDivert/iptables/pf**, IP forwarding,
-firewall, CA portal, **RoE + scope**, `MITM_SESSION_ID`. Funziona **LAN**; non
-esiste ancora nulla per **WAN/GAN/oltre LAN**. `docs/NYX_REVIEW_v1.0.0.md` §13
-"Nyx AP Range" e §12 `F-05 Nyx Sensor`, §4.4. 
+**Today.** Nyx intercepts traffic on the segment where it runs: local MITM
+(`backend/api/routes/mitm.py`, `backend/core/proxy/engine.py`), ARP/DHCP/NDP
+spoofing (`modules/arp_spoof.py`, `dns_spoof`, `dhcp_spoof`, `ndp_spoof`),
+WiFi AP mode (`modules/wifi_ap.py`), transparent WinDivert/iptables/pf,
+IP forwarding, firewall rules, the CA portal and RoE-scoped authorization.
+All of that works on a LAN. Nothing in the shipped product extends the
+interception point beyond it yet.
 
-**Regola di base.** Nyx deve comunque **girare da qualche parte** e terminare
-il traffico. Evitiamo un **device in più *oltre* a Nyx + target + router
-esistente**. Evitiamo costi. Non possiamo evitare **admin**, **routing**, **CA
-trust sul target**. Nulla è "gratis senza problemi".
+**Baseline rule.** Nyx must run somewhere and terminate the traffic. The goal
+is to avoid a *third* device besides Nyx + target + existing router, and to
+avoid recurring cost. Admin rights, routing, and CA trust on the target cannot
+be avoided. No strategy is "free and problem-free".
 
 ---
 
-## Le 4 strategie
+## (a) Remote sensor / agent
 
-### (a) Remote sensor / agent (`F-05 Nyx Sensor`)
-- **Cosa.** Binario **Go** leggero su una seconda macchina/Pi in un altro
-  segmento; capture/probe; invia eventi (`collaborator`-style) al controller
-  Nyx. Nyx **non** deve fare spoofing lì. 
-- **Serve un altro dispositivo?** **Sì**, un sensor extra (o un agent sul
-  target/router esistente, non un device dedicato). 
-- **Gratis / no problem?** Gratis OSS, ma **richiede installazione**, rete al
-  controller, **mTLS**, versioni, store/forward. **No "100% no problem".** 
-- **Cosa vede.** Ciò che il sensor cattura nel suo segmento; **non** decifra
-  TLS se il target non installa la CA. 
-- **Scope/RoE.** `RoE` firmato; allowlist; il sensor **filtra prima di
-  inviare**; no capture fuori scope. 
-- **Effort L.** Riusa `collaborator` (Go). **Backlog**, non NOW se "no device".
+- **What it is.** A small Go binary on a second machine or Raspberry Pi in
+  another segment. It captures or probes locally and forwards events to the
+  Nyx controller, collaborator-style. Nyx does not spoof on that segment.
+- **Extra device?** Yes, a dedicated sensor, or an agent installed on an
+  existing target/router.
+- **Free / problem-free?** Open source, but it needs installation, network
+  reachability to the controller, mTLS, version management and store-and-forward.
+- **What Nyx sees.** Only what the sensor captures in its own segment. TLS is
+  not decrypted unless the CA is trusted by the target.
+- **Scope / RoE.** Signed RoE, allowlist, filtering **before** events leave the
+  sensor, no capture outside scope.
+- **Effort:** L. Reuses the Go collaborator. Backlog, not a first step when
+  "no extra device" is a requirement.
 
-### (b) VPN / TUN overlay con Nyx come server (WAN)
-- **Cosa.** **Nyx = WireGuard server**; il **router/OS remoto esistente** o il
-  target si connette come peer. Una volta in overlay, Nyx fa MITM in-band o
-  transparent. **Niente device Nyx in più.** 
-- **Serve un altro dispositivo?** **No**, non *oltre* a Nyx + target + router;
-  serve un endpoint remoto **WireGuard-capable** (spesso il router). 
-- **Gratis / no problem?** WireGuard è **gratis/OSS**, ma serve **routing,
-  chiavi, admin, firewall, MTU, CA trust**. **No "100% no problem".** 
-- **Cosa vede.** Traffico dei peer nel tunnel che indirizzano a Nyx; **non**
-  vede chi non è peer; **non** decifra TLS senza CA. 
-- **Scope/RoE.** `AllowedIPs`, `RoE`, `target scope`, no intercettazione fuori
-  allowlist. 
-- **Effort M/L.** 
+## (b) VPN / TUN overlay with Nyx as the server
 
-### (c) Upstream router / AP esistente (WAN, no extra device)
-- **Cosa.** SSH/API al router (**OpenWrt/UniFi/Fritz/ASUS/MikroTik**); **port
-  mirroring/SPAN**, `redir`, DHCP/DNS, transparent forwarding **verso l'IP di
-  Nyx**. Nyx **orchestra** il router, no spoofing locale. **Niente device in
-  più.** 
-- **Serve un altro dispositivo?** **No** (oltre a Nyx + router esistente). 
-- **Gratis / no problem?** **Gratis** (firmware), ma serve **admin router**,
-  firmware compatibile, **non** tutti i router hanno SPAN; su router gestito
-  non si può. **No "100% no problem".** 
-- **Cosa vede.** Ciò che il router mirrora/redirige; **non** tutto se SPAN
-  parziale; **non** decifra TLS senza CA. 
-- **Scope/RoE.** `RoE` + allowlist; regole router scope-only; no forwarding
-  fuori scope. 
-- **Effort M.** 
+- **What it is.** Nyx runs a WireGuard server; the existing remote router or
+  the target's OS joins as a peer. Once in the overlay, Nyx intercepts in-band
+  or transparently. No extra Nyx device.
+- **Extra device?** No, beyond Nyx + target + router. The remote side must be
+  WireGuard-capable (often the router itself).
+- **Free / problem-free?** WireGuard is free and open source, but routing,
+  keys, admin access, firewall rules, MTU and CA trust still have to be handled.
+- **What Nyx sees.** Peer traffic that is routed to Nyx. Traffic from non-peers
+  is invisible. TLS still needs the CA.
+- **Scope / RoE.** `AllowedIPs`, signed RoE, target scope, no interception
+  outside the allowlist.
+- **Effort:** M/L.
 
-### (d) Cloud relay / orchestrator (WAN/GAN, multi-sito)
-- **Cosa.** Controller cloud; sensori remoti registrano; comandi fan-out; Nyx
-  locale riceve; scalabile multi-sito. **GAN** tuo. 
-- **Serve un altro dispositivo?** **Sì**, infrastruttura cloud + sensori. 
-- **Gratis / no problem?** **No**: account cloud, connettività, **mTLS**, data
-  residency, costi scala. **No "100% no problem".** 
-- **Cosa vede.** Ciò che i sensori inviano; **non** decifra TLS senza CA. 
-- **Scope/RoE.** `RoE`; no data fuori scope; retention. 
-- **Effort L.** **Backlog**, non NOW se "no device/no cloud". 
+## (c) Existing upstream router / AP
 
----
+- **What it is.** SSH or API access to the router (OpenWrt, UniFi, Fritz,
+  ASUS, MikroTik): port mirroring/SPAN, `redir`, DHCP/DNS changes or
+  transparent forwarding toward Nyx's address. Nyx orchestrates the router and
+  does no local spoofing.
+- **Extra device?** No, beyond Nyx + the existing router.
+- **Free / problem-free?** Free firmware features, but router admin access is
+  required, not every router exposes SPAN, and managed routers may forbid it.
+- **What Nyx sees.** What the router mirrors or redirects. A partial SPAN
+  leaves traffic invisible. TLS still needs the CA.
+- **Scope / RoE.** Signed RoE + allowlist; router rules restricted to the
+  engagement; no forwarding outside scope.
+- **Effort:** M.
 
-## Se "no altro dispositivo" + "gratis 100% no problem"
+## (d) Cloud relay / orchestrator
 
-**Non esiste** una tecnica che soddisfi **entrambi** + no config + no admin +
-no CA. Il minimo onesto per restare **(b)+(c)** (niente device in più, niente
-cloud, niente sensor):
-
-1. **Nyx host** (una volta) + target + router esistente. 
-2. **(c)** SSH/API router → SPAN/`redir` verso Nyx; o **(b)** Nyx WireGuard
-   server + peer router/OS remoto. 
-3. **CA trust** sul target per decifrare; altrimenti **Activity Monitor**/
-   **Packets** (no decryption). 
-4. **admin router**, **routing**, **firewall**, **`RoE`**, **no scope = no
-   start**. 
-
-**(a)** e **(d)** richiedono device/cloud → **non** se confermi "no extra
-device + no cloud". 
+- **What it is.** A cloud controller where remote sensors register; commands
+  fan out to local Nyx instances; multi-site and multi-tenant.
+- **Extra device?** Yes: cloud infrastructure plus sensors.
+- **Free / problem-free?** No. Cloud account, connectivity, mTLS, data
+  residency and scaling costs apply.
+- **What Nyx sees.** What the sensors forward. TLS still needs the CA.
+- **Scope / RoE.** Signed RoE, no data outside scope, explicit retention.
+- **Effort:** L. Backlog, not a first step when "no extra device / no cloud"
+  is a requirement.
 
 ---
 
-## Scope / RoE (non negoziabile)
+## If "no extra device" and "free" are hard requirements
 
-- `docs/NYX_REVIEW_v1.0.0.md` §12 **F-01 Authorization Firewall** + §13. 
-- `core/authorization`, `core/scope`, `core/roe`. 
-- **`RoE` firmato**; allowlist target; finestra temporale; rate cap; esclusioni;
-  audit. 
-- **Hard enforcement** ovunque (proxy/scanner/MITM/DHCP/AP + ora anche router
-  forwarding + VPN `AllowedIPs` + sensor filtering). 
-- **`Nyx AP Range`**: `macaddr_acl=1`, DHCP allowlist, nftables drop, **AP non
-  parte con allowlist vuota**, `ap_isolate`, audit, auto-teardown, lease
-  healing. Stessa logica estendibile a (a-d). 
-- **No intercettare dispositivi non autorizzati.** Legalità/scope prima di
-  tecnica. 
+No technique satisfies both plus zero configuration, zero admin work and no CA.
+The honest minimum is **(b) + (c)**:
 
-## Cosa resta bloccante tecnico (non promettere)
+1. One Nyx host, the target and the existing router.
+2. **(c)** Router SSH/API → SPAN/`redir` toward Nyx, or **(b)** Nyx as a
+   WireGuard server with the remote router/OS as a peer.
+3. CA trust on the target for decryption. Without it, use Activity Monitor and
+   the packet views, which show destinations but not plaintext.
+4. Router admin access, routing, firewall rules, a signed RoE, and "no scope =
+   no start" enforcement.
 
-- **TLS**: senza CA sul target no decifratura; Android 7+/iOS app ignorano CA
-  utente; mTLS/pinning; QUIC/HTTP3. 
-- **Network**: routing asimmetrico; NAT; `SPAN` parziale; `WireGuard` MTU;
-  `iptables/pf/WinDivert`; `nftables`. 
-- **Privilegi**: admin router; `requireAdministrator`/sudo; Npcap/WinDivert. 
-- **Legal**: `RoE`; no target fuori scope; `threat-model`. 
+**(a)** and **(d)** need an extra device or cloud infrastructure, so they are
+out of scope under the no-extra-device constraint.
 
-## Decisione suggerita
+---
 
-Se confermi **"no extra device + no cloud + gratis no-problem"**, implementa
-**Fase G = (b)+(c)** con **Nyx host esistente**, **router esistente**, **CA
-trust**, **RoE**. **(a)** e **(d)** restano backlog. 
+## Scope and RoE (non-negotiable)
 
-**Dopo questo doc, serve scegliere** se fare **(b)**, **(c)**, entrambi, o
-richiedere una seconda chiarificazione sulle "4 strategie" che intendevi.
+- `core/authorization`, `core/scope` and `core/roe` are the enforcement layer;
+  the existing review references are §12 (Authorization Firewall) and §13.
+- Signed RoE, target allowlist, time window, rate cap, exclusions and audit.
+- Hard enforcement everywhere: proxy, scanners, MITM, DHCP, AP, router
+  forwarding, VPN `AllowedIPs` and sensor filtering.
+- **AP Range** uses MAC allowlisting (`macaddr_acl=1`), a DHCP allowlist,
+  nftables drops, refusal to start with an empty allowlist, `ap_isolate`,
+  audit, automatic teardown and lease healing. The same logic extends to (a–d).
+- Never intercept a device that is not authorized. Legal scope comes before
+  technique.
+
+## Remaining technical blockers (do not promise them away)
+
+- **TLS:** without the CA on the target there is no decryption. Android 7+ and
+  iOS apps ignore user-installed CAs; mTLS and pinning defeat it entirely;
+  QUIC/HTTP3 needs separate handling.
+- **Network:** asymmetric routing, NAT, partial SPAN, WireGuard MTU,
+  iptables/pf/WinDivert and nftables behaviour differ per environment.
+- **Privileges:** router admin access, `requireAdministrator`/sudo,
+  Npcap/WinDivert.
+- **Legal:** RoE, out-of-scope targets and the threat model.
+
+## Recommendation
+
+With "no extra device + no cloud", the implementable path is **Phase G =
+(b) + (c)** using the existing Nyx host, the existing router, CA trust and a
+signed RoE. Strategies (a) and (d) remain backlog and require infrastructure
+outside Nyx.

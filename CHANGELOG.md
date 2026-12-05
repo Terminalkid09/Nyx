@@ -22,6 +22,12 @@ All notable, user-visible changes to Nyx. Format follows
   `stopping`, `error`), the measured startup time and the last startup error.
 - `GET /api/version` returns the release version (`name`, `version`) for
   CI/E2E version checks; previously only `/health`, `/healthz`, `/metrics`.
+- **Scan stealth profiles** (`off`, `balanced`, `paranoid`): per-host pacing
+  with jitter, browser-like headers when the caller did not set them, and
+  adaptive backoff on 403/429/503. Active scans, fuzzing, content discovery,
+  automation and the CLI use it; Repeater and the proxy never alter the
+  operator's request. `GET/PUT /api/stealth` and a Settings panel expose the
+  profile and live counters.
 - `docs/MITM_BEYOND_LAN.md`: technical analysis of the 4 ways to extend MITM
   beyond LAN (remote sensor, WireGuard/Nyx-as-server, upstream router, cloud
   relay), prerequisites, no-extra-device/free clarity, and scope/RoE.
@@ -41,6 +47,11 @@ All notable, user-visible changes to Nyx. Format follows
   navigations never cover a loaded page.
 - Route-level error screens now show a readable message, a collapsible stack
   and a reload action instead of a bare exception string.
+- Crawler jobs follow the proxy port the engine actually bound instead of a
+  hardcoded 8080, so a crawl no longer hangs when the proxy moved.
+- Every response now carries `X-Frame-Options`, `X-Content-Type-Options` and a
+  `frame-ancestors` CSP header. The document's meta CSP keeps only directives
+  browsers honor there, removing a console error.
 
 ### Fixed
 
@@ -60,6 +71,11 @@ All notable, user-visible changes to Nyx. Format follows
   datetime adapter.
 - Test isolation: CLI tests no longer run real Alembic migrations on the shared
   hermetic test DB; `pytest-asyncio` fixture loop scope is explicit.
+- The Windows release build failed in PyInstaller Analysis on Python 3.15
+  (`distutils`/`wheel` alias conflicts) and, once built, the packaged backend
+  stopped at startup because `unittest` was excluded (`pyparsing` imports it).
+  The spec now keeps those modules, and the packaged backend starts and serves
+  the API.
 
 ### Removed
 
