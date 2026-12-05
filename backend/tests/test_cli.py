@@ -40,7 +40,10 @@ def test_build_base_request_merges_headers():
     assert request["method"] == "POST"
     assert request["headers"]["X-Test"] == "1"
     assert request["headers"]["Accept"] == "*/*"
-    assert request["headers"]["User-Agent"].startswith("Nyx-CLI")
+    # The default stealth profile sends a browser User-Agent so a CI scan is
+    # not blocked by a one-line "Nyx" rule. An explicit --header still wins.
+    assert request["headers"]["User-Agent"].startswith("Mozilla/5.0")
+    assert "Nyx" not in request["headers"]["User-Agent"]
     assert request["body"] == "a=1"
 
 

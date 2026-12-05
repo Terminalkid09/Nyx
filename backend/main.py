@@ -557,6 +557,7 @@ from api.routes.live_audit import router as live_audit_router
 from api.routes.dashboard import router as dashboard_router
 from api.routes.scan_policies import router as scan_policies_router
 from api.routes.settings import router as settings_router
+from api.routes.stealth import router as stealth_router
 from api.routes.mitm import router as mitm_router, init_mitm
 from api.routes.proxy import router as proxy_router, init_proxy
 from api.routes.auth_scan import router as auth_scan_router
@@ -620,6 +621,7 @@ app.include_router(live_audit_router)
 app.include_router(dashboard_router)
 app.include_router(scan_policies_router)
 app.include_router(settings_router)
+app.include_router(stealth_router)
 app.include_router(mitm_router)
 app.include_router(proxy_router)
 app.include_router(auth_scan_router)

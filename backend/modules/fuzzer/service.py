@@ -15,6 +15,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 from core.events.bus import EventBus
+from core.stealth import stealth
 from core.storage.models import FuzzJob, FuzzResult
 from core.storage.database import AsyncSessionLocal
 
@@ -578,7 +579,12 @@ class FuzzerService:
                     # only to the job-level authorization check.
                     from core.roe import pace
                     await pace(parsed.get("url", ""))
+                    # The raw template keeps its own User-Agent when it has one;
+                    # stealth only fills what the operator did not set.
+                    parsed["headers"] = stealth.headers(parsed.get("headers") or {})
+                    await stealth.pace(parsed.get("url", ""))
                     resp = await client.request(**parsed)
+                    stealth.note_response(parsed.get("url", ""), resp.status_code)
                     body_text = resp.text
                     resp_headers_str = "\r\n".join(f"{k}: {v}" for k, v in resp.headers.items())
                     response_str = f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}\r\n{resp_headers_str}\r\n\r\n{body_text}"

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from api.deps import ensure_authorized
 from core.authorization import authorize
+from core.stealth import stealth
 from modules.auth.models import AuthProfile, MacroStep
 from modules.auth.store import list_profiles, get_profile, create_profile, update_profile, delete_profile
 from modules.scanner.active.scanner import ActiveScanner
@@ -116,7 +117,9 @@ async def auth_scan(req: AuthenticatedScanRequest):
     base_request = {
         "method": "GET",
         "url": req.target_url,
-        "headers": {"User-Agent": "Nyx-AuthScanner/1.0"},
+        # A fixed product User-Agent is a one-line WAF rule; let the stealth
+        # profile decide unless the operator configures one explicitly.
+        "headers": stealth.headers(),
     }
 
     try:
