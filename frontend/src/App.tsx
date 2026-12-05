@@ -21,6 +21,7 @@ function lazyNamed<T extends Record<string, unknown>>(
 const Dashboard = lazyNamed(() => import('./components/Dashboard'), 'Dashboard')
 const PipelineConfig = lazyNamed(() => import('./components/PipelineConfig'), 'PipelineConfig')
 const ProxyLog = lazyNamed(() => import('./components/ProxyLog/ProxyLog'), 'ProxyLog')
+const SiteMap = lazyNamed(() => import('./components/SiteMap/SiteMap'), 'SiteMap')
 const Repeater = lazyNamed(() => import('./components/Repeater/Repeater'), 'Repeater')
 const PassiveFindings = lazyNamed(() => import('./components/Scanner/PassiveFindings'), 'PassiveFindings')
 const ActiveScanner = lazyNamed(() => import('./components/Scanner/ActiveScanner'), 'ActiveScanner')
@@ -138,6 +139,7 @@ export default function App() {
                 <Route path="/dashboard" element={<RouteErrorBoundary><Dashboard /></RouteErrorBoundary>} />
                 <Route path="/scan/new" element={<RouteErrorBoundary><PipelineConfig /></RouteErrorBoundary>} />
                 <Route path="/proxy" element={<RouteErrorBoundary><ProxyLog /></RouteErrorBoundary>} />
+                <Route path="/sitemap" element={<RouteErrorBoundary><SiteMap /></RouteErrorBoundary>} />
                 <Route path="/repeater" element={<RouteErrorBoundary><Repeater /></RouteErrorBoundary>} />
                 <Route path="/scanner" element={<RouteErrorBoundary><PassiveFindings /></RouteErrorBoundary>} />
                 <Route path="/scanner/active" element={<RouteErrorBoundary><ActiveScanner /></RouteErrorBoundary>} />
