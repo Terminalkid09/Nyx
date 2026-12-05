@@ -1,18 +1,45 @@
-# Nyx
+<p align="center">
+  <img src="desktop/icon.png" alt="Nyx Logo" width="120" />
+</p>
 
-Next-generation **local-first web security testing suite**: intercepting proxy/MITM, passive + active scanning, fuzzing, repeater, crawler, OAST, reporting, Electron desktop.
+<h1 align="center">Nyx</h1>
+<p align="center">
+  <strong>Next-Generation Web Security Testing Suite</strong>
+</p>
+
+<p align="center">
+  <a href="#install--run">Install</a> •
+  <a href="#features">Features</a> •
+  <a href="#documentation">Documentation</a> •
+  <a href="#environment">Environment</a> •
+  <a href="SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.12%E2%80%933.15-blue?style=flat-square&logo=python&logoColor=white" alt="Python 3.12-3.15" />
+  <img src="https://img.shields.io/badge/react-18-61dafb?style=flat-square&logo=react&logoColor=white" alt="React 18" />
+  <img src="https://img.shields.io/badge/electron-43-47848f?style=flat-square&logo=electron&logoColor=white" alt="Electron 43" />
+  <img src="https://img.shields.io/badge/Go-1.22-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.22" />
+  <img src="https://img.shields.io/badge/C++17-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="C++17" />
+  <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License" />
+  <img src="https://img.shields.io/badge/platform-windows%20%7C%20macos%20%7C%20linux-brightgreen?style=flat-square" alt="Cross-platform" />
+</p>
+
+---
+
+**Nyx** is a next-generation, **local-first web security testing suite**: an intercepting proxy with LAN MITM, passive + active scanning, fuzzing, repeater, crawler, self-hosted OAST, and professional reporting — shipped as an **Electron desktop app** (no Python required), a **Docker stack**, or a **source checkout**.
 
 Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43 · FastAPI + mitmproxy · SQLite/PostgreSQL · Go collaborator.
 
 ---
 
-## Install & run fast
+## Install & run
 
 ### Desktop (recommended)
 
-Download installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/portable, macOS DMG, Linux AppImage/deb. No Python required.
+Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI, macOS DMG, Linux AppImage/deb. No Python required.
 
-Packaged desktop uses token auth. **Windows app needs UAC** (`requireAdministrator`). See [docs/PACKAGING.md](docs/PACKAGING.md).
+The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). See [docs/PACKAGING.md](docs/PACKAGING.md).
 
 ### Source
 
@@ -29,7 +56,7 @@ cd ../frontend && npm ci && npm run dev   # http://127.0.0.1:5173, proxies API t
 cd ../desktop && npm ci && npm start
 ```
 
-Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=127.0.0.1` to bind loopback.** Never expose proxy to untrusted networks.
+Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=127.0.0.1` to bind loopback.** Never expose the proxy to untrusted networks.
 
 ### Quality gates
 
