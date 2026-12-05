@@ -117,6 +117,9 @@ async def lifespan(app: FastAPI):
 
     passive_scanner = PassiveScanner(event_bus)
     passive_scanner.register()
+    app.state.passive_scanner = passive_scanner
+    from api.routes.scanner import init_passive_scanner
+    init_passive_scanner(passive_scanner)
     active_scanner = ActiveScanner(event_bus)
     app.state.active_scanner = active_scanner
     from api.routes.auth_scan import init_auth_scanner
@@ -155,6 +158,11 @@ async def lifespan(app: FastAPI):
     if not ok:
         logger.critical("Proxy engine failed to start: %s", msg)
         raise RuntimeError(f"Proxy engine failed to start: {msg}")
+
+    # Firewall rules are an OS mutation: create them only in a real app boot,
+    # never as a side effect of importing this module.
+    from api.routes.mitm import startup_mitm
+    startup_mitm()
 
     # Start the CA portal now that the proxy has generated the CA — targets can
     # reach http://<nyx-ip>:18081/ to install/remove the CA without touching

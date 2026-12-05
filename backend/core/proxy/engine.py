@@ -982,6 +982,32 @@ class ProxyEngine:
         # really started. False here means traffic will not reach the proxy
         # automatically and the UI should suggest manual proxy (Stealth).
         self.transport_ready: bool = False
+        # Explicit lifecycle state instead of inferring readiness from
+        # "does the port accept a connection". The UI shows a real phase and
+        # the measured startup time; a failed start keeps the reason.
+        self.state: str = "stopped"  # stopped | starting | running | stopping | error
+        self.state_changed_at: float = time.time()
+        self.last_error: str | None = None
+        self.last_startup_ms: int | None = None
+        self.started_at: float | None = None
+
+    def _set_state(self, state: str, error: str | None = None) -> None:
+        self.state = state
+        self.state_changed_at = time.time()
+        if error is not None:
+            self.last_error = error
+        if state == "running":
+            self.last_error = None
+
+    def state_snapshot(self) -> dict:
+        """JSON-safe lifecycle snapshot for /api/mitm/status."""
+        return {
+            "state": self.state,
+            "state_changed_at": self.state_changed_at,
+            "last_startup_ms": self.last_startup_ms,
+            "started_at": self.started_at,
+            "last_error": self.last_error,
+        }
 
     def register_addon(self, addon):
         self._addons.append(addon)
@@ -1026,6 +1052,8 @@ class ProxyEngine:
         self.fastapi_loop = fastapi_loop
         self._stopped.clear()
         self._startup_done.clear()
+        self._set_state("starting")
+        _started_monotonic = time.monotonic()
         # Clear any stale system proxy settings left by a previous Nyx session
         # that crashed or was killed while in transparent mode — this is the #1
         # reason browsers and OpenCode stop working after a bad Nyx shutdown.
@@ -1048,6 +1076,7 @@ class ProxyEngine:
             self._start_error = None
             msg = f"Proxy failed to start: {err}"
             logger.error(msg)
+            self._set_state("error", msg)
             return False, msg
         if self._startup_done.is_set():
             # Give the new listener a moment to bind (the bind happens inside
@@ -1062,14 +1091,24 @@ class ProxyEngine:
                 err, self._start_error = self._start_error, None
                 msg = f"Proxy failed to start: {err}"
                 logger.error(msg)
+                self._set_state("error", msg)
                 return False, msg
-            logger.info("Proxy engine ready on %s:%d", self.host, self.port)
+            self.last_startup_ms = int((time.monotonic() - _started_monotonic) * 1000)
+            self.started_at = time.time()
+            self._set_state("running")
+            logger.info(
+                "Proxy engine ready on %s:%d in %d ms",
+                self.host, self.port, self.last_startup_ms,
+            )
             return True, "Proxy running"
         msg = "Proxy did not become ready within 15s — check backend logs"
         logger.error(msg)
+        self._set_state("error", msg)
         return False, msg
 
     def stop(self):
+        if self.state != "stopped":
+            self._set_state("stopping")
         self._stopped.set()
         if self._master:
             try:
@@ -1085,6 +1124,8 @@ class ProxyEngine:
                 logger.warning("Proxy thread still alive after 30s shutdown — proceeding anyway")
         self._thread = None
         self._master = None
+        self.started_at = None
+        self._set_state("stopped")
         _stop_windivert()
         # Re-disable IP forwarding on physical interfaces and clear any system
         # proxy left behind by mitmproxy so browsers/apps work normally after

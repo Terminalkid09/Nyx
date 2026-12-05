@@ -39,6 +39,7 @@ def test_firewall_helpers_are_noops_off_windows(linux):
 def test_windows_firewall_passes_arguments_without_a_shell(monkeypatch):
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     calls = []
+    state = {"exists": False}
 
     class Completed:
         returncode = 0
@@ -46,8 +47,18 @@ def test_windows_firewall_passes_arguments_without_a_shell(monkeypatch):
         stderr = ""
 
     def fake_run(argv, **kwargs):
+        # Model netsh: `show` reports the rule only once `add` succeeded, so
+        # the transactional verify in ensure_windows_firewall is exercised.
         calls.append((argv, kwargs))
-        return Completed()
+        result = Completed()
+        if "show" in argv:
+            result.returncode = 0 if state["exists"] else 1
+            result.stdout = (
+                "Rule Name: Nyx Proxy TCP 8080\n" if state["exists"] else "No rules match"
+            )
+        elif "add" in argv:
+            state["exists"] = True
+        return result
 
     monkeypatch.setattr(subprocess, "run", fake_run)
 
@@ -56,11 +67,17 @@ def test_windows_firewall_passes_arguments_without_a_shell(monkeypatch):
     assert argv[:4] == ["netsh", "advfirewall", "firewall", "show"]
     assert "shell" not in kwargs
 
-    assert mitm_admin.ensure_windows_firewall(8080) is True
-    argv, _ = calls[-1]
-    assert "add" in argv and "localport=8080" in argv
+    add_calls = [argv for argv, _ in calls if "add" in argv]
+    assert len(add_calls) == 1
+    add_argv = add_calls[0]
+    assert "localport=8080" in add_argv
     # A shell string would be one element and would re-open SEC-01.
-    assert isinstance(argv, list) and all(isinstance(part, str) for part in argv)
+    assert isinstance(add_argv, list) and all(isinstance(part, str) for part in add_argv)
+    assert all("shell" not in kwargs for _, kwargs in calls)
+
+    # Idempotent: the verified rule is reused, not added again.
+    assert mitm_admin.ensure_windows_firewall(8080) is True
+    assert len([argv for argv, _ in calls if "add" in argv]) == 1
 
 
 def test_darwin_pipe_is_rewritten_without_a_shell(monkeypatch):
