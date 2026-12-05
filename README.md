@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/python-3.10-blue?style=flat-square&logo=python&logoColor=white" alt="Python 3.10" />
+  <img src="https://img.shields.io/badge/python-3.10%20%7C%203.15-blue?style=flat-square&logo=python&logoColor=white" alt="Python 3.10-3.15" />
   <img src="https://img.shields.io/badge/react-18-61dafb?style=flat-square&logo=react&logoColor=white" alt="React 18" />
   <img src="https://img.shields.io/badge/electron-43-47848f?style=flat-square&logo=electron&logoColor=white" alt="Electron 43" />
   <img src="https://img.shields.io/badge/Go-1.22-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.22" />
@@ -621,7 +621,7 @@ ProxyEngine (mitmproxy thread)
 |-------|-----------|---------|
 | **Desktop** | Electron 43 | Native wrapper with auto-update, system tray, one-click launch |
 | **Frontend** | React 18, TypeScript, Tailwind CSS, Vite | Modern dark-theme SPA with live WebSocket updates |
-| **Backend** | Python 3.10, FastAPI, SQLAlchemy, mitmproxy | REST/WS API, proxy engine, scanners, fuzzer, auto-exploit, reports |
+| **Backend** | Python 3.10-3.15, FastAPI, SQLAlchemy, mitmproxy | REST/WS API, proxy engine, scanners, fuzzer, auto-exploit, reports |
 | **Collaborator** | Go 1.22, custom DNS/HTTP server | Out-of-band (OAST) interaction detection — records DNS + HTTP callbacks, forwards via webhook |
 | **Native module** | C++17, pybind11 | High-performance gRPC protobuf frame parser for inspecting gRPC traffic |
 | **Database** | SQLite (default) or PostgreSQL | Persistent storage for all traffic, findings, and configs |

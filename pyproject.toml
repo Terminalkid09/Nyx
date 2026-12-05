@@ -1,0 +1,24 @@
+# Python support policy: every CPython release from 3.10 through 3.15 must be
+# able to run Nyx. Dependencies resolve per interpreter: mitmproxy 11.x on
+# 3.10/3.11, mitmproxy 12.x (Python 3.12+ floor) on 3.12 and newer — see
+# backend/requirements.txt.
+[project]
+name = "nyx"
+version = "1.0.0"
+description = "Modular web security testing platform"
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+
+[tool.pytest.ini_options]
+# Plain `pytest` from the repo root must work: no --asyncio-mode flag and no
+# PYTHONPATH export (CI passes both, which hid the missing config).
+asyncio_mode = "auto"
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]

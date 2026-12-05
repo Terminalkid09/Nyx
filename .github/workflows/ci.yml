@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, dev]
+    branches: [main, develop, dev, dev-network]
   pull_request:
     branches: [main, dev]
 
@@ -84,6 +84,33 @@ jobs:
             backend/core/storage/encrypted.py \
             backend/api/routes/compliance.py \
             -q
+
+  backend-python-matrix:
+    name: Backend Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    # 3.15 is a canary until every dependency and OS integration is verified.
+    continue-on-error: ${{ matrix.python-version == '3.15' }}
+    strategy:
+      fail-fast: false
+      # Together with the 3.10 jobs above this covers every release in
+      # requires-python (>=3.10): 3.10 here, 3.11-3.15 in the matrix.
+      matrix:
+        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Python dependencies
+        run: pip install -r backend/requirements-dev.txt
+
+      - name: Run backend test suite
+        run: python -m pytest backend/tests -q --asyncio-mode=auto --tb=short
+        env:
+          PYTHONPATH: backend
 
   frontend:
     name: Frontend Build, Type Check, Lint & Tests
