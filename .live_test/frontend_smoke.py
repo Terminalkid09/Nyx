@@ -3,12 +3,14 @@
 Loads every primary route, fails on the route error card or uncaught page
 errors, and exercises the new Site Map and Scan Stealth controls.
 """
+import json
+import os
 import sys
 import time
 
 from playwright.sync_api import sync_playwright
 
-BASE = "http://127.0.0.1:8010"
+BASE = os.environ.get("NYX_BASE", "http://127.0.0.1:8010")
 ROUTES = [
     "/dashboard", "/proxy", "/sitemap", "/repeater", "/scanner",
     "/scanner/active", "/fuzzer", "/interceptor", "/mitm", "/network",
@@ -36,6 +38,13 @@ def main() -> int:
             "localStorage.setItem('nyx_onboarding_complete','true');"
             "localStorage.setItem('nyx_tutorial_dismissed','true');"
         )
+        token = os.environ.get("NYX_TOKEN", "")
+        if token:
+            page.add_init_script(
+                "window.nyxDesktop = { getSessionToken: async () => "
+                + json.dumps(token)
+                + ", getApiKey: async () => null };"
+            )
         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda exc: page_errors.append(str(exc)))
         page.on("requestfailed", lambda req: failed_requests.append(f"{req.method} {req.url} {req.failure}"))

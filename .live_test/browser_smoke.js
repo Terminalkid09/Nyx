@@ -43,12 +43,12 @@ app.whenReady().then(async () => {
   const badge = await win.webContents.executeJavaScript(
     "document.getElementById('capture-badge').textContent"
   );
-  check('badge reflects capture+TLS-off', badge, '⬤ PROXIED (HTTP only)');
+  check('badge reflects capture+TLS-off', badge, 'PROXIED · HTTP');
 
   const dot = await win.webContents.executeJavaScript(
     "document.getElementById('proxy-dot').style.background"
   );
-  check('proxy dot is lit', dot.includes('168, 85, 247'), true);
+  check('proxy dot is lit', dot.includes('167, 139, 250'), true);
 
   const hosts = await win.webContents.executeJavaScript(
     "['example.com','192.168.1.1:8080/admin','localhost:3000','admin'].map(h => HOST_LIKE.test(h))"
@@ -60,7 +60,7 @@ app.whenReady().then(async () => {
   const off = await win.webContents.executeJavaScript(
     "document.getElementById('capture-badge').textContent"
   );
-  check('badge shows not captured', off, '○ NOT CAPTURED');
+  check('badge shows not captured', off, 'CAPTURE OFF');
 
   const webviewCount = await win.webContents.executeJavaScript(
     "document.querySelectorAll('webview').length"

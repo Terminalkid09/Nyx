@@ -38,7 +38,8 @@ LAN = os.environ.get("NYX_LAN", _lan_ip())
 TARGET_LAN = f"http://{LAN}:8099"
 PROXY = f"http://{LAN}:{PROXY_PORT}"
 
-client = httpx.Client(timeout=60)
+TOKEN = os.environ.get("NYX_TOKEN", "")
+client = httpx.Client(timeout=60, headers={"X-Nyx-Token": TOKEN} if TOKEN else None)
 results: list[tuple[str, bool, str]] = []
 
 

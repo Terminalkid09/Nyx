@@ -33,7 +33,8 @@ LAN = os.environ.get("NYX_LAN", _lan_ip())
 TARGET_LAN = f"http://{LAN}:8099"
 PROXY = os.environ.get("NYX_PROXY", f"http://{LAN}:8080")
 
-client = httpx.Client(timeout=90)
+TOKEN = os.environ.get("NYX_TOKEN", "")
+client = httpx.Client(timeout=90, headers={"X-Nyx-Token": TOKEN} if TOKEN else None)
 checks: list[tuple[str, bool, str]] = []
 # Unique per run: the passive scanner dedupes repeated (session, url) pairs, so
 # a fixed URL would stop producing findings on the second run.
