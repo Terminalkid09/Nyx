@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, dev]
+    branches: [main, develop, dev, dev-web]
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, dev-web]
 
 jobs:
   backend-unit:
@@ -13,10 +13,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.15'
 
       - name: Install Python dependencies
         run: pip install -r backend/requirements-dev.txt
@@ -40,10 +40,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.15'
 
       - name: Install Python dependencies
         run: pip install -r backend/requirements-dev.txt
@@ -60,10 +60,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.15'
 
       - name: Install Python dependencies
         run: pip install -r backend/requirements.txt
@@ -84,6 +84,60 @@ jobs:
             backend/core/storage/encrypted.py \
             backend/api/routes/compliance.py \
             -q
+
+  backend-deps-windows:
+    name: Backend Dependencies (Windows fresh install)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      # This job exists because the 2.0.0 tree asked for pydivert>=3 while
+      # mitmproxy 11.0.2 pinned pydivert<=2.1.0: every Windows user who cloned
+      # the repo got ResolutionImpossible before a single test ran. A Linux
+      # runner cannot see it (the pin is win32-only), so the install itself is
+      # the test. It also proves the 3.15 wheels exist on Windows (the CI
+      # runner has no MSVC, so any source build fails here).
+      - name: Install exactly what the README tells users to install
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      - name: Import the app from a clean install
+        working-directory: backend
+        env:
+          # Importing main must not reconfigure the runner's network stack.
+          NYX_SKIP_OS_CLEANUP: '1'
+        run: python -c "import main; print('import ok')"
+
+  backend-compat:
+    name: Backend Install (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python ${{ matrix.python }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The supported floor and the release before the new 3.15 job: a
+      # dependency that silently drops 3.12 must fail here, not in a user's
+      # environment.
+      - name: Install dependencies from the lockstep requirements
+        run: pip install -r backend/requirements.txt
+
+      - name: Import the app
+        working-directory: backend
+        env:
+          NYX_SKIP_OS_CLEANUP: '1'
+        run: python -c "import main; print('import ok')"
 
   frontend:
     name: Frontend Build, Type Check, Lint & Tests
