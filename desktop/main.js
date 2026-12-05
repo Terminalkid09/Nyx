@@ -1,4 +1,4 @@
-﻿const { app, BrowserWindow, dialog, ipcMain, session, screen } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session, screen } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const { spawn } = require('child_process');

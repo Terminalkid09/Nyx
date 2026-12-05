@@ -58,7 +58,7 @@
                   "win":  {
                               "target":  [
                                              "nsis",
-                                             "portable"
+                                             "msi"
                                          ],
                               "icon":  "icon.ico",
                               "requestedExecutionLevel":  "requireAdministrator"

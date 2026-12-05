@@ -5,6 +5,28 @@ import threading
 import time as _time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+
+# A windowed PyInstaller build (console=False) has no stdout/stderr streams.
+# uvicorn and the logging handlers write to them, and on Windows a write to a
+# closed stream raises OSError — the packaged backend then exits silently
+# before binding its port (the desktop window stays black). Bind the real
+# streams to a log file under NYX_HOME so the app keeps working and the log is
+# still inspectable.
+if getattr(__import__("sys"), "frozen", False) and (__import__("sys").stdout is None or __import__("sys").stderr is None):
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    _log_dir = _Path(os.environ.get("NYX_HOME") or os.environ.get("LOCALAPPDATA") or os.getcwd())
+    try:
+        _log_dir.mkdir(parents=True, exist_ok=True)
+        _log_file = open(_log_dir / "nyx-backend.log", "a", encoding="utf-8", buffering=1)
+    except OSError:
+        _log_file = open(os.devnull, "w", encoding="utf-8")
+    if _sys.stdout is None:
+        _sys.stdout = _log_file
+    if _sys.stderr is None:
+        _sys.stderr = _log_file
+
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from core.config import settings
 from core.events.bus import EventBus
