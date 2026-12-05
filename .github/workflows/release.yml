@@ -78,8 +78,8 @@ jobs:
           - os: windows-latest
             target: --win
             asset_pattern: |
-              desktop/dist/*.exe
-              desktop/dist/*.exe.blockmap
+              desktop/dist/Nyx-Setup-*.exe
+              desktop/dist/Nyx-Setup-*.exe.blockmap
               desktop/dist/latest.yml
           - os: macos-latest
             target: --mac
