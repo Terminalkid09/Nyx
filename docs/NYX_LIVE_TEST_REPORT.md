@@ -132,7 +132,7 @@ Built with:
 .venv315/Scripts/python.exe -m PyInstaller --noconfirm desktop/nyx-backend.spec
 ```
 
-Result: `dist/nyx-backend.exe`, **103,394,149 bytes**. Started standalone:
+Result: `dist/nyx-backend.exe`, **103,395,680 bytes**. Started standalone:
 
 - `/health` → 200, version 2.0.0, database OK, proxy alive;
 - `/api/version`, `/api/stealth`, passive stats, Site Map and Repeater → 200;
@@ -160,14 +160,17 @@ npm run dist -- --win --publish never
 
 | Artifact | Size | Notes |
 |---|---|---|
-| `Nyx-Setup-2.0.0.exe` | 204,423,929 B | NSIS, one-click, per-user |
-| `Nyx 2.0.0.exe` | 204,246,605 B | portable |
+| `Nyx-Setup-2.0.0.exe` | 204,427,078 B | NSIS, one-click, per-user |
+| `Nyx 2.0.0.exe` | 204,249,736 B | portable |
 | `latest.yml` | — | `version: 2.0.0`, SHA-512 and size recorded |
+
+The artifacts were rebuilt after the final fuzzer fix; the sizes above and the
+hash in `latest.yml` describe that build.
 
 `win-unpacked/` contains:
 
 - `Nyx.exe` — its embedded manifest contains `requireAdministrator`;
-- `resources/backend/nyx-backend.exe` — 103,394,149 B (same binary tested above);
+- `resources/backend/nyx-backend.exe` — 103,395,680 B (same binary tested above);
 - `resources/backend/nyx-collaborator.exe` — 7,438,336 B (fresh Go build);
 - `resources/frontend/index.html` + `assets/`.
 
