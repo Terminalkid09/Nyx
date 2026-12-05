@@ -70,6 +70,14 @@ a = Analysis(
         "jinja2",
         "mitmproxy",
         "mitmproxy.tools.dump",
+        # mitmproxy 12 ships its native transports in separate distributions.
+        # Without them the packaged backend starts but transparent mode and
+        # HTTP/3 support are missing at runtime.
+        "mitmproxy_rs",
+        "mitmproxy_windows",
+        "mitmproxy.platform.windows",
+        "mitmproxy.proxy.layers.tls",
+        "mitmproxy.addons.proxyauth",
         "scapy",
         "scapy.all",
         "modules.scanner.passive.scanner",
