@@ -156,12 +156,13 @@ a = Analysis(
         "jupyter",
         "notebook",
         "test",
-        "unittest",
+        # unittest must stay: pyparsing.testing (imported by mitmproxy's
+        # flow filter) imports it, and excluding it makes the packaged
+        # backend fail at startup with ModuleNotFoundError.
         "pytest",
-        "distutils",
-        "setuptools",
-        "wheel",
-        "pip",
+        # Do NOT exclude distutils, setuptools, wheel or pip: PyInstaller's
+        # setuptools hook aliases its vendored copies under those names, and
+        # excluding the target aborts Analysis on Python 3.15.
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
