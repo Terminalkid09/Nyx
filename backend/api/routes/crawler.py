@@ -1,7 +1,7 @@
 import uuid
 import asyncio
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional
 
@@ -64,10 +64,15 @@ class CrawlFormResponse(BaseModel):
     forms: list[dict] = []
 
 
-def _run_crawl_in_background(job_id: str, body: CrawlStartRequest):
+def _run_crawl_in_background(
+    job_id: str, body: CrawlStartRequest, proxy_port: int = 8080
+):
     async def crawl_task():
         try:
-            crawler = CrawlerService(event_bus)
+            # The proxy port is not always 8080: the engine moves when the
+            # default is busy. A crawler pointed at the wrong port hangs on
+            # every navigation until its timeout.
+            crawler = CrawlerService(event_bus, proxy_port=proxy_port)
             _crawl_jobs[job_id]["crawler_service"] = crawler
 
             # Subscribe to real-time progress updates
@@ -118,11 +123,13 @@ def _run_crawl_in_background(job_id: str, body: CrawlStartRequest):
 
 
 @router.post("/start")
-async def start_crawl(body: CrawlStartRequest):
+async def start_crawl(body: CrawlStartRequest, request: Request):
     decision = await authorize(
         body.session_id, body.start_url, require_session=True
     )
     ensure_authorized(*decision)
+    engine = getattr(request.app.state, "proxy_engine", None)
+    proxy_port = int(getattr(engine, "port", 8080) or 8080)
     job_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     _crawl_jobs[job_id] = {
@@ -136,7 +143,7 @@ async def start_crawl(body: CrawlStartRequest):
         "created_at": now,
     }
 
-    _run_crawl_in_background(job_id, body)
+    _run_crawl_in_background(job_id, body, proxy_port=proxy_port)
 
     return CrawlJobResponse(
         id=job_id,
