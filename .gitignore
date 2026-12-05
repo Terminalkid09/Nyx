@@ -161,3 +161,8 @@ freebuff-chat-*.md
 .live_test/live_run/
 .live_test/tls/
 # Freebuff client metadata
+
+# Live-test screenshots and runtime capture output
+.live_test/*.png
+/stats/
+session-*.md
