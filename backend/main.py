@@ -443,6 +443,23 @@ for _sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
 from core.api_auth import verify_api_key
 app.middleware("http")(verify_api_key)
 
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    """Headers that browsers only honor outside a meta tag.
+
+    ``frame-ancestors`` is ignored when delivered through
+    ``<meta http-equiv>`` (Chrome logs a console error), so the clickjacking
+    guard is sent as a response header. A CSP header and the document's meta
+    policy are both enforced; they do not replace each other.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    if "content-security-policy" not in response.headers:
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    return response
+
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
 from api.routes.system import router as system_router
