@@ -28,7 +28,7 @@ tested on this machine, it says so instead of implying coverage.
 | Windows installer (NSIS + MSI) | **built for 2.0.0; app executable requests administrator; signing skipped (no certificate)** |
 | Port-conflict fallback (API, proxy, CA portal, collaborator) | **pass** — every listener moved and reported its real port |
 | MITM proxy TLS simulation (CA trust ON/OFF) | **6/6 passed** |
-| Transparent LAN MITM (Docker lab: redirect + ARP + TLS) | **10/10 checks passed**; Windows WinDivert on a physical LAN not executed |
+| Transparent LAN MITM (Docker lab: redirect + ARP + TLS) | **10/10 checks passed**; reactive ARP/libpcap path re-validated in a libpcap-enabled container; Windows WinDivert on a physical LAN not executed |
 | Installed app UI launch | **not executed** — UAC prompt cannot be automated from a non-elevated shell |
 
 ---
@@ -142,8 +142,8 @@ Frontend live checks:
 
 **6/6 checks passed.** This is real TLS interception through Nyx's proxy, not a
 mock. The transparent LAN path was then exercised end to end in a Docker lab
-(§4d); WinDivert on a physical Windows LAN still requires an elevated host
-and a second device (see §8).
+(§4d); the reactive ARP/libpcap gap is closed (§4d follow-up). WinDivert on a
+physical Windows LAN still requires an elevated host and a second device (see §8).
 
 ---
 
@@ -204,12 +204,15 @@ backend ran with `API_REQUIRE_SESSION_TOKEN=1`.
 | ARP poisoning | while active the victim's gateway entry was Nyx's MAC; after stop it returned to the bridge MAC |
 | `POST /api/mitm/stop` | **200**, rules removed, `active=false`; HTTPS falls back to the target's self-signed cert |
 
-Observed limitation: the backend image lacks libpcap, so the reactive ARP
-sniffer could not open its filter and the spoofer used the 30-second keep-alive
-(poisoning still landed, as the cache check shows). The container also cannot
-resolve its own MAC through ARP, which `ARPSpoofer.start` tries first. Neither
-changed the redirect/TLS result, but the stealth answer path needs a dedicated
-test with libpcap/Npcap.
+Follow-up (fixed and re-tested): `ARPSpoofer._get_local_mac()` now reads the
+interface table via psutil instead of probing our own IP with ARP, and the
+backend image installs `libpcap0.8`. In a libpcap-enabled container the
+reactive sniffer compiled its `arp` filter, resolved the container's MAC
+(`7a:81:53:b4:ab:a6`) and started without the previous
+"Could not determine local MAC" / "libpcap is not available" warnings; a
+forced-ARP run (`spoof_method=arp`, `arp_mode=reactive`) brought the spoofer
+up in reactive mode cleanly. The redirect/TLS result of the original 10/10
+lab run is unchanged.
 
 ---
 
