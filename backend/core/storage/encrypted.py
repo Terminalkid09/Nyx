@@ -12,7 +12,7 @@ Usage:
     set NYX_SQLCIPHER_KEY=your-strong-password-here
 
 Dependencies:
-    pip install pysqlcipher3   (optional; silently degrades to plain SQLite)
+    pip install pysqlcipher3   (optional; falls back to plain SQLite with a warning)
 """
 import logging
 import os

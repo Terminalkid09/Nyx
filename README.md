@@ -48,7 +48,7 @@
 | **Recommendation Engine** | Auto-suggests next actions (fuzz, exploit, scan) when findings are created |
 | **Auto Exploit** | URL structure analysis + DB findings lookup → smart CWE suggestions with ranking |
 | **Compliance Reports** | OWASP Top 10, PCI-DSS v4.0, GDPR Art. 32 compliance reports auto-generated from findings |
-| **Security Hardening** | SQLCipher AES-256 encryption at-rest, token-bucket rate limiting, Prometheus metrics, structured JSON logging, sensitive header redaction, immutable audit trail |
+| **Security Hardening** | Optional SQLCipher AES-256 encryption at-rest (**opt-in, off by default**; see [Database encryption](#sqlcipher-encryption-at-rest-opt-in)), token-bucket rate limiting, Prometheus metrics, structured JSON logging, sensitive header redaction, immutable audit trail |
 | **Operations & Compliance** | Health checks (`/health`, `/healthz`), `/metrics` endpoint, 900+ tests, CI/CD pipeline, Electron code signing |
 
 Nyx is an open-source web security testing platform. It provides traffic interception, automated scanning, fuzzing, and reporting — with a focus on LAN-based zero-config MITM interception and self-hosted OAST.
@@ -725,16 +725,30 @@ GET /api/compliance/full
 GET /api/compliance/status
 ```
 
-### SQLCipher Encryption at-Rest
+### SQLCipher Encryption at-Rest (opt-in)
 
-Enable AES-256-CBC encryption for the database:
+**By default the database is not encrypted.** `nyx.db` stores captured
+requests and responses, cookies, tokens and findings in plaintext. That is
+inherent to an interception tool, but it means the file is readable by anyone
+who can read your user profile, and by any backup that copies it.
+
+The primary control is **full-disk encryption** (BitLocker / FileVault / LUKS).
+As an additional layer Nyx supports SQLCipher AES-256-CBC, which is **not
+bundled with the desktop installers** and must be enabled manually:
 
 ```bash
 pip install pysqlcipher3
 export NYX_SQLCIPHER_KEY="your-strong-password"
 ```
 
-The database file (`nyx.db`) is encrypted with the key. Without the key, the file is unreadable. Recommended for: production deployments, compliance (PCI-DSS §3.4, GDPR Art. 32), and shared environments.
+When enabled, `nyx.db` is encrypted with the key and is unreadable without it.
+If the key is unset — or `pysqlcipher3` is missing — the backend logs a warning
+at startup and keeps using plain SQLite. Recommended for: production
+deployments, compliance (PCI-DSS §3.4, GDPR Art. 32), and shared environments.
+
+Header redaction (`Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`) covers
+headers only: credentials carried in bodies, query strings or non-header
+fields are stored as captured.
 
 ### Prometheus Metrics
 

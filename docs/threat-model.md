@@ -114,9 +114,12 @@ External (untrusted):
 
 ## Residual Risks (Accepted)
 
-1. **SQLite stores traffic in cleartext.** Mitigated by file permissions and
-   disk encryption. Encryption at rest via SQLCipher would add a build
-   dependency and complexity for marginal gain in a desktop tool.
+1. **SQLite stores traffic in cleartext by default.** File permissions, the
+   retention policy and full-disk encryption are the primary mitigations.
+   SQLCipher AES-256 is available as an opt-in (`NYX_SQLCIPHER_KEY` plus
+   `pysqlcipher3`), but it is not bundled with the desktop builds and the
+   backend warns at startup while it is disabled — encryption at rest must
+   not be assumed.
 2. **CA portal on 0.0.0.0:18081 is reachable from LAN.** The portal only
    serves static pages; an attacker on the LAN could serve a malicious CA,
    but the user must explicitly trust and install it. The portal is essential

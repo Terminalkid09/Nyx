@@ -14,6 +14,14 @@ if is_sqlcipher_available():
     # Replace the plain sqlite driver with sqlcipher-aware driver
     _db_url = _db_url.replace("sqlite+aiosqlite://", "sqlite+pysqlcipher://")
     logger.info("SQLCipher driver detected — database will be encrypted at rest")
+else:
+    # Say it once, plainly: the DB holds captured credentials in the clear and
+    # nothing in the default install encrypts it.
+    logger.warning(
+        "Database encryption at rest is disabled — captured traffic, cookies "
+        "and tokens are stored in plaintext. Enable NYX_SQLCIPHER_KEY (requires "
+        "pysqlcipher3) or full-disk encryption."
+    )
 
 _is_sqlite = _db_url.startswith("sqlite")
 _connect_args = {"check_same_thread": False} if _is_sqlite else {}
