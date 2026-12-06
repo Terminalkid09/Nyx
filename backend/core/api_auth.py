@@ -1,5 +1,6 @@
 import hmac
 import logging
+import os
 import time
 import threading
 from collections import defaultdict
@@ -51,28 +52,178 @@ def _load_or_generate_key() -> str:
 API_KEY = _load_or_generate_key()
 
 
+# ── Request-origin hardening (DNS rebinding / cross-site) ───────────────────
+# request.client.host is only the TCP peer, so every web page open in a
+# browser on this machine reaches the API as 127.0.0.1. Two independent checks
+# keep foreign pages out:
+#   * Host must name this API (loopback hostname). After a DNS rebind the
+#     browser keeps sending the attacker's hostname, which is rejected.
+#   * Origin / Sec-Fetch-Site must describe a local UI, blocking plain
+#     cross-site fetches and form posts (including POST /api/shutdown).
+_ALLOWED_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+_LOOPBACK_PEERS = _ALLOWED_HOSTNAMES
+# Backend default port + Vite dev server port.
+_UI_ORIGIN_PORTS = frozenset({8000, 5173})
+
+
+def _allowed_hostnames() -> frozenset[str]:
+    """Loopback names plus optional ``NYX_ALLOWED_HOSTS`` extras.
+
+    The extras exist for test clients with synthetic Host headers ("test",
+    "testserver") and for custom reverse proxies. Production defaults never
+    set the variable, so there only loopback names are accepted.
+    """
+    extra = os.environ.get("NYX_ALLOWED_HOSTS", "")
+    if not extra.strip():
+        return _ALLOWED_HOSTNAMES
+    return _ALLOWED_HOSTNAMES | {
+        name.strip().lower().rstrip(".") for name in extra.split(",") if name.strip()
+    }
+
+
+def _parse_port(text: str) -> int | None:
+    if not (text.isascii() and text.isdigit()):
+        return None
+    port = int(text)
+    return port if 0 < port <= 65535 else None
+
+
+def _parse_host(value: str | None) -> tuple[str, int | None] | None:
+    """Split a Host header into ``(lowercase hostname, port or None)``.
+
+    Returns None for anything that is not a plain ``host[:port]`` value:
+    userinfo (``a@b``), comma-separated lists, whitespace/control characters,
+    unbracketed IPv6, non-numeric/out-of-range ports and empty names are all
+    rejected.
+    """
+    if value is None:
+        return None
+    value = value.strip()
+    if not value or len(value) > 255:
+        return None
+    if any(c in value for c in "@/\\,; \t\r\n") or any(ord(c) < 0x20 for c in value):
+        return None
+    port: int | None = None
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 0:
+            return None
+        name = value[1:end]
+        rest = value[end + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                return None
+            port = _parse_port(rest[1:])
+            if port is None:
+                return None
+    else:
+        if value.count(":") > 1:
+            return None
+        name, sep, port_text = value.partition(":")
+        if sep:
+            port = _parse_port(port_text)
+            if port is None:
+                return None
+    name = name.lower()
+    if name.endswith("."):
+        name = name[:-1]
+    if not name or "%" in name:
+        return None
+    return name, port
+
+
+def host_allowed(host_header: str | None) -> bool:
+    """True when the Host header names a host this API is served under."""
+    parsed = _parse_host(host_header)
+    return parsed is not None and parsed[0] in _allowed_hostnames()
+
+
+def origin_allowed(origin: str, host_header: str | None, scheme: str = "http") -> bool:
+    """True when a browser ``Origin`` belongs to the local UI.
+
+    Accepts loopback origins on the UI ports (the backend itself and the Vite
+    dev server) and exact same-origin matches with the request's Host header,
+    so custom API ports keep working. ``Origin: null`` (sandboxed iframes,
+    file:// pages) and every foreign hostname are rejected.
+    """
+    origin = origin.strip()
+    if not origin or origin == "null":
+        return False
+    try:
+        parsed = urlparse(origin)
+        o_scheme = (parsed.scheme or "").lower()
+        o_host = parsed.hostname
+        o_port = parsed.port
+    except ValueError:
+        return False
+    if o_scheme not in ("http", "https") or not o_host:
+        return False
+    o_host = o_host.lower()
+    if o_host.endswith("."):
+        o_host = o_host[:-1]
+    if o_host not in _allowed_hostnames():
+        return False
+    if o_port is None:
+        o_port = 443 if o_scheme == "https" else 80
+    if o_port in _UI_ORIGIN_PORTS:
+        return True
+    parsed_host = _parse_host(host_header)
+    if parsed_host is None:
+        return False
+    h_name, h_port = parsed_host
+    if h_port is None:
+        h_port = 443 if scheme == "https" else 80
+    return h_name == o_host and h_port == o_port
+
+
 async def verify_api_key(request: Request, call_next):
     if request.method == "OPTIONS":
         return await call_next(request)
     path = request.url.path
+    client_host = request.client.host if request.client else "unknown"
+
+    # ── DNS rebinding / cross-site protection (loopback peers only) ────────
+    # LAN clients are already authenticated by the API key and must keep
+    # reaching the public CA portal/check-in through a non-loopback Host.
+    if client_host in _LOOPBACK_PEERS:
+        host_header = request.headers.get("host")
+        if not host_allowed(host_header):
+            logger.warning(
+                "Rejected request with invalid Host header %r (%s %s)",
+                host_header, request.method, path,
+            )
+            return JSONResponse(status_code=400, content={"detail": "Invalid Host header"})
+        origin = request.headers.get("origin")
+        if origin is not None and not origin_allowed(origin, host_header, request.url.scheme):
+            logger.warning(
+                "Rejected cross-origin request from %r (%s %s)",
+                origin, request.method, path,
+            )
+            return JSONResponse(status_code=403, content={"detail": "Cross-origin request rejected"})
+        fetch_site = (request.headers.get("sec-fetch-site") or "").lower()
+        if fetch_site and fetch_site not in ("same-origin", "none"):
+            logger.warning(
+                "Rejected %s request (%s %s)", fetch_site, request.method, path,
+            )
+            return JSONResponse(status_code=403, content={"detail": "Cross-site request rejected"})
 
     # Only protect /api/ paths; everything else (SPA, assets, health, WS) is public
     if not path.startswith("/api/"):
         return await call_next(request)
 
-    # Rate limit ALL /api/ requests (including localhost)
-    client_host = request.client.host if request.client else "unknown"
+    # Rate limit ALL /api/ requests (including localhost). Rejected cross-site
+    # requests never reach this point, so they cannot drain the bucket shared
+    # by the legitimate UI.
     if not _check_rate_limit(client_host):
         return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Slow down."})
 
     # Allow requests from localhost to pass without key
     # (the desktop app always connects to 127.0.0.1:8000)
-    if client_host in ("127.0.0.1", "::1", "localhost"):
+    if client_host in _LOOPBACK_PEERS:
         return await call_next(request)
 
     # Certain API paths need no key
     safe_paths = {
-        "/api/auth/key",
         "/api/ca-certificate", "/api/ca-qr",
         "/api/ca-uninstall", "/api/ca-uninstall-qr",
         "/api/mitm/portal", "/api/mitm/portal/checkin",

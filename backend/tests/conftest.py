@@ -21,6 +21,11 @@ _TMP_DB_DIR = tempfile.mkdtemp(prefix="nyx-test-db-")
 _DB_FILE = (Path(_TMP_DB_DIR) / "nyx-test.db").as_posix()
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_DB_FILE}")
 
+# Test clients send synthetic Host headers ("test" via httpx base_url,
+# "testserver" via Starlette TestClient). The production Host allowlist only
+# accepts loopback names, so extend it for the test session.
+os.environ.setdefault("NYX_ALLOWED_HOSTS", "test,testserver")
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _init_test_database():

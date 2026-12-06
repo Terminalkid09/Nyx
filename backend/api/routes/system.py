@@ -278,6 +278,12 @@ async def get_api_key(request: Request):
     client_host = request.client.host if request.client else ""
     if client_host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(status_code=403, detail="API key only available from localhost")
+    # Browsers always attach Sec-Fetch-* to navigations/fetches. The desktop
+    # shell reads the key over IPC and the UI never calls this endpoint, so
+    # refusing browser requests closes the last read path a DNS-rebinding or
+    # same-site page could use to exfiltrate the key.
+    if request.headers.get("sec-fetch-site") or request.headers.get("origin"):
+        raise HTTPException(status_code=403, detail="API key is not exposed to browsers")
     from core.api_auth import API_KEY
     return PlainTextResponse(API_KEY)
 
