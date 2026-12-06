@@ -1,4 +1,5 @@
 import hmac
+import ipaddress
 import logging
 import os
 import time
@@ -64,6 +65,39 @@ _ALLOWED_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 _LOOPBACK_PEERS = _ALLOWED_HOSTNAMES
 # Backend default port + Vite dev server port.
 _UI_ORIGIN_PORTS = frozenset({8000, 5173})
+
+
+# ── Reverse-proxy trust (Docker / custom deployments) ──────────────────────
+# Behind nginx every browser request reaches the API from the proxy's address.
+# Treating that peer as "local" would disable the checks above; refusing it
+# breaks the UI (401 everywhere, and the browser has no way to obtain the
+# key). NYX_TRUSTED_PROXIES names the proxies explicitly: for those peers
+# Host, Origin and Sec-Fetch-Site are still validated and the API key is still
+# required. Trust decides *where* the checks run, never *whether* they run.
+def _trusted_proxy_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    raw = os.environ.get("NYX_TRUSTED_PROXIES", "")
+    networks = []
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid NYX_TRUSTED_PROXIES entry %r", entry)
+    return tuple(networks)
+
+
+def _is_trusted_proxy(peer: str) -> bool:
+    """True when ``peer`` is a reverse proxy configured to front this API."""
+    networks = _trusted_proxy_networks()
+    if not networks:
+        return False
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    return any(address in network for network in networks)
 
 
 def _allowed_hostnames() -> frozenset[str]:
@@ -181,11 +215,17 @@ async def verify_api_key(request: Request, call_next):
         return await call_next(request)
     path = request.url.path
     client_host = request.client.host if request.client else "unknown"
+    is_loopback = client_host in _LOOPBACK_PEERS
+    # A trusted proxy is not a local client: its requests keep every browser
+    # check and still need the key. Peer-based logic would otherwise skip the
+    # checks because the peer is the proxy, not loopback.
+    is_proxied = not is_loopback and _is_trusted_proxy(client_host)
 
-    # ── DNS rebinding / cross-site protection (loopback peers only) ────────
-    # LAN clients are already authenticated by the API key and must keep
-    # reaching the public CA portal/check-in through a non-loopback Host.
-    if client_host in _LOOPBACK_PEERS:
+    # ── DNS rebinding / cross-site protection ──────────────────────────────
+    # Runs for the loopback UI and for configured reverse proxies. Other LAN
+    # clients are authenticated by the API key and must keep reaching the
+    # public CA portal/check-in through a non-loopback Host.
+    if is_loopback or is_proxied:
         host_header = request.headers.get("host")
         if not host_allowed(host_header):
             logger.warning(
@@ -218,8 +258,9 @@ async def verify_api_key(request: Request, call_next):
         return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Slow down."})
 
     # Allow requests from localhost to pass without key
-    # (the desktop app always connects to 127.0.0.1:8000)
-    if client_host in _LOOPBACK_PEERS:
+    # (the desktop app always connects to 127.0.0.1:8000). Trusted proxies do
+    # NOT get this exemption: they authenticate with their injected key.
+    if is_loopback:
         return await call_next(request)
 
     # Certain API paths need no key
@@ -241,8 +282,31 @@ async def verify_api_key(request: Request, call_next):
 
 # Origins allowed to open a WebSocket to the local API: the UI served by this
 # backend itself, plus the Vite dev server used during frontend development.
+# Deployments behind a reverse proxy add their public origin explicitly via
+# NYX_WS_ALLOWED_ORIGINS (exact scheme/host/port matches, no wildcards).
 _WS_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "::1")
 _WS_ALLOWED_PORTS = (8000, 5173)
+
+
+def _ws_env_origins() -> frozenset[tuple[str, str, int]]:
+    origins: set[tuple[str, str, int]] = set()
+    for entry in os.environ.get("NYX_WS_ALLOWED_ORIGINS", "").split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            parsed = urlparse(entry)
+            scheme = (parsed.scheme or "").lower()
+            host = (parsed.hostname or "").lower()
+            port = parsed.port or (443 if scheme == "https" else 80)
+        except ValueError:
+            logger.warning("Ignoring invalid NYX_WS_ALLOWED_ORIGINS entry %r", entry)
+            continue
+        if scheme not in ("http", "https") or not host:
+            logger.warning("Ignoring invalid NYX_WS_ALLOWED_ORIGINS entry %r", entry)
+            continue
+        origins.add((scheme, host, port))
+    return frozenset(origins)
 
 
 def validate_ws_origin(ws: WebSocket) -> bool:
@@ -255,17 +319,25 @@ def validate_ws_origin(ws: WebSocket) -> bool:
     closes that exfiltration vector. Non-browser clients (curl, scripts, the
     Electron main process) send no Origin and are still allowed — consistent
     with the localhost trust model of the REST API.
+
+    ``NYX_WS_ALLOWED_ORIGINS`` adds exact origins for reverse-proxy
+    deployments; entries are matched by scheme/host/port and wildcards are not
+    accepted.
     """
     origin = ws.headers.get("origin", "")
     if not origin:
         return True
     try:
         parsed = urlparse(origin)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        port = parsed.port or (443 if scheme == "https" else 80)
     except ValueError:
         return False
-    if parsed.scheme not in ("http", "https"):
+    if scheme not in ("http", "https") or not host:
         return False
-    if parsed.hostname not in _WS_ALLOWED_HOSTS:
+    if (scheme, host, port) in _ws_env_origins():
+        return True
+    if host not in _WS_ALLOWED_HOSTS:
         return False
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     return port in _WS_ALLOWED_PORTS

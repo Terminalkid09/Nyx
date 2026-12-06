@@ -519,6 +519,14 @@ docker compose up --build -d
 | **Proxy** | `127.0.0.1:8080` (configure your browser) |
 | **API** | [http://localhost:8000](http://localhost:8000) |
 
+> **Security:** every published port is bound to `127.0.0.1`. The frontend
+> proxies `/api/` to the backend and injects the API key at container start
+> from a shared secret volume, so the browser never receives it. Publishing
+> port 80 on a LAN interface would expose the full API (captured traffic, MITM
+> controls, CA) to anyone who can reach it — put TLS and real authentication in
+> front before doing that, and set `NYX_TRUSTED_PROXIES` to the proxy's
+> addresses only.
+
 ### Source (development)
 
 ```bash

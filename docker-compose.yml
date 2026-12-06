@@ -33,6 +33,16 @@ services:
       PROXY_HOST: 0.0.0.0
       PROXY_PORT: 8080
       MAX_BODY_SIZE_BYTES: 10485760
+      # Persisted secrets (API key) live in the shared volume below so the
+      # backend and nginx keep agreeing across container recreations.
+      NYX_HOME: /app/data
+      # nginx is the only trusted proxy. Its requests still need the API key
+      # and are still checked for Host/Origin/Sec-Fetch-Site.
+      NYX_TRUSTED_PROXIES: ${NYX_TRUSTED_PROXIES:-172.16.0.0/12}
+      # The browser talks to nginx on http://localhost (port 80).
+      NYX_WS_ALLOWED_ORIGINS: ${NYX_WS_ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1}
+    volumes:
+      - nyx_data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,8 +67,14 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:80:80"
+    environment:
+      NYX_API_KEY_FILE: /app/data/nyx.secret
+    volumes:
+      # Read-only: nginx only reads the key the backend generates.
+      - nyx_data:/app/data:ro
     depends_on:
       - backend
 
 volumes:
   postgres_data:
+  nyx_data:
