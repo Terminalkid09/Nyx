@@ -8,14 +8,15 @@ import (
 )
 
 type Config struct {
-	Domain       string
-	Secret       string
-	HTTPPort     int
-	DNSPort      int
-	APIPort      int
+	Domain         string
+	Secret         string
+	HTTPPort       int
+	DNSPort        int
+	APIPort        int
 	InteractionTTL int // hours
-	WebhookURL   string
-	RateLimit    int // max interactions per token per second
+	WebhookURL     string
+	WebhookToken   string
+	RateLimit      int // max interactions per token per second
 }
 
 func Load() (*Config, error) {
@@ -43,6 +44,7 @@ func Load() (*Config, error) {
 		APIPort:        apiPort,
 		InteractionTTL: ttl,
 		WebhookURL:     getEnv("COLLAB_WEBHOOK_URL", ""),
+		WebhookToken:   getEnv("COLLAB_WEBHOOK_TOKEN", ""),
 		RateLimit:      rateLimit,
 	}, nil
 }

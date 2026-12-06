@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Terminalkid09/nyx/collaborator/config"
+	"github.com/Terminalkid09/nyx/collaborator/netutil"
 	"github.com/Terminalkid09/nyx/collaborator/storage"
 )
 
@@ -19,6 +20,7 @@ type Server struct {
 	store  *storage.Store
 	domain string
 	mux    *http.ServeMux
+	port   int
 }
 
 func New(cfg *config.Config, store *storage.Store) *Server {
@@ -37,13 +39,16 @@ func New(cfg *config.Config, store *storage.Store) *Server {
 }
 
 func (s *Server) Start() error {
-	addr := fmt.Sprintf(":%d", s.config.HTTPPort)
-	ln, err := net.Listen("tcp", addr)
+	ln, port, err := netutil.TCP(s.config.HTTPPort, 50)
 	if err != nil {
 		return fmt.Errorf("http listen: %w", err)
 	}
+	if port != s.config.HTTPPort {
+		log.Printf("[http] port %d busy; using %d", s.config.HTTPPort, port)
+	}
+	s.port = port
 
-	log.Printf("[http] listening on %s (domain: %s)", addr, s.domain)
+	log.Printf("[http] listening on :%d (domain: %s)", port, s.domain)
 
 	httpServer := &http.Server{
 		Handler:      s,
@@ -141,7 +146,15 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":    "ok",
+		"http_port": s.port,
+	})
+}
+
+// Port is the port the HTTP listener actually owns, after fallback.
+func (s *Server) Port() int {
+	return s.port
 }
 
 func (s *Server) splitHostPort(addr string) string {
