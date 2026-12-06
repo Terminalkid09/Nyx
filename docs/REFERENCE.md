@@ -529,10 +529,17 @@ app starts its own backend process; nothing runs in a container.
 > macOS/Linux have no equivalent prompt: start the app with `sudo` when you
 > need spoofing, or run it as a normal user for forward-proxy mode.
 
-> **🔌 Ports are automatic:** Nyx prefers API `8000`, proxy `8080` and CA portal
-> `18081`, but never fails when one is taken — it walks to the next free port
-> and every URL the UI shows (proxy address, QR code, settings) uses the port it
-> actually bound. Nothing to configure by hand.
+> **🔌 Ports are automatic:** Nyx prefers API `8000`, proxy `8080`, CA portal
+> `18081`, and collaborator HTTP `9999` / DNS `53`, but never fails when one is
+> taken — each listener walks to the next free port and every URL the UI shows
+> (proxy address, QR code, settings) uses the port it actually bound. The
+> desktop shell also chooses free API, proxy and collaborator HTTP ports before
+> launch. Nothing to configure by hand.
+>
+> The collaborator falls back from DNS `53` to `5353` then `15353` and logs the
+> port it owns. A fallback DNS port is reachable only if the callback payload
+> targets that port; the log states this explicitly instead of pretending OOB
+> DNS still works on 53.
 
 ### Docker (optional — for the web UI only)
 

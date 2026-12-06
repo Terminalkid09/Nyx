@@ -8,6 +8,17 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- The collaborator no longer exits when its HTTP, DNS or API port is taken. Each
+  listener falls back to the next free port (DNS: 53 → 5353 → 15353), reports
+  the port it actually owns, and a failure in one listener keeps the other
+  running instead of killing the helper. The desktop shell now also picks free
+  collaborator ports before launch.
+- Collaborator callbacks now carry the per-boot `X-Nyx-Token` when the webhook is
+  loopback. In the packaged app the backend requires that token, so every OOB
+  interaction used to be rejected with 403 and never reached the database.
+- The OOB/auto-exploit API URL now follows the port the backend actually binds
+  (`python main.py` with 8000 busy, or the desktop's chosen port) instead of
+  staying on the 8000 default.
 - Packaged desktop backend now ships **every** active scanner check. The
   PyInstaller bundle previously included only 4 of ~150 active checks because
   checks are discovered at runtime with `pkgutil`, so packaged active scans and
