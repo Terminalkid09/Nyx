@@ -517,7 +517,6 @@ from api.routes.comparer import router as comparer_router
 from api.routes.search import router as search_router
 from api.routes.auth_testing import router as auth_testing_router
 from api.routes.websocket_intercept import router as websocket_intercept_router
-from api.routes.plugins import router as plugins_router
 from api.routes.projects import router as projects_router
 from api.routes.scan_jobs import router as scan_jobs_router
 from api.routes.automation import router as automation_router
@@ -576,7 +575,6 @@ app.include_router(comparer_router)
 app.include_router(search_router)
 app.include_router(auth_testing_router)
 app.include_router(websocket_intercept_router)
-app.include_router(plugins_router)
 app.include_router(projects_router)
 app.include_router(scan_jobs_router)
 app.include_router(automation_router)

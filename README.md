@@ -116,7 +116,6 @@ Nyx is an open-source web security testing platform. It provides traffic interce
 | **Dashboard** | Real-time overview: findings, trends, scan activity, traffic stats, fuzz job counts, active pipelines, recommendations widget |
 | **Recommendations** | Dedicated page listing all active recommendations grouped by module, with execute and dismiss actions |
 | **Smart Triage** | Severity-grouped findings with filtering, retest, recent view |
-| **Plugins** | Plugin registry — list, register, toggle, delete, reload |
 | **Settings** | System info viewer, proxy host/port/mode editor |
 | **WebSocket Messages** | Captured WebSocket frames viewer with direction labels and payload inspection |
 | **Auth Scan** | Create/manage auth profiles (form/cookie/header), run authenticated active scans with auto-exploit generation |

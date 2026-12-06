@@ -11,7 +11,7 @@ from api.deps import get_db
 from core.storage.models import (
     Project, Session, Request,
     MatchReplaceRule, InterceptorRule, SessionHandlingRule,
-    CookieJar, Finding, FuzzJob, ScanJob, Plugin,
+    CookieJar, Finding, FuzzJob, ScanJob,
 )
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])

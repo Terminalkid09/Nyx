@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, Shield, Repeat, Search, Zap, Replace, PauseCircle, GitCompare, FileSearch, Key, Globe, Users, FolderOpen, Play, Activity, Compass, Radio, BookOpen, Search as SearchIcon, Monitor, Wifi, ChevronDown, Bug, Puzzle, Settings2, AlertTriangle, FileText, Webhook, Lightbulb, Network as NetworkIcon } from 'lucide-react'
+import { LayoutDashboard, Shield, Repeat, Search, Zap, Replace, PauseCircle, GitCompare, FileSearch, Key, Globe, Users, FolderOpen, Play, Activity, Compass, Radio, BookOpen, Search as SearchIcon, Monitor, Wifi, ChevronDown, Bug, Settings2, AlertTriangle, FileText, Webhook, Lightbulb, Network as NetworkIcon } from 'lucide-react'
 import { apiClient } from '../../api/client'
 import { SessionSwitcher } from './SessionSwitcher'
 
@@ -46,7 +46,6 @@ const navGroups = [
       { to: '/auth-scan', label: 'Auth Scan', icon: Shield, badgeKey: null },
       { to: '/scan-policies', label: 'Scan Policies', icon: FileText, badgeKey: null },
       { to: '/automations', label: 'Automations', icon: Webhook, badgeKey: null },
-      { to: '/plugins', label: 'Plugins', icon: Puzzle, badgeKey: null },
       { to: '/inspector', label: 'Inspector', icon: SearchIcon, badgeKey: null },
       { to: '/search', label: 'Search', icon: FileSearch, badgeKey: null },
     ]
