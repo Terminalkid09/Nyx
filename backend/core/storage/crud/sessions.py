@@ -60,15 +60,22 @@ async def delete_session(db: AsyncSession, session_id: uuid.UUID) -> bool:
     session = await get_session(db, session_id)
     if not session:
         return False
-    await db.delete(session)
+    # Delete children explicitly: the ORM relationship has no delete cascade,
+    # so session.delete() tries to NULL requests.session_id (NOT NULL) and
+    # fails. FuzzJob goes first because its base_request_id is NO ACTION.
+    for model in SESSION_DATA_MODELS:
+        await db.execute(delete(model).where(model.session_id == session_id))
+    await db.execute(delete(Session).where(Session.id == session_id))
     await db.commit()
     return True
 
 
 SESSION_DATA_MODELS = [
+    # FuzzJob first: its base_request_id is NO ACTION, so deleting Request rows
+    # while a job still points at them would trip the FK.
+    FuzzJob,
     Request,          # cascades InterceptedItem via request_id
     Finding,          # cascades CollaboratorInteraction finding_id (SET NULL)
-    FuzzJob,
     ScanJob,
     ContentDiscoveryJob,
     MatchReplaceRule,

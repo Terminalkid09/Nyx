@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import core.storage.traffic as traffic
@@ -229,6 +229,58 @@ async def test_foreign_keys_are_enabled_on_every_pooled_connection():
     finally:
         await first.close()
         await second.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_session_with_fuzz_job_succeeds(db):
+    from core.storage.crud.sessions import delete_session
+
+    session_id = await _seed_requests(db, count=2)
+    async with db() as session:
+        target = (
+            await session.execute(select(Request).order_by(Request.timestamp))
+        ).scalars().first()
+        session.add(FuzzJob(
+            session_id=session_id,
+            base_request_id=target.id,
+            request_template="GET / HTTP/1.1",
+            wordlist_name="params.txt",
+        ))
+        await session.commit()
+
+    async with db() as session:
+        assert await delete_session(session, session_id) is True
+
+    async with db() as session:
+        assert await session.get(Session, session_id) is None
+        assert (await session.execute(select(func.count(Request.id)))).scalar() == 0
+        assert (await session.execute(select(func.count(FuzzJob.id)))).scalar() == 0
+
+
+@pytest.mark.asyncio
+async def test_reset_session_data_with_fuzz_job_succeeds(db):
+    from core.storage.crud.sessions import reset_session_data
+
+    session_id = await _seed_requests(db, count=2)
+    async with db() as session:
+        target = (
+            await session.execute(select(Request).order_by(Request.timestamp))
+        ).scalars().first()
+        session.add(FuzzJob(
+            session_id=session_id,
+            base_request_id=target.id,
+            request_template="GET / HTTP/1.1",
+            wordlist_name="params.txt",
+        ))
+        await session.commit()
+
+    async with db() as session:
+        assert await reset_session_data(session, session_id) is True
+
+    async with db() as session:
+        assert await session.get(Session, session_id) is not None
+        assert (await session.execute(select(func.count(Request.id)))).scalar() == 0
+        assert (await session.execute(select(func.count(FuzzJob.id)))).scalar() == 0
 
 
 def test_fuzz_job_response_accepts_purged_base_request():
