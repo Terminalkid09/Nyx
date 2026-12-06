@@ -68,6 +68,63 @@ def _get_mac(ip: str, timeout: float = 1.5) -> str | None:
     return None
 
 
+def _get_local_mac(local_ip: str | None = None) -> str | None:
+    """Return the MAC address of the interface that owns ``local_ip``.
+
+    Unlike :func:`_get_mac`, this does NOT send an ARP probe for our own IP
+    (which never gets answered and therefore always failed). It reads the
+    interface table directly via psutil, so it works even when libpcap /
+    raw sockets are unavailable. Falls back to the first non-loopback
+    interface, then to ``uuid.getnode()``.
+    """
+    try:
+        import psutil
+        import socket
+
+        target_iface: str | None = None
+        if local_ip and local_ip != "127.0.0.1":
+            for iface, addrs in psutil.net_if_addrs().items():
+                for addr in addrs:
+                    if getattr(addr, "family", None) == socket.AF_INET and addr.address == local_ip:
+                        target_iface = iface
+                        break
+                if target_iface:
+                    break
+
+        def _mac_for_iface(iface: str) -> str | None:
+            for addr in psutil.net_if_addrs().get(iface, []):
+                if addr.family == psutil.AF_LINK:
+                    mac = (addr.address or "").lower().replace("-", ":")
+                    if mac and mac != "00:00:00:00:00:00":
+                        return mac
+            return None
+
+        if target_iface:
+            mac = _mac_for_iface(target_iface)
+            if mac:
+                return mac
+
+        # Fall back to the first non-loopback interface carrying a MAC.
+        for iface, addrs in psutil.net_if_addrs().items():
+            if iface.lower().startswith("lo"):
+                continue
+            mac = _mac_for_iface(iface)
+            if mac:
+                return mac
+    except Exception as e:
+        logger.debug("psutil local MAC lookup failed: %s", e)
+
+    # Last resort: uuid.getnode() (may be stale/cached but better than None).
+    try:
+        import uuid
+        node = uuid.getnode()
+        if node and node != 0:
+            return ":".join(f"{(node >> (8 * i)) & 0xff:02x}" for i in range(5, -1, -1))
+    except Exception as e:
+        logger.debug("uuid.getnode() fallback failed: %s", e)
+    return None
+
+
 def _get_hostname(ip: str) -> str | None:
     try:
         return socket.gethostbyaddr(ip)[0]
@@ -187,7 +244,7 @@ class ARPSpoofer:
         if self._running:
             return
         self._running = True
-        self._local_mac = await asyncio.to_thread(_get_mac, self._local_ip)
+        self._local_mac = await asyncio.to_thread(_get_local_mac, self._local_ip)
         if not self._local_mac:
             logger.warning("Could not determine local MAC address")
         self._task = asyncio.create_task(self._spoof_loop())
