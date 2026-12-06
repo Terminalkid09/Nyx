@@ -69,11 +69,12 @@ describe('Repeater', () => {
       ).toHaveValue('target.example.com/api/login')
     })
 
-    // Saved backend tab is appended, not replacing the prefill tab.
+    // Saved backend tab is appended, not replacing the prefill tab. Wait for
+    // the render, not just for fetchTabs() to be called: the tab appears only
+    // after the fetchTabHistory() chain resolves.
     await waitFor(() => {
-      expect(repeaterApi.fetchTabs).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('Saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('Saved')).toBeInTheDocument()
     expect(
       screen.getByPlaceholderText('target.com/api/endpoint')
     ).toHaveValue('target.example.com/api/login')
@@ -104,10 +105,11 @@ describe('Repeater', () => {
       </MemoryRouter>
     )
 
+    // Wait for the render, not just for fetchTabs() to be called: the tab
+    // appears only after the fetchTabHistory() chain resolves.
     await waitFor(() => {
-      expect(repeaterApi.fetchTabs).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('Saved')).toBeInTheDocument()
     })
-    expect(screen.getByText('Saved')).toBeInTheDocument()
     // No prefill -> the loaded backend data fills the editor.
     await waitFor(() => {
       expect(
