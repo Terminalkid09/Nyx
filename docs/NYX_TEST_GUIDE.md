@@ -8,8 +8,9 @@
 
 ### Option A — installed build
 
-1. Run `Nyx-Setup-2.0.0.exe` (or the portable `Nyx 2.0.0.exe`). Windows asks
-   for elevation because transparent interception and firewall rules need it.
+1. Run `Nyx-Setup-2.0.0.exe` (or `Nyx 2.0.0.msi` for a managed deploy).
+   Windows asks for elevation because transparent interception and firewall
+   rules need it.
 2. Launch Nyx from the Start menu or the desktop shortcut.
 3. The Electron shell starts the bundled `nyx-backend.exe`, picks a free API
    and proxy port (8000/8080 when available), and opens the UI.

@@ -1,6 +1,6 @@
 # Nyx 2.0.0 — Live Verification Report
 
-**Date:** 5 December 2026
+**Date:** 6 December 2026
 **Version:** 2.0.0
 **Branch:** `feat/mitm` (local; nothing pushed)
 **Environment:** Windows 11 (10.0.26300), Python 3.15.2, Node.js + Vite frontend,
@@ -18,14 +18,16 @@ tested on this machine, it says so instead of implying coverage.
 
 | Area | Result |
 |---|---|
-| Backend test suite (Python 3.15) | **1395 passed, 1 skipped** |
+| Backend test suite (Python 3.15) | **1396 passed, 1 skipped** |
 | Cold start from a clean `git clone` | **pass** — venv, pip install, import, `npm ci`, 43 frontend tests, production build |
 | End-to-end API flows (cold clone) | **17/17 passed** |
 | Extended live flows (repeater, interceptor, stealth, capture) | **12/12 passed** |
 | Frontend type check / unit tests / build | **0 errors / 43 passed / build OK** |
 | Browser smoke over every primary route | **25/25 routes, 0 console errors** |
 | Packaged backend (PyInstaller, Python 3.15) | **starts, health/version/stealth/passive/sitemap/repeater 200, clean shutdown** |
-| Windows installer (NSIS) and portable build | **built for 2.0.0; app executable requests administrator** |
+| Windows installer (NSIS + MSI) | **built for 2.0.0; app executable requests administrator; signing skipped (no certificate)** |
+| Port-conflict fallback (API, proxy, CA portal, collaborator) | **pass** — every listener moved and reported its real port |
+| MITM proxy TLS simulation (CA trust ON/OFF) | **6/6 passed** |
 | Real transparent MITM / ARP / DHCP / AP | **not executed** — needs a second physical device |
 | Installed app UI launch | **not executed** — UAC prompt cannot be automated from a non-elevated shell |
 
@@ -37,7 +39,7 @@ tested on this machine, it says so instead of implying coverage.
 NYX_SKIP_OS_CLEANUP=1 .venv315/Scripts/python.exe -m pytest backend/tests -q --tb=short --timeout=60
 ```
 
-Result on Python 3.15.2: **1395 passed, 1 skipped** (371.66 s, exit 0). The
+Result on Python 3.15.2: **1396 passed, 1 skipped** (112.11 s, exit 0). The
 skip is the platform-gated test declared in the suite, not a disabled
 regression test.
 
@@ -124,6 +126,55 @@ Frontend live checks:
 
 ---
 
+## 4b. MITM proxy (TLS interception)
+
+`.live_test/mitm_simulation.py` ran against a live backend on 8011 and proxy on
+8181 with a real HTTPS target and the downloaded Nyx CA:
+
+| Check | Result |
+|---|---|
+| Download Nyx CA | 200, 1172-byte certificate |
+| CA status endpoint | 200, stores queried |
+| `POST /api/mitm/start` from a non-elevated shell | **400** with an explicit "requires Administrator" message (no 500) |
+| HTTPS through the proxy with `verify=NyxCA` | **200**, `NYX-MITM-SECRET` read and decrypted |
+| HTTPS with the system trust store only | rejected (`CERTIFICATE_VERIFY_FAILED`) |
+| HTTPS with `verify=False` | 200, body read (proves no trust, as expected) |
+
+**6/6 checks passed.** This is real TLS interception through Nyx's proxy, not a
+mock. LAN ARP/DHCP/NDP/WinDivert transparent interception still requires an
+elevated host and a second device (see §8).
+
+---
+
+## 4c. Port conflicts and collaborator
+
+Each listener was tested with its preferred port really occupied (dual-stack
+socket, not just `SO_REUSEADDR`):
+
+| Scenario | Result |
+|---|---|
+| API 8000 busy, launched as `python main.py` | bound **8001**, logged the fallback, `/health` 200 |
+| Proxy 8080 busy | bound **8081**, `/health` reported 8081, traffic still captured |
+| CA portal 18081 busy (and 18082/18083 stale) | portal bound **18084**, `/api/ca-qr` 200, QR built from the active port |
+| Collaborator HTTP 9999 + DNS 53 busy | process **stayed alive**: HTTP on **10000**, DNS on **15353**, `/health` returned `{"http_port":10000}` |
+| One permanent listener failure (`COLLAB_HTTP_PORT=70000`) | logged the error and kept DNS serving (`timeout` exit 124, i.e. alive) |
+| OOB callback URL after API fallback | `generate-token` returned `api_callback_url` on **8001**, not the dead 8000 |
+| Packaged collaborator, 9999 + 53 busy | same fallback to 10000/15353; `/health` 200 |
+| Package backend, 8000/8080 busy | bound 8001/8081, health/version/token endpoint 200 |
+
+The Webhook path was also tested in token-enforcing mode
+(`API_REQUIRE_SESSION_TOKEN=1`):
+
+- without `X-Nyx-Token`: **403** (the old behavior for every OOB hit);
+- with the token: **200**, row persisted;
+- collaborator → backend end-to-end: a real HTTP callback on `tok.localhost`
+  produced a `token: "tok"` row in `/api/collaborator/interactions`.
+
+Go regression tests cover TCP/UDP fallback, explicit DNS candidates, a
+permanently failing listener, and the webhook token header.
+
+---
+
 ## 5. Packaged backend
 
 Built with:
@@ -132,7 +183,7 @@ Built with:
 .venv315/Scripts/python.exe -m PyInstaller --noconfirm desktop/nyx-backend.spec
 ```
 
-Result: `dist/nyx-backend.exe`, **103,395,680 bytes**. Started standalone:
+Result: `dist/nyx-backend.exe`, **105,117,028 bytes**. Started standalone:
 
 - `/health` → 200, version 2.0.0, database OK, proxy alive;
 - `/api/version`, `/api/stealth`, passive stats, Site Map and Repeater → 200;
@@ -151,7 +202,7 @@ worked around:
 
 ---
 
-## 6. Windows installer and portable build
+## 6. Windows installer (NSIS + MSI)
 
 ```bash
 cd desktop
@@ -160,24 +211,26 @@ npm run dist -- --win --publish never
 
 | Artifact | Size | Notes |
 |---|---|---|
-| `Nyx-Setup-2.0.0.exe` | 204,427,078 B | NSIS, one-click, per-user |
-| `Nyx 2.0.0.exe` | 204,249,736 B | portable |
+| `Nyx-Setup-2.0.0.exe` | 220,180,992 B | NSIS, one-click, per-user |
+| `Nyx 2.0.0.msi` | 226,172,928 B | MSI for managed/GPO deployment |
 | `latest.yml` | — | `version: 2.0.0`, SHA-512 and size recorded |
 
-The artifacts were rebuilt after the final fuzzer fix; the sizes above and the
-hash in `latest.yml` describe that build.
+The portable target is no longer built; the release ships the NSIS installer
+and the MSI. Both were built after the collaborator port fix, from the same
+`win-unpacked/` tree whose backend and collaborator hashes match `dist/`.
 
 `win-unpacked/` contains:
 
 - `Nyx.exe` — its embedded manifest contains `requireAdministrator`;
-- `resources/backend/nyx-backend.exe` — 103,395,680 B (same binary tested above);
-- `resources/backend/nyx-collaborator.exe` — 7,438,336 B (fresh Go build);
+- `resources/backend/nyx-backend.exe` — 105,117,028 B;
+- `resources/backend/nyx-collaborator.exe` — 7,447,552 B;
 - `resources/frontend/index.html` + `assets/`.
 
-The NSIS wrapper and the portable launcher do not embed the administrator
-manifest themselves; they elevate through the bundled `elevate.exe`. Only a
-real install/launch can confirm the final UAC flow, and that was not executed
-(see limitations).
+electron-builder reported **no code-signing certificate configured** and skipped
+signing. The artifacts are functional but not publisher-signed; treat them as
+test builds, not a signed public release.
+
+---
 
 ---
 
@@ -198,6 +251,9 @@ real install/launch can confirm the final UAC flow, and that was not executed
 | UI error states hid backend failures | readable error + retry on Settings, Passive, routes |
 | Fuzzer results came back as `1,3,2` when workers finished out of order | `seq` is assigned from payload position, not completion |
 | Embedded browser reported `ERR_ABORTED` as a page failure | abort/error split and overlay fix |
+| Collaborator exited on a busy 9999/53/9090 | per-listener fallback; process stays alive (Go tests + live) |
+| Packaged OOB callbacks were 403 (missing session token) | webhook sends `X-Nyx-Token` to loopback; end-to-end verified |
+| OOB/auto-exploit URL cached the 8000 default | runtime URL/port follows the bound API; test added |
 
 ---
 
@@ -216,8 +272,8 @@ real install/launch can confirm the final UAC flow, and that was not executed
 - **Linux/macOS runtime**: no local Linux host. CI covers installs on 3.12 and
   3.14 and the full suite on 3.15; Linux-specific transparent interception was
   not run on hardware here.
-- **Code signing**: artifacts are signed by electron-builder's local signtool
-  step as configured, but no trusted publisher certificate was validated.
+- **Code signing**: electron-builder skipped signing because no certificate
+  is configured. The artifacts are not publisher-signed.
 
 ---
 
@@ -235,6 +291,10 @@ python .live_test/target.py &
 python .live_test/e2e_flows.py
 python .live_test/live_extra.py
 python .live_test/frontend_smoke.py
+python .live_test/mitm_simulation.py
+
+# collaborator
+cd collaborator && go test ./...
 
 # matrix
 NYX_BASE=http://127.0.0.1:8010 python .live_test/build_matrix.py
