@@ -1,7 +1,7 @@
 import asyncio
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, Path as PathParam
 from pydantic import BaseModel
 from core.storage.database import AsyncSessionLocal
 from core.storage.models import Request as RequestModel
@@ -325,7 +325,15 @@ async def list_reports():
 
 
 @router.get("/reports/{filename}")
-async def get_report(filename: str):
+async def get_report(
+    filename: str = PathParam(
+        ...,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[^/\\:\x00]+$",
+        description="Report file name only — path separators are not allowed",
+    ),
+):
     from modules.automations.auto_report import AutoReportService
     service = AutoReportService()
     report = service.get_report_content(filename)

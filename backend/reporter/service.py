@@ -8,6 +8,9 @@ import uuid
 
 logger = logging.getLogger(__name__)
 
+# Report files the API is allowed to serve. Anything else is not a report.
+_ALLOWED_REPORT_SUFFIXES = (".json", ".html", ".md")
+
 
 class ReporterService:
     def __init__(self):
@@ -151,13 +154,44 @@ class ReporterService:
                 })
         return reports
 
+    def _safe_report_path(self, filename: str) -> Path | None:
+        """Resolve a report name inside ``reports_dir``, or return ``None``.
+
+        ``filename`` comes straight from an HTTP path segment, so it must
+        never be able to name another directory. Reject path separators,
+        drive letters/alternative data streams (``:``), NUL bytes, empty
+        names, non-report extensions and anything whose resolved path leaves
+        ``reports_dir`` (which also covers symlinks pointing outside).
+
+        The check lives here and not only in the route because callers reach
+        this method directly (``AutoReportService``) and new routes may be
+        added later.
+        """
+        if not isinstance(filename, str) or not filename:
+            return None
+        if "\x00" in filename or any(ch in filename for ch in ("/", "\\", ":")):
+            return None
+        if Path(filename).name != filename:
+            return None
+        if Path(filename).suffix not in _ALLOWED_REPORT_SUFFIXES:
+            return None
+        try:
+            reports_dir = self.reports_dir.resolve()
+            filepath = (reports_dir / filename).resolve()
+            filepath.relative_to(reports_dir)
+        except (OSError, RuntimeError, ValueError):
+            return None
+        if not filepath.is_file():
+            return None
+        return filepath
+
     def get_report_content(self, filename: str) -> dict | None:
-        filepath = self.reports_dir / filename
-        if not filepath.exists() or filepath.suffix not in (".json", ".html", ".md"):
+        filepath = self._safe_report_path(filename)
+        if filepath is None:
             return None
         try:
             if filepath.suffix == ".json":
                 return json.loads(filepath.read_text())
             return {"content": filepath.read_text(), "format": filepath.suffix.lstrip(".")}
-        except Exception:
+        except (OSError, ValueError):
             return None
