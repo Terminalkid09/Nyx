@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 import httpx
 from core.events.bus import EventBus
-from core.storage.traffic import DEFAULT_SESSION_ID
+from core.storage.finding_events import persist_finding
 
 logger = logging.getLogger(__name__)
 
@@ -101,20 +101,24 @@ class ContentDiscoveryService:
                         # Auto-promote sensitive files to Findings
                         is_sensitive = any(path.endswith(ext) or path.startswith(ext.strip('.')) for ext in SENSITIVE_EXTS)
                         if is_sensitive:
-                            await self.event_bus.publish({
-                                "type": "finding.created",
-                                "id": str(uuid.uuid4()),
-                                "session_id": session_id or str(DEFAULT_SESSION_ID),
-                                "request_id": None,
-                                "module": "content_discovery",
-                                "severity": "high",
-                                "title": f"Sensitive File Exposed: {path}",
-                                "description": f"Content discovery found a potentially sensitive file at `{url}`.",
-                                "evidence": f"Status Code: {resp.status_code}\nSize: {len(resp.content)} bytes",
-                                "cwe": "CWE-200",
-                                "cvss_score": 7.5,
-                                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
-                            })
+                            try:
+                                await persist_finding(
+                                    self.event_bus,
+                                    session_id=session_id,
+                                    module="content_discovery",
+                                    severity="high",
+                                    title=f"Sensitive File Exposed: {path}",
+                                    description=f"Content discovery found a potentially sensitive file at `{url}`.",
+                                    evidence=f"Status Code: {resp.status_code}\nSize: {len(resp.content)} bytes",
+                                    cwe="CWE-200",
+                                    cvss_score=7.5,
+                                    cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                                )
+                            except Exception as exc:
+                                logger.warning(
+                                    "Failed to persist content discovery finding for %s: %s",
+                                    url, exc,
+                                )
 
                         return {
                             "url": url,

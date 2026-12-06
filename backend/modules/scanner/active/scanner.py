@@ -408,10 +408,14 @@ class ActiveScanner:
                         
                         unique_results.append(r)
                 
+                persisted_results = unique_results
                 if unique_results and self.event_bus:
-                    await persist_results(self.event_bus, unique_results, event or base_request, check.name, source="active")
-                    
-                for r in unique_results:
+                    persisted_results = await persist_results(
+                        self.event_bus, unique_results, event or base_request,
+                        check.name, source="active",
+                    )
+
+                for r in persisted_results:
                     all_results.append({
                         "check": check.name,
                         "severity": r.severity,

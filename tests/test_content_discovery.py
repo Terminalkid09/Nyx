@@ -5,13 +5,21 @@ Unit tests for Content Discovery enhancements:
 """
 
 import pytest
+import pytest_asyncio
 import sys
 import os
+import uuid
 from unittest.mock import AsyncMock, MagicMock, patch, call
+from sqlalchemy import event as sqlalchemy_event
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'backend'))
 
+import core.storage.finding_events as finding_events
 from core.events.bus import EventBus
+from core.storage.database import _enable_sqlite_foreign_keys
+from core.storage.models import Base, Finding, Session
+from core.storage.traffic import DEFAULT_SESSION_ID
 from modules.content_discovery.service import ContentDiscoveryService
 
 
@@ -22,6 +30,28 @@ def _mock_response(status: int, content: bytes = b"OK") -> MagicMock:
     resp.status_code = status
     resp.content = content
     return resp
+
+
+@pytest_asyncio.fixture
+async def isolated_finding_db(tmp_path, monkeypatch):
+    """Give content-discovery findings a real, isolated findings table."""
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{(tmp_path / 'content-discovery.db').as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    sqlalchemy_event.listen(engine.sync_engine, "connect", _enable_sqlite_foreign_keys)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(finding_events, "AsyncSessionLocal", maker)
+    async with maker() as session:
+        session.add(Session(id=DEFAULT_SESSION_ID, name="Test session"))
+        await session.commit()
+    try:
+        yield maker
+    finally:
+        await engine.dispose()
 
 
 # ── Wildcard Detection ────────────────────────────────────────────────────────
@@ -109,7 +139,7 @@ class TestSensitiveFilePromotion:
 
     @pytest.mark.asyncio
     @patch("modules.content_discovery.service.httpx.AsyncClient")
-    async def test_env_file_emits_finding_event(self, mock_client_cls, tmp_path):
+    async def test_env_file_emits_finding_event(self, mock_client_cls, isolated_finding_db, tmp_path):
         """
         Discovering a .env file must emit a `finding.created` event with high severity.
         """
@@ -157,6 +187,11 @@ class TestSensitiveFilePromotion:
         assert evt["cwe"] == "CWE-200"
         assert ".env" in evt["title"]
 
+        async with isolated_finding_db() as session:
+            stored = await session.get(Finding, uuid.UUID(evt["id"]))
+        assert stored is not None, "the emitted finding must exist in the database"
+        assert stored.module == "content_discovery"
+
     @pytest.mark.asyncio
     @patch("modules.content_discovery.service.httpx.AsyncClient")
     async def test_normal_path_does_not_emit_finding(self, mock_client_cls, tmp_path):
@@ -200,7 +235,7 @@ class TestSensitiveFilePromotion:
 
     @pytest.mark.asyncio
     @patch("modules.content_discovery.service.httpx.AsyncClient")
-    async def test_backup_file_emits_finding(self, mock_client_cls, tmp_path):
+    async def test_backup_file_emits_finding(self, mock_client_cls, isolated_finding_db, tmp_path):
         """
         .bak files are also sensitive and must trigger a finding.
         """
@@ -240,3 +275,7 @@ class TestSensitiveFilePromotion:
         await asyncio.sleep(0.05)
         finding_events = [e for e in emitted if e.get("type") == "finding.created"]
         assert len(finding_events) >= 1
+
+        async with isolated_finding_db() as session:
+            stored = await session.get(Finding, uuid.UUID(finding_events[0]["id"]))
+        assert stored is not None, "the emitted finding must exist in the database"
