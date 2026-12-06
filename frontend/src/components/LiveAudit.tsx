@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Play, StopCircle, Activity, AlertTriangle, CheckCircle, XCircle, Settings, Sliders } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Play, StopCircle, Activity, AlertTriangle, Settings, Sliders } from 'lucide-react'
 import {
   fetchLiveAuditStatus,
   startLiveAudit,
@@ -12,23 +13,13 @@ import {
 interface AuditStatus {
   running: boolean
   config: {
-    passive_scan: boolean
-    active_scan: boolean
-    param_discovery: boolean
-    fuzz_discovered: boolean
-    max_concurrent_audits: number
-    scope_only: boolean
-    throttle_ms: number
     log_all: boolean
   }
   stats: {
     requests_analyzed: number
     responses_analyzed: number
     passive_findings: number
-    active_scans_queued: number
-    active_scans_completed: number
     active_findings: number
-    errors: number
     started_at: string | null
   }
   audit_log_count: number
@@ -216,27 +207,6 @@ export function LiveAudit() {
           </div>
           <div className="bg-gray-900 border border-gray-800 rounded p-3">
             <div className="flex items-center gap-1.5 text-xs text-red-400 mb-1">
-              <XCircle size={12} />
-              <span>Errors</span>
-            </div>
-            <div className="text-lg font-semibold text-red-300">{stats.errors}</div>
-          </div>
-          <div className="bg-gray-900 border border-gray-800 rounded p-3">
-            <div className="flex items-center gap-1.5 text-xs text-purple-400 mb-1">
-              <CheckCircle size={12} />
-              <span>Active Queued</span>
-            </div>
-            <div className="text-lg font-semibold text-purple-300">{stats.active_scans_queued}</div>
-          </div>
-          <div className="bg-gray-900 border border-gray-800 rounded p-3">
-            <div className="flex items-center gap-1.5 text-xs text-purple-400 mb-1">
-              <CheckCircle size={12} />
-              <span>Active Completed</span>
-            </div>
-            <div className="text-lg font-semibold text-purple-300">{stats.active_scans_completed}</div>
-          </div>
-          <div className="bg-gray-900 border border-gray-800 rounded p-3">
-            <div className="flex items-center gap-1.5 text-xs text-red-400 mb-1">
               <AlertTriangle size={12} />
               <span>Active Findings</span>
             </div>
@@ -282,93 +252,23 @@ export function LiveAudit() {
           </button>
           {configOpen && (
             <div className="p-3 border-t border-gray-800 space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <label className="flex items-center gap-2 text-xs text-gray-400">
-                  <input
-                    type="checkbox"
-                    checked={config.passive_scan}
-                    onChange={(e) => handleConfigUpdate('passive_scan', e.target.checked)}
-                    className="accent-purple-500"
-                  />
-                  Passive Scan
-                </label>
-                <label className="flex items-center gap-2 text-xs text-gray-400">
-                  <input
-                    type="checkbox"
-                    checked={config.active_scan}
-                    onChange={(e) => handleConfigUpdate('active_scan', e.target.checked)}
-                    className="accent-purple-500"
-                  />
-                  Active Scan
-                </label>
-                <label className="flex items-center gap-2 text-xs text-gray-400">
-                  <input
-                    type="checkbox"
-                    checked={config.scope_only}
-                    onChange={(e) => handleConfigUpdate('scope_only', e.target.checked)}
-                    className="accent-purple-500"
-                  />
-                  Scope Only
-                </label>
-                <label className="flex items-center gap-2 text-xs text-gray-400">
-                  <input
-                    type="checkbox"
-                    checked={config.param_discovery}
-                    onChange={(e) => handleConfigUpdate('param_discovery', e.target.checked)}
-                    className="accent-purple-500"
-                  />
-                  Param Discovery
-                </label>
-                <label className="flex items-center gap-2 text-xs text-gray-400">
-                  <input
-                    type="checkbox"
-                    checked={config.fuzz_discovered}
-                    onChange={(e) => handleConfigUpdate('fuzz_discovered', e.target.checked)}
-                    className="accent-purple-500"
-                  />
-                  Fuzz Discovered
-                </label>
-                <label className="flex items-center gap-2 text-xs text-gray-400">
-                  <input
-                    type="checkbox"
-                    checked={config.log_all}
-                    onChange={(e) => handleConfigUpdate('log_all', e.target.checked)}
-                    className="accent-purple-500"
-                  />
-                  Verbose Logging
-                </label>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-gray-800">
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between text-xs text-gray-400">
-                    <span>Max Concurrent Audits</span>
-                    <span className="font-mono text-gray-200">{config.max_concurrent_audits}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1}
-                    max={10}
-                    value={config.max_concurrent_audits}
-                    onChange={(e) => handleConfigUpdate('max_concurrent_audits', parseInt(e.target.value))}
-                    className="w-full accent-purple-500"
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between text-xs text-gray-400">
-                    <span>Throttle (ms)</span>
-                    <span className="font-mono text-gray-200">{config.throttle_ms}ms</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={2000}
-                    step={50}
-                    value={config.throttle_ms}
-                    onChange={(e) => handleConfigUpdate('throttle_ms', parseInt(e.target.value))}
-                    className="w-full accent-purple-500"
-                  />
-                </div>
-              </div>
+              <label className="flex items-center gap-2 text-xs text-gray-400">
+                <input
+                  type="checkbox"
+                  checked={config.log_all}
+                  onChange={(e) => handleConfigUpdate('log_all', e.target.checked)}
+                  className="accent-purple-500"
+                />
+                Verbose Logging
+              </label>
+              <p className="text-xs text-gray-500 border-t border-gray-800 pt-3">
+                Live Audit is passive: it counts captured traffic and findings.
+                Active scanning and concurrency are configured in{' '}
+                <Link to="/automation" className="text-purple-400 hover:text-purple-300 underline">
+                  AutoScan
+                </Link>
+                .
+              </p>
             </div>
           )}
         </div>

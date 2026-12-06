@@ -6,35 +6,28 @@ from core.events.bus import EventBus
 logger = logging.getLogger(__name__)
 
 class LiveAuditService:
-    """
-    Continuous live audit mode for proxy traffic.
-    Extends AutoScanEngine with interactive controls and detailed audit logging.
+    """Continuous audit view over captured proxy traffic.
+
+    Counts requests, responses and findings while the audit is running. It is
+    intentionally passive: active scanning belongs to AutoScanEngine, where
+    scope and concurrency are enforced. Exposing active-scan controls here
+    without wiring them made the UI promise coverage that never happened.
     """
 
-    def __init__(self, event_bus: EventBus, auto_scan_engine=None):
+    def __init__(self, event_bus: EventBus):
         self.event_bus = event_bus
-        self.auto_scan_engine = auto_scan_engine
         self._running = False
         self._audit_log: list[dict] = []
         self._max_log_entries = 1000
+        # Only settings with an observable effect belong here.
         self._config = {
-            "passive_scan": True,
-            "active_scan": True,
-            "param_discovery": False,
-            "fuzz_discovered": False,
-            "max_concurrent_audits": 5,
-            "scope_only": True,
-            "throttle_ms": 200,
             "log_all": False,
         }
         self._stats = {
             "requests_analyzed": 0,
             "responses_analyzed": 0,
             "passive_findings": 0,
-            "active_scans_queued": 0,
-            "active_scans_completed": 0,
             "active_findings": 0,
-            "errors": 0,
             "started_at": None,
         }
 
@@ -50,9 +43,6 @@ class LiveAuditService:
         # the PassiveScanner runs exactly once via its own bus subscription,
         # so re-running checks here would only duplicate work.
         self.event_bus.subscribe("finding.created", self._on_finding_created)
-
-        if self.auto_scan_engine:
-            self.auto_scan_engine._running = True
 
         logger.info("Live Audit started")
         await self.event_bus.publish({
@@ -78,7 +68,7 @@ class LiveAuditService:
         })
 
     async def _on_request(self, event: dict):
-        if not self._running or not self._config["passive_scan"]:
+        if not self._running:
             return
         self._stats["requests_analyzed"] += 1
 
@@ -89,7 +79,7 @@ class LiveAuditService:
             })
 
     async def _on_response(self, event: dict):
-        if not self._running or not self._config["passive_scan"]:
+        if not self._running:
             return
         self._stats["responses_analyzed"] += 1
 
@@ -140,10 +130,7 @@ class LiveAuditService:
             "requests_analyzed": 0,
             "responses_analyzed": 0,
             "passive_findings": 0,
-            "active_scans_queued": 0,
-            "active_scans_completed": 0,
             "active_findings": 0,
-            "errors": 0,
             "started_at": self._stats.get("started_at"),
         }
 

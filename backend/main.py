@@ -135,7 +135,7 @@ async def lifespan(app: FastAPI):
     app.state.auto_scan_engine = auto_scan_engine
     await auto_scan_engine.start()
 
-    live_audit_service = LiveAuditService(event_bus, auto_scan_engine)
+    live_audit_service = LiveAuditService(event_bus)
     app.state.live_audit_service = live_audit_service
 
     app.state.interceptor_engine = interceptor_engine
