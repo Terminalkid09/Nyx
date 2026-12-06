@@ -136,7 +136,12 @@ class FuzzJob(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"))
-    base_request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("requests.id"))
+    # Nullable: the retention janitor can purge the base request while the job
+    # (template + results) is still valuable. The FK stays NO ACTION, so the
+    # janitor clears the pointer before deleting requests.
+    base_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("requests.id"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     request_template: Mapped[str] = mapped_column(Text)

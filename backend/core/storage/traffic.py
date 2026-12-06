@@ -3,14 +3,17 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import delete, select, func
+from sqlalchemy import delete, select, func, update
 from sqlalchemy.exc import IntegrityError
 
 from core.events.bus import EventBus
 from core.storage.database import AsyncSessionLocal
-from core.storage.models import Request, Session
+from core.storage.models import FuzzJob, Request, Session
 from core.config import settings
 
+# Delete in bounded chunks: a large backlog must not hold the database writer
+# lock for the whole purge.
+_PURGE_BATCH_SIZE = 5000
 DEFAULT_SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 # Dedicated session for MITM-captured traffic. MITM start stamps the proxy
 # with this fixed ID and the frontend switches the active session to it, so
@@ -67,37 +70,99 @@ class TrafficStorageService:
 
     @staticmethod
     async def _purge_old_requests(max_req: int, max_hours: int):
+        """Enforce the row cap and the age limit, each independently.
+
+        A failure in one phase must not skip the other: an FK error while
+        trimming the cap used to roll back the TTL purge sharing the
+        transaction, so retention could stop completely.
+        """
+        try:
+            await TrafficStorageService._purge_excess_requests(max_req)
+        except Exception:
+            logger.exception("Traffic janitor: excess purge failed")
+        try:
+            await TrafficStorageService._purge_expired_requests(max_hours)
+        except Exception:
+            logger.exception("Traffic janitor: TTL purge failed")
+
+    @staticmethod
+    async def _purge_excess_requests(max_req: int) -> None:
+        if max_req <= 0:
+            return
         async with AsyncSessionLocal() as db:
+            count = (await db.execute(select(func.count(Request.id)))).scalar() or 0
+            excess = count - max_req
+            if excess <= 0:
+                return
             deleted = 0
-            if max_req > 0:
-                # Delete oldest requests beyond the cap
-                count_result = await db.execute(select(func.count(Request.id)))
-                count = count_result.scalar() or 0
-                excess = count - max_req
-                if excess > 0:
-                    # Find the timestamp of the Nth-oldest request and delete
-                    # everything older than that, plus a small margin
-                    cutoff_result = await db.execute(
-                        select(Request.id).order_by(Request.id.asc())
-                        .offset(excess).limit(1)
+            try:
+                while excess > 0:
+                    # Oldest first, with the id as a deterministic tiebreaker
+                    # for requests sharing a millisecond. Ordering by
+                    # Request.id was the bug: UUIDv4 values are random, so the
+                    # janitor kept and deleted arbitrary rows instead of the
+                    # oldest ones.
+                    oldest_ids = (
+                        select(Request.id)
+                        .order_by(Request.timestamp.asc(), Request.id.asc())
+                        .limit(min(excess, _PURGE_BATCH_SIZE))
                     )
-                    cutoff_id = cutoff_result.scalar()
-                    if cutoff_id:
-                        result = await db.execute(
-                            delete(Request).where(Request.id < cutoff_id)
-                        )
-                        deleted += result.rowcount
-            if max_hours > 0:
-                cutoff_time = datetime.now(timezone.utc) - timedelta(hours=max_hours)
-                result = await db.execute(
-                    delete(Request).where(Request.timestamp < cutoff_time)
-                )
-                deleted += result.rowcount
-            if deleted > 0:
-                await db.commit()
-                logger.info("Traffic janitor: purged %d old requests", deleted)
-            else:
+                    # fuzz_jobs.base_request_id is NO ACTION: null the pointer
+                    # before deleting or the whole batch fails and retention
+                    # stops. The job keeps its template and results.
+                    await db.execute(
+                        update(FuzzJob)
+                        .where(FuzzJob.base_request_id.in_(oldest_ids))
+                        .values(base_request_id=None)
+                    )
+                    result = await db.execute(
+                        delete(Request).where(Request.id.in_(oldest_ids))
+                    )
+                    removed = result.rowcount or 0
+                    await db.commit()
+                    if removed <= 0:
+                        break
+                    deleted += removed
+                    excess -= removed
+            except Exception:
                 await db.rollback()
+                raise
+            if deleted:
+                logger.info("Traffic janitor: purged %d excess requests", deleted)
+
+    @staticmethod
+    async def _purge_expired_requests(max_hours: int) -> None:
+        if max_hours <= 0:
+            return
+        cutoff_time = datetime.now(timezone.utc) - timedelta(hours=max_hours)
+        deleted = 0
+        async with AsyncSessionLocal() as db:
+            try:
+                while True:
+                    expired_ids = (
+                        select(Request.id)
+                        .where(Request.timestamp < cutoff_time)
+                        .limit(_PURGE_BATCH_SIZE)
+                    )
+                    await db.execute(
+                        update(FuzzJob)
+                        .where(FuzzJob.base_request_id.in_(expired_ids))
+                        .values(base_request_id=None)
+                    )
+                    result = await db.execute(
+                        delete(Request).where(Request.id.in_(expired_ids))
+                    )
+                    removed = result.rowcount or 0
+                    if removed <= 0:
+                        await db.rollback()
+                        break
+                    await db.commit()
+                    deleted += removed
+            except Exception:
+                await db.rollback()
+                raise
+            if deleted:
+                logger.info("Traffic janitor: purged %d expired requests", deleted)
 
     def _body(self, value):
         if value is None:

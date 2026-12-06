@@ -52,7 +52,8 @@ class PreviewRequest(BaseModel):
 class JobResponse(BaseModel):
     id: uuid.UUID
     session_id: uuid.UUID
-    base_request_id: uuid.UUID
+    # None once retention purged the request the job was based on.
+    base_request_id: uuid.UUID | None
     status: str
     total_requests: int
     completed_requests: int

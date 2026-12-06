@@ -1,5 +1,6 @@
 import logging
 import sys
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from core.config import settings
 from core.storage.models import Base
@@ -33,6 +34,23 @@ engine = create_async_engine(
 )
 # Inject PRAGMA key if SQLCipher is active
 configure_sqlcipher_engine(engine)
+
+
+def _enable_sqlite_foreign_keys(dbapi_conn, _connection_record):
+    """Turn on FK enforcement for every SQLite connection.
+
+    SQLite applies ``PRAGMA foreign_keys`` per connection, not per database.
+    _enable_wal() sets it on whichever pooled connection ran the pragma; new
+    connections defaulted to OFF, so CASCADE / SET NULL only worked or failed
+    depending on which connection the janitor checked out.
+    """
+    cursor = dbapi_conn.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+if _is_sqlite:
+    event.listen(engine.sync_engine, "connect", _enable_sqlite_foreign_keys)
 
 AsyncSessionLocal = async_sessionmaker(
     engine,
