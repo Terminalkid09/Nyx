@@ -19,4 +19,7 @@ RUN playwright install chromium --with-deps 2>&1 || echo "[WARN] playwright inst
 COPY backend/ .
 
 EXPOSE 8000 8080
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Honour API_PORT: the CMD used to hardcode --port 8000, so with
+# network_mode: host (the MITM compose file) the container could never start
+# when the host already had 8000. The app reads API_PORT itself.
+CMD ["python", "main.py"]

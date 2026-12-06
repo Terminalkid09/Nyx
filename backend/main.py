@@ -683,18 +683,23 @@ if FRONTEND_DIST.exists():
 if __name__ == "__main__":
     import uvicorn
 
-    # The shell normally picks a free port and passes API_PORT. When the binary
-    # is started directly, a busy 8000 used to abort with a bare "address
-    # already in use"; move to the next free port instead and say where we
-    # ended up.
-    from core.netports import pick_free_port
+    # The shell picks a free port and passes it in API_PORT, then loads the
+    # window on exactly that port. When API_PORT was given explicitly we MUST
+    # bind it: silently moving to another port left the window pointing at a
+    # port nothing listens on, which is the black screen users saw. Only a
+    # direct manual launch (no API_PORT in the environment) is allowed to
+    # walk to the next free port.
+    _api_port = settings.API_PORT
+    _port_was_forced = bool(os.environ.get("API_PORT"))
+    if not _port_was_forced:
+        from core.netports import pick_free_port
 
-    _api_port = pick_free_port(settings.API_PORT, host=settings.API_HOST or "127.0.0.1")
-    if _api_port != settings.API_PORT:
-        logger.warning(
-            "API port %d is busy; listening on %d instead",
-            settings.API_PORT,
-            _api_port,
-        )
-        settings.API_PORT = _api_port
+        _api_port = pick_free_port(settings.API_PORT, host=settings.API_HOST or "127.0.0.1")
+        if _api_port != settings.API_PORT:
+            logger.warning(
+                "API port %d is busy; listening on %d instead",
+                settings.API_PORT,
+                _api_port,
+            )
+            settings.API_PORT = _api_port
     uvicorn.run(app, host=settings.API_HOST, port=_api_port)

@@ -424,6 +424,19 @@ function createMainWindow() {
 
   mainWindow.loadURL(`http://127.0.0.1:${apiPort}`);
 
+  // A failed load used to leave the window on a black page with no hint. Show
+  // the real reason (backend moved port, backend died, proxy error) instead.
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    if (code === -3) return; // ERR_ABORTED: a normal navigation cancel
+    if (loadingWindow) { loadingWindow.close(); loadingWindow = null; }
+    dialog.showErrorBox(
+      'Nyx UI failed to load',
+      `Could not load ${url}\n\n${desc} (${code})\n\n` +
+      `The backend may have failed to start or moved to another port.\n` +
+      `Log: ${path.join(os.tmpdir(), 'nyx-backend.log')}`
+    );
+  });
+
   mainWindow.once('ready-to-show', () => {
     if (loadingWindow) { loadingWindow.close(); loadingWindow = null; }
     mainWindow.show();

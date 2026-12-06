@@ -1,7 +1,9 @@
 import asyncio
 import ipaddress as _ipaddress
 import logging
+import os
 import platform
+import subprocess
 import time
 from datetime import datetime, timezone
 
@@ -10,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from core.proxy.engine import (
     ProxyEngine,
+    setup_transparent_redirect,
     start_transparent_transport,
     stop_transparent_transport,
     windivert_last_error,
