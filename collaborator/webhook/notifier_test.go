@@ -63,3 +63,23 @@ func TestNotifierWithoutTokenSendsNoHeader(t *testing.T) {
 		t.Fatal("webhook was not delivered")
 	}
 }
+
+func TestOnlyLoopbackWebhooksGetTheToken(t *testing.T) {
+	for _, raw := range []string{
+		"http://127.0.0.1:8000/api",
+		"http://localhost:8000/api",
+		"http://[::1]:8000/api",
+	} {
+		if !isLoopbackWebhook(raw) {
+			t.Fatalf("%s should be treated as loopback", raw)
+		}
+	}
+	for _, raw := range []string{
+		"https://collector.example/api",
+		"http://192.0.2.10:8000/api",
+	} {
+		if isLoopbackWebhook(raw) {
+			t.Fatalf("%s must not receive the session token", raw)
+		}
+	}
+}
