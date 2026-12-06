@@ -2,7 +2,7 @@
 
 **Date:** 6 December 2026
 **Version:** 2.0.0
-**Branch:** `feat/mitm` (local; nothing pushed)
+**Branch:** `feat/mitm` (PR into `dev-web`)
 **Environment:** Windows 11 (10.0.26300), Python 3.15.2, Node.js + Vite frontend,
 Electron 43.1.1, Go 1.27.4, PyInstaller 6.22.3, electron-builder 26.15.3.
 **Scope:** the shipped desktop product on Windows, from source and from a clean
@@ -28,7 +28,7 @@ tested on this machine, it says so instead of implying coverage.
 | Windows installer (NSIS + MSI) | **built for 2.0.0; app executable requests administrator; signing skipped (no certificate)** |
 | Port-conflict fallback (API, proxy, CA portal, collaborator) | **pass** — every listener moved and reported its real port |
 | MITM proxy TLS simulation (CA trust ON/OFF) | **6/6 passed** |
-| Real transparent MITM / ARP / DHCP / AP | **not executed** — needs a second physical device |
+| Transparent LAN MITM (Docker lab: redirect + ARP + TLS) | **10/10 checks passed**; Windows WinDivert on a physical LAN not executed |
 | Installed app UI launch | **not executed** — UAC prompt cannot be automated from a non-elevated shell |
 
 ---
@@ -141,8 +141,9 @@ Frontend live checks:
 | HTTPS with `verify=False` | 200, body read (proves no trust, as expected) |
 
 **6/6 checks passed.** This is real TLS interception through Nyx's proxy, not a
-mock. LAN ARP/DHCP/NDP/WinDivert transparent interception still requires an
-elevated host and a second device (see §8).
+mock. The transparent LAN path was then exercised end to end in a Docker lab
+(§4d); WinDivert on a physical Windows LAN still requires an elevated host
+and a second device (see §8).
 
 ---
 
@@ -172,6 +173,43 @@ The Webhook path was also tested in token-enforcing mode
 
 Go regression tests cover TCP/UDP fallback, explicit DNS candidates, a
 permanently failing listener, and the webhook token header.
+
+---
+
+## 4d. Transparent LAN MITM (Docker lab)
+
+The Windows shell was not elevated and no second physical device was attached,
+so the transparent path was exercised with three real Docker nodes on two
+bridge networks:
+
+| Node | Address | Role |
+|---|---|---|
+| Victim | `172.31.77.20` | separate container; default route via Nyx |
+| Nyx gateway | `172.31.77.10` / `172.31.88.10` | backend + transparent proxy, `NET_ADMIN`, `ip_forward=1` |
+| Target | `172.31.88.30` | nginx TLS with a self-signed certificate |
+
+Traffic crossed both bridges and was forwarded by Nyx; the victim never used a
+manual proxy. `POST /api/mitm/start` installed the redirect rules, and the
+backend ran with `API_REQUIRE_SESSION_TOKEN=1`.
+
+| Check | Result |
+|---|---|
+| `GET /api/mitm/status` without `X-Nyx-Token` | **403** |
+| Same call with the per-boot token | **200**, `admin_mode=true`, `proxy_mode=transparent`, `transport_ready=true` |
+| `POST /api/mitm/start` | **200**, session active; `iptables -t nat PREROUTING` contains 80/443 → 8082 on `eth0` |
+| Victim HTTP | **200**, `NYX-LAB-HTTP-OK`, captured |
+| Victim HTTPS with the Nyx CA | **200**, `NYX-LAB-TLS-SECRET`, `ssl_verify_result=0`, issuer `CN=mitmproxy` |
+| Victim HTTPS with the system store only | rejected (`unable to get local issuer certificate`) |
+| Captured flows | 3 rows with `host=target.nyxlab`, `path=/`, status 200; activity monitor shows the victim IP |
+| ARP poisoning | while active the victim's gateway entry was Nyx's MAC; after stop it returned to the bridge MAC |
+| `POST /api/mitm/stop` | **200**, rules removed, `active=false`; HTTPS falls back to the target's self-signed cert |
+
+Observed limitation: the backend image lacks libpcap, so the reactive ARP
+sniffer could not open its filter and the spoofer used the 30-second keep-alive
+(poisoning still landed, as the cache check shows). The container also cannot
+resolve its own MAC through ARP, which `ARPSpoofer.start` tries first. Neither
+changed the redirect/TLS result, but the stealth answer path needs a dedicated
+test with libpcap/Npcap.
 
 ---
 
@@ -259,10 +297,11 @@ test builds, not a signed public release.
 
 ## 8. What was not verified
 
-- **Transparent MITM, ARP/DHCP/NDP spoofing, WiFi AP mode, QUIC blocking**:
-  require a second physical device on the same LAN and an elevated network
-  stack. Not executed here; they remain covered by unit/integration tests and
-  manual procedure in `docs/NYX_TEST_GUIDE.md`.
+- **WinDivert transparent interception on a physical LAN** and **DHCP/NDP/
+  WiFi AP mode/QUIC blocking**: the Linux transparent path (iptables redirect,
+  forwarding, ARP poisoning, TLS decryption) is now verified in the Docker lab
+  (§4d). WinDivert still needs an elevated Windows host and a second physical
+  device; the other interception modes were not exercised.
 - **Installed app launch**: the app requests administrator and opens a GUI;
   the UAC prompt cannot be accepted from this non-elevated shell.
 - **PDF export with native Pango**: the error path is tested; a successful PDF
