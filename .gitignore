@@ -155,6 +155,7 @@ freebuff-chat-*.md
 
 # Local agent skills/instructions (tooling, not product code)
 .agents/
+.perch/
 
 
 # Live-test scratch data (isolated databases, session tokens, generated TLS)
