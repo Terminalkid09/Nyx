@@ -702,4 +702,13 @@ if __name__ == "__main__":
                 _api_port,
             )
             settings.API_PORT = _api_port
+
+    # The OOB checks and the auto-exploit engine call the API through this URL.
+    # When the API moves (busy 8000, or a port chosen by the desktop shell) the
+    # default would keep pointing at the old port and every collaborator call
+    # would fail. Respect an explicit operator override, otherwise follow the
+    # port actually bound.
+    if not os.environ.get("COLLABORATOR_URL"):
+        settings.COLLABORATOR_URL = f"http://127.0.0.1:{_api_port}"
+
     uvicorn.run(app, host=settings.API_HOST, port=_api_port)

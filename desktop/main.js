@@ -176,6 +176,10 @@ function startBackend() {
     NYX_HOME: nyxHome,
     API_PORT: String(apiPort),
     PROXY_PORT: String(proxyPort),
+    // active_oast and the auto-exploit engine call the API through this URL;
+    // leaving it at the 8000 default would break them as soon as the shell
+    // picks another port.
+    COLLABORATOR_URL: `http://127.0.0.1:${apiPort}`,
   };
   if (app.isPackaged && fs.existsSync(frontendDist)) {
     env.NYX_FRONTEND_DIST = frontendDist;
@@ -273,22 +277,39 @@ function getCollaboratorExec() {
   return process.platform === 'win32' ? path.join(__dirname, '..', 'dist', 'nyx-collaborator.exe') : path.join(__dirname, '..', 'dist', 'nyx-collaborator');
 }
 
-function startCollaborator() {
+async function startCollaborator() {
   const execPath = getCollaboratorExec();
   if (!fs.existsSync(execPath)) {
     console.log('[collaborator] Executable not found at:', execPath);
     return;
   }
 
+  // The Go helper also falls back on its own, but choosing free ports here
+  // keeps the normal case collision-free and makes the chosen values visible
+  // in the logs. DNS stays on 53 when possible: a real OOB callback cannot be
+  // pointed at an arbitrary port.
+  const collabHttpPort = await findFreePort(9999);
+  const collabApiPort = await findFreePort(9090);
+
+  // Packaged builds require X-Nyx-Token on API calls. The backend writes it
+  // next to its database; the collaborator must present it or every callback
+  // is rejected with 403 and never reaches the interactions table.
+  let webhookToken = '';
+  try {
+    webhookToken = fs.readFileSync(path.join(app.getPath('userData'), 'data', 'session.token'), 'utf8').trim();
+  } catch {}
+
   const env = {
     ...process.env,
     COLLAB_DOMAIN: 'localhost',
     COLLAB_SECRET: require('crypto').randomBytes(16).toString('hex'),
-    COLLAB_HTTP_PORT: '9999',
+    COLLAB_HTTP_PORT: String(collabHttpPort),
     COLLAB_DNS_PORT: '53',
-    COLLAB_API_PORT: '9090',
-    COLLAB_WEBHOOK_URL: `http://localhost:${apiPort}/api/collaborator/interactions`,
+    COLLAB_API_PORT: String(collabApiPort),
+    COLLAB_WEBHOOK_URL: `http://127.0.0.1:${apiPort}/api/collaborator/interactions`,
+    COLLAB_WEBHOOK_TOKEN: webhookToken,
   };
+  console.log(`[collaborator] http port ${collabHttpPort}, api port ${collabApiPort}`);
 
   collaboratorProcess = spawn(execPath, [], {
     cwd: path.dirname(execPath),
@@ -634,7 +655,6 @@ app.whenReady().then(async () => {
   await choosePorts();
   showLoading();
   startBackend();
-  startCollaborator();
 
   try {
     await pollHealth();
@@ -650,6 +670,10 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+
+  // Start it only after the backend has written session.token; the webhook
+  // needs that token in token-enforcing builds.
+  await startCollaborator();
 
   createMainWindow();
 
