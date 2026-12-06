@@ -73,7 +73,9 @@ describe('Repeater', () => {
     await waitFor(() => {
       expect(repeaterApi.fetchTabs).toHaveBeenCalledTimes(1)
     })
-    expect(screen.getByText('Saved')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByText('Saved')).toBeInTheDocument()
+    })
     expect(
       screen.getByPlaceholderText('target.com/api/endpoint')
     ).toHaveValue('target.example.com/api/login')
@@ -107,7 +109,9 @@ describe('Repeater', () => {
     await waitFor(() => {
       expect(repeaterApi.fetchTabs).toHaveBeenCalledTimes(1)
     })
-    expect(screen.getByText('Saved')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByText('Saved')).toBeInTheDocument()
+    })
     // No prefill -> the loaded backend data fills the editor.
     await waitFor(() => {
       expect(
