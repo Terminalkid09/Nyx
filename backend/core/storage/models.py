@@ -158,6 +158,34 @@ class FuzzJob(Base):
     results: Mapped[dict] = mapped_column(JSON, default=list)
 
 
+class FuzzResult(Base):
+    __tablename__ = "fuzz_results"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("fuzz_jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    time_ms: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    waf_detected: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    grep_results: Mapped[dict] = mapped_column(JSON, default=dict)
+    extracted: Mapped[dict] = mapped_column(JSON, default=dict)
+    request_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
+    response_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
+    body_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    body_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    __table_args__ = (
+        Index("ix_fuzz_results_job_id_id", "job_id", "id"),
+        Index("ix_fuzz_results_job_status", "job_id", "status"),
+    )
+
+
 class CollaboratorInteraction(Base):
     __tablename__ = "collaborator_interactions"
 

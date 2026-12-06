@@ -44,7 +44,7 @@ export interface FuzzJobResponse {
   grep_matches: any[]
   extractors: any[]
   request_template: string
-  results: any[]
+  result_count: number
 }
 
 export async function fetchFuzzJobs(): Promise<FuzzJobResponse[]> {
@@ -62,8 +62,14 @@ export async function getFuzzJob(id: string): Promise<FuzzJobResponse> {
   return data
 }
 
-export async function getFuzzJobResults(id: string, statusFilter?: number): Promise<any[]> {
-  const params = statusFilter !== undefined ? { status_filter: statusFilter } : {}
+export async function getFuzzJobResults(
+  id: string,
+  statusFilter?: number,
+  limit = 500,
+  offset = 0,
+): Promise<any[]> {
+  const params: Record<string, number> = { limit, offset }
+  if (statusFilter !== undefined) params.status_filter = statusFilter
   const { data } = await apiClient.get<any[]>(`/api/fuzzer/jobs/${id}/results`, { params })
   return data
 }

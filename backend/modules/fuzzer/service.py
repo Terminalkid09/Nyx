@@ -14,16 +14,24 @@ import httpx
 
 logger = logging.getLogger(__name__)
 from core.events.bus import EventBus
-from core.storage.models import FuzzJob
+from core.storage.models import FuzzJob, FuzzResult
 from core.storage.database import AsyncSessionLocal
 
 
 MARKER = "§"
 MAX_CARTESIAN_PRODUCT = 500_000
+MAX_PAYLOADS_PER_JOB = 20_000
+FUZZ_WORKERS = 20
+FUZZ_RESULT_BATCH = 50
+FUZZ_MAX_ANALYSIS_BYTES = 2 * 1024 * 1024
+FUZZ_PREVIEW_BYTES = 64 * 1024
+FUZZ_REQUEST_PREVIEW_BYTES = 16 * 1024
 
 
 class TokenBucket:
     def __init__(self, rate: float, burst: int | None = None):
+        if rate <= 0:
+            raise ValueError("rate must be positive")
         self.rate = rate
         self.burst = burst or max(1, int(rate))
         self.tokens = float(self.burst)
@@ -389,6 +397,180 @@ class FuzzerService:
         url = f"{scheme}://{host}{path}"
         return {"method": method, "url": url, "headers": headers, "content": body}
 
+    async def _flush_results(self, job_id: uuid.UUID, results: list[dict]):
+        """Persist a bounded batch of results outside the job JSON column."""
+        if not results:
+            return
+        async with AsyncSessionLocal() as db:
+            db.add_all([FuzzResult(job_id=job_id, **result) for result in results])
+            await db.commit()
+
+    async def _set_progress(self, job_id: uuid.UUID, completed: int, total: int):
+        async with AsyncSessionLocal() as db:
+            job = await db.get(FuzzJob, job_id)
+            if job is None:
+                return
+            job.completed_requests = completed
+            await db.commit()
+        await self.event_bus.publish({
+            "type": "fuzz.progress",
+            "job_id": job_id,
+            "completed": completed,
+            "total": total,
+        })
+
+    async def _finalize_job(self, job_id: uuid.UUID, completed: int, failed: bool = False):
+        """Always leave a terminal status, even after cancellation or errors."""
+        try:
+            async with AsyncSessionLocal() as db:
+                job = await db.get(FuzzJob, job_id)
+                if job is None:
+                    return
+                if job_id in self._cancel_flags:
+                    job.status = "cancelled"
+                elif failed:
+                    job.status = "failed"
+                else:
+                    job.status = "done"
+                job.completed_requests = completed
+                await db.commit()
+        except Exception as exc:
+            logger.error("Could not finalize fuzz job %s: %s", job_id, exc)
+        finally:
+            self._cancel_flags.discard(job_id)
+
+    async def _send_payload(
+        self,
+        client: httpx.AsyncClient,
+        template: str,
+        payload_map: dict[str, str],
+        grep_matches: list[dict],
+        extractors: list[dict],
+        job_id: uuid.UUID,
+    ) -> dict | None:
+        """Send one request, keeping memory bounded for hostile response bodies."""
+        if job_id in self._cancel_flags:
+            return None
+
+        request_str = self._substitute(template, payload_map)
+        request_preview = request_str[:FUZZ_REQUEST_PREVIEW_BYTES]
+        try:
+            parsed = self._parse_raw_http(request_str)
+        except ValueError:
+            return {
+                "payload": payload_map,
+                "error": "Invalid HTTP request line",
+                "status": None,
+                "size": 0,
+                "time_ms": 0,
+                "waf_detected": None,
+                "grep_results": {},
+                "extracted": {},
+                "request_preview": request_preview,
+                "response_preview": None,
+                "body_truncated": False,
+                "body_sha256": None,
+            }
+
+        try:
+            started = time.perf_counter()
+            async with client.stream(**parsed) as resp:
+                body = bytearray()
+                received = 0
+                truncated = False
+                async for chunk in resp.aiter_bytes():
+                    received += len(chunk)
+                    room = FUZZ_MAX_ANALYSIS_BYTES - len(body)
+                    if room > 0:
+                        body.extend(chunk[:room])
+                    if len(body) >= FUZZ_MAX_ANALYSIS_BYTES:
+                        truncated = True
+                        break
+
+                body_text = bytes(body).decode(resp.encoding or "utf-8", errors="replace")
+                body_sha256 = hashlib.sha256(bytes(body)).hexdigest()
+                resp_headers_str = "\r\n".join(
+                    f"{k}: {v}" for k, v in resp.headers.items()
+                )[:FUZZ_REQUEST_PREVIEW_BYTES]
+                response_str = (
+                    f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}\r\n"
+                    f"{resp_headers_str}\r\n\r\n{body_text[:FUZZ_PREVIEW_BYTES]}"
+                )[: FUZZ_PREVIEW_BYTES + FUZZ_REQUEST_PREVIEW_BYTES]
+
+                target_host = parsed.get("url", "")
+                waf_name = self.detect_waf(
+                    resp.status_code, dict(resp.headers), body_text, target_host
+                )
+                backoff_seconds = self.apply_waf_backoff(target_host, waf_name)
+                if backoff_seconds > 0 and job_id not in self._cancel_flags:
+                    await asyncio.sleep(backoff_seconds)
+                if job_id in self._cancel_flags:
+                    return None
+
+                content_length = resp.headers.get("content-length", "")
+                size = int(content_length) if content_length.isdigit() else received
+                if size < received:
+                    size = received
+
+                result = {
+                    "payload": payload_map,
+                    "status": resp.status_code,
+                    "size": size,
+                    "time_ms": int((time.perf_counter() - started) * 1000),
+                    "error": None,
+                    "waf_detected": waf_name,
+                    "grep_results": {},
+                    "extracted": {},
+                    "request_preview": request_preview,
+                    "response_preview": response_str,
+                    "body_truncated": truncated,
+                    "body_sha256": body_sha256,
+                }
+
+                for gm in grep_matches:
+                    name = gm.get("name", "")
+                    pattern = gm.get("pattern", "")
+                    is_regex = gm.get("is_regex", False)
+                    if is_regex:
+                        result["grep_results"][name] = bool(re.search(pattern, body_text))
+                    else:
+                        result["grep_results"][name] = pattern in body_text
+
+                for ext in extractors:
+                    name = ext.get("name", "")
+                    pattern = ext.get("pattern", "")
+                    is_regex = ext.get("is_regex", False)
+                    group = ext.get("group", 0)
+                    if is_regex:
+                        m = re.search(pattern, body_text)
+                        if m:
+                            lastindex = m.lastindex or 0
+                            result["extracted"][name] = (
+                                m.group(group) if group <= lastindex else m.group(0)
+                            )
+                        else:
+                            result["extracted"][name] = None
+                    else:
+                        idx = body_text.find(pattern)
+                        result["extracted"][name] = pattern if idx != -1 else None
+
+                return result
+        except Exception as exc:
+            return {
+                "payload": payload_map,
+                "error": str(exc),
+                "status": None,
+                "size": 0,
+                "time_ms": 0,
+                "waf_detected": None,
+                "grep_results": {},
+                "extracted": {},
+                "request_preview": request_preview,
+                "response_preview": None,
+                "body_truncated": False,
+                "body_sha256": None,
+            }
+
     async def run_job(
         self,
         job_id: uuid.UUID,
@@ -401,140 +583,116 @@ class FuzzerService:
         extractors: list[dict],
         rate_limit_rps: int,
     ):
-        rate_limiter = TokenBucket(rate=float(rate_limit_rps))
+        try:
+            rate_limiter = TokenBucket(rate=float(rate_limit_rps))
+        except ValueError:
+            logger.error("Invalid fuzzer rate limit for job %s: %s", job_id, rate_limit_rps)
+            await self._finalize_job(job_id, 0, failed=True)
+            return
+
         payload_mappings = self.generate_payloads(positions, wordlists, attack_type)
+        if len(payload_mappings) > MAX_PAYLOADS_PER_JOB:
+            logger.warning(
+                "Fuzz job %s would send %s requests; capping at %s",
+                job_id,
+                len(payload_mappings),
+                MAX_PAYLOADS_PER_JOB,
+            )
+            payload_mappings = payload_mappings[:MAX_PAYLOADS_PER_JOB]
         total = len(payload_mappings)
+
+        async with AsyncSessionLocal() as db:
+            job = await db.get(FuzzJob, job_id)
+            if job is None:
+                return
+            job.status = "running"
+            job.total_requests = total
+            job.completed_requests = 0
+            await db.commit()
+
+        if total == 0:
+            await self._finalize_job(job_id, 0)
+            return
+
+        queue: asyncio.Queue = asyncio.Queue()
+        for mapping in payload_mappings:
+            queue.put_nowait(mapping)
+
+        lock = asyncio.Lock()
+        buffer: list[dict] = []
         completed = 0
+        failed = False
 
-        results_list = []
-
-        async with AsyncSessionLocal() as db:
-            job = await db.get(FuzzJob, job_id)
-            if job:
-                job.status = "running"
-                job.total_requests = total
-                await db.commit()
-
-        async def send_one(payload_map: dict[str, str]) -> dict | None:
-            nonlocal completed
-            if job_id in self._cancel_flags:
-                return None
-
-            await rate_limiter.acquire()
-            request_str = self._substitute(template, payload_map)
-            try:
-                parsed = self._parse_raw_http(request_str)
-            except ValueError:
-                completed += 1
-                return {
-                    "payload": payload_map,
-                    "error": "Invalid HTTP request line",
-                    "status": None,
-                    "size": 0,
-                    "time_ms": 0,
-                    "grep_results": {},
-                    "extracted": {},
-                    "request": request_str,
-                    "response": None,
-                }
-
-            async with httpx.AsyncClient(verify=False, timeout=10) as client:
+        async def worker():
+            nonlocal completed, failed
+            while True:
                 try:
-                    resp = await client.request(**parsed)
-                    body_text = resp.text
-                    resp_headers_str = "\r\n".join(f"{k}: {v}" for k, v in resp.headers.items())
-                    response_str = f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}\r\n{resp_headers_str}\r\n\r\n{body_text}"
+                    mapping = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    if job_id in self._cancel_flags:
+                        continue
+                    await rate_limiter.acquire()
+                    if job_id in self._cancel_flags:
+                        continue
+                    result = await self._send_payload(
+                        client, template, mapping, grep_matches, extractors, job_id
+                    )
+                    if result is None:
+                        continue
+                    async with lock:
+                        buffer.append(result)
+                        completed += 1
+                        if len(buffer) >= FUZZ_RESULT_BATCH:
+                            await self._flush_results(job_id, buffer)
+                            buffer.clear()
+                            await self._set_progress(job_id, completed, total)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.error("Fuzzer worker failed for job %s: %s", job_id, exc)
+                    failed = True
+                    return
+                finally:
+                    queue.task_done()
 
-                    target_host = parsed.get("url", "")
-                    waf_name = self.detect_waf(resp.status_code, dict(resp.headers), body_text, target_host)
-                    backoff_seconds = self.apply_waf_backoff(target_host, waf_name)
-                    if backoff_seconds > 0 and not (job_id in self._cancel_flags):
-                        await asyncio.sleep(backoff_seconds)
-
-                    result = {
-                        "payload": payload_map,
-                        "status": resp.status_code,
-                        "size": len(resp.content),
-                        "time_ms": int(resp.elapsed.total_seconds() * 1000),
-                        "error": None,
-                        "waf_detected": waf_name,
-                        "grep_results": {},
-                        "extracted": {},
-                        "request": request_str,
-                        "response": response_str,
-                    }
-
-                    for gm in grep_matches:
-                        name = gm.get("name", "")
-                        pattern = gm.get("pattern", "")
-                        is_regex = gm.get("is_regex", False)
-                        if is_regex:
-                            result["grep_results"][name] = bool(re.search(pattern, body_text))
-                        else:
-                            result["grep_results"][name] = pattern in body_text
-
-                    for ext in extractors:
-                        name = ext.get("name", "")
-                        pattern = ext.get("pattern", "")
-                        is_regex = ext.get("is_regex", False)
-                        group = ext.get("group", 0)
-                        if is_regex:
-                            m = re.search(pattern, body_text)
-                            if m:
-                                result["extracted"][name] = m.group(group) if group <= m.lastindex else m.group(0)
-                            else:
-                                result["extracted"][name] = None
-                        else:
-                            idx = body_text.find(pattern)
-                            if idx != -1:
-                                result["extracted"][name] = pattern
-                            else:
-                                result["extracted"][name] = None
-
-                except Exception as e:
-                    result = {
-                        "payload": payload_map,
-                        "error": str(e),
-                        "status": None,
-                        "size": 0,
-                        "time_ms": 0,
-                        "grep_results": {},
-                        "extracted": {},
-                        "request": request_str,
-                        "response": None,
-                    }
-
-            completed += 1
-            if completed % 50 == 0:
-                await self.event_bus.publish({
-                    "type": "fuzz.progress",
-                    "job_id": job_id,
-                    "completed": completed,
-                    "total": total,
-                    "last_payload": str(payload_map),
-                })
-
-            return result
-
-        tasks = [send_one(pm) for pm in payload_mappings]
-        done = await asyncio.gather(*tasks)
-
-        for r in done:
-            if r is not None:
-                results_list.append(r)
-
-        async with AsyncSessionLocal() as db:
-            job = await db.get(FuzzJob, job_id)
-            if job:
-                if job_id in self._cancel_flags:
-                    job.status = "cancelled"
-                else:
-                    job.status = "done"
-                job.completed_requests = len(results_list)
-                job.results = results_list
-                await db.commit()
-
-        self._cancel_flags.discard(job_id)
+        limits = httpx.Limits(
+            max_connections=FUZZ_WORKERS,
+            max_keepalive_connections=FUZZ_WORKERS,
+        )
+        async with httpx.AsyncClient(verify=False, timeout=10, limits=limits) as client:
+            workers = [
+                asyncio.create_task(worker())
+                for _ in range(min(FUZZ_WORKERS, total))
+            ]
+            try:
+                await asyncio.gather(*workers)
+            except asyncio.CancelledError:
+                failed = True
+                for task in workers:
+                    task.cancel()
+                await asyncio.gather(*workers, return_exceptions=True)
+                raise
+            finally:
+                async with lock:
+                    if buffer:
+                        try:
+                            await self._flush_results(job_id, buffer)
+                            buffer.clear()
+                        except Exception as exc:
+                            logger.error(
+                                "Could not flush final fuzz results for %s: %s", job_id, exc
+                            )
+                            failed = True
+                    try:
+                        await self._set_progress(job_id, completed, total)
+                    except Exception as exc:
+                        logger.error(
+                            "Could not persist fuzz progress for %s: %s", job_id, exc
+                        )
+                        failed = True
+                await self._finalize_job(job_id, completed, failed=failed)
 
     def cancel_job(self, job_id: uuid.UUID):
         self._cancel_flags.add(job_id)

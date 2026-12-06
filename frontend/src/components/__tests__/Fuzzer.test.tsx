@@ -11,6 +11,7 @@ import { useFuzzerStore } from '../../store/useFuzzerStore'
 const fuzzerApi = vi.hoisted(() => ({
   createFuzzJob: vi.fn(),
   getFuzzJob: vi.fn(),
+  getFuzzJobResults: vi.fn().mockResolvedValue([]),
   fetchWordlists: vi.fn(),
   previewFuzzJob: vi.fn(),
   fetchAttackTypes: vi.fn(),

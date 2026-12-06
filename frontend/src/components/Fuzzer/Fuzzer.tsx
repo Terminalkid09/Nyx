@@ -5,6 +5,7 @@ import { useSessionStore } from '../../store/useSessionStore'
 import {
   createFuzzJob,
   getFuzzJob,
+  getFuzzJobResults,
   fetchWordlists,
   previewFuzzJob,
   fetchAttackTypes,
@@ -59,6 +60,9 @@ export function Fuzzer() {
   const [jobId, setJobId] = useState<string | null>(null)
   const [jobStatus, setJobStatus] = useState<string | null>(null)
   const [results, setResults] = useState<any[]>([])
+  const [resultTotal, setResultTotal] = useState(0)
+  const [progress, setProgress] = useState({ completed: 0, total: 0 })
+  const [loadingMore, setLoadingMore] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -176,6 +180,8 @@ export function Fuzzer() {
     setLoading(true)
     setError('')
     setResults([])
+    setResultTotal(0)
+    setProgress({ completed: 0, total: 0 })
     setJobStatus('pending')
     try {
       // Prefer the session of the triaged request when the Fuzzer was opened
@@ -206,17 +212,23 @@ export function Fuzzer() {
     }
   }
 
+  const loadResults = async (id: string, offset = 0) => {
+    const rows = await getFuzzJobResults(id, undefined, 500, offset)
+    setResults((prev) => (offset === 0 ? rows : [...prev, ...rows]))
+    return rows
+  }
+
   const pollResults = (id: string) => {
     if (pollRef.current) clearInterval(pollRef.current)
     pollRef.current = setInterval(async () => {
       try {
         const job = await getFuzzJob(id)
         setJobStatus(job.status)
-        if (job.results && job.results.length > 0) {
-          setResults(job.results)
-        }
-        if (job.status === 'done' || job.status === 'cancelled') {
+        setResultTotal(job.result_count || 0)
+        setProgress({ completed: job.completed_requests || 0, total: job.total_requests || 0 })
+        if (job.status === 'done' || job.status === 'cancelled' || job.status === 'failed') {
           if (pollRef.current) clearInterval(pollRef.current)
+          await loadResults(id)
           setLoading(false)
           clearStoredJob('fuzzer')
         }
@@ -238,8 +250,10 @@ export function Fuzzer() {
       getFuzzJob(saved.id)
         .then((job) => {
           setJobStatus(job.status)
-          if (job.results && job.results.length > 0) setResults(job.results)
-          if (job.status === 'done' || job.status === 'cancelled') {
+          setResultTotal(job.result_count || 0)
+          setProgress({ completed: job.completed_requests || 0, total: job.total_requests || 0 })
+          if (job.status === 'done' || job.status === 'cancelled' || job.status === 'failed') {
+            loadResults(saved.id).catch(() => {})
             clearStoredJob('fuzzer')
           } else {
             pollResults(saved.id)
@@ -318,10 +332,15 @@ export function Fuzzer() {
           <span className={`text-[10px] px-1.5 py-0.5 rounded ${
             jobStatus === 'running' ? 'bg-yellow-900 text-yellow-300' :
             jobStatus === 'done' ? 'bg-green-900 text-green-300' :
-            jobStatus === 'cancelled' ? 'bg-red-900 text-red-300' :
+            jobStatus === 'cancelled' || jobStatus === 'failed' ? 'bg-red-900 text-red-300' :
             'bg-gray-800 text-gray-400'
           }`}>
             {jobStatus}
+          </span>
+        )}
+        {jobStatus === 'running' && progress.total > 0 && (
+          <span className="text-[10px] text-gray-500">
+            {progress.completed.toLocaleString()} / {progress.total.toLocaleString()}
           </span>
         )}
       </div>
@@ -577,10 +596,28 @@ export function Fuzzer() {
           )}
           {results.length > 0 && (
             <span className="text-xs text-gray-500">
-              {results.length} results loaded
+              {results.length.toLocaleString()} / {Math.max(resultTotal, results.length).toLocaleString()} results loaded
             </span>
           )}
         </div>
+
+        {resultTotal > results.length && (
+          <button
+            className="bg-gray-800 hover:bg-gray-700 px-3 py-1.5 rounded text-xs text-gray-300 disabled:opacity-50"
+            disabled={loadingMore}
+            onClick={async () => {
+              if (!jobId) return
+              setLoadingMore(true)
+              try {
+                await loadResults(jobId, results.length)
+              } finally {
+                setLoadingMore(false)
+              }
+            }}
+          >
+            {loadingMore ? 'Loading...' : `Load more (${(resultTotal - results.length).toLocaleString()} remaining)`}
+          </button>
+        )}
 
         {(results.length > 0 || loading) && (
           <div className="border border-gray-800 rounded">

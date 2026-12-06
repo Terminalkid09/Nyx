@@ -40,6 +40,7 @@ export function FuzzResults({ results, grepMatchNames, extractorNames, loading }
   const [sortAsc, setSortAsc] = useState(true)
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
+  const indexMap = useMemo(() => new Map(results.map((r, i) => [r, i])), [results])
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) setSortAsc(!sortAsc)
@@ -88,14 +89,14 @@ export function FuzzResults({ results, grepMatchNames, extractorNames, loading }
     }
     arr.sort((a, b) => {
       let cmp = 0
-      if (sortKey === 'index') cmp = results.indexOf(a) - results.indexOf(b)
+      if (sortKey === 'index') cmp = (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0)
       else if (sortKey === 'status') cmp = (a.status ?? 0) - (b.status ?? 0)
       else if (sortKey === 'size') cmp = a.size - b.size
       else if (sortKey === 'time_ms') cmp = a.time_ms - b.time_ms
       return sortAsc ? cmp : -cmp
     })
     return arr
-  }, [results, sortKey, sortAsc, statusFilter, baseline])
+  }, [results, sortKey, sortAsc, statusFilter, baseline, indexMap])
 
   const isAnomaly = (row: ResultRow): boolean => {
     if (!baseline) return false
