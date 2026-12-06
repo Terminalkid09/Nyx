@@ -68,6 +68,7 @@ class ActiveTimeBlindCheck(BaseCheck):
                             # Select severity: SQLi = critical, rest = high
                             sev = "critical" if "sqli" in category else "high"
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity=sev,
                                 title=f"Time-based blind injection ({category})",

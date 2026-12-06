@@ -21,6 +21,7 @@ class ActiveMemcachedInjectionCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title="Memcached Command Injection Detected",
@@ -32,6 +33,7 @@ class ActiveMemcachedInjectionCheck(BaseCheck):
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="high",
                             title="Memcached Command Injection Detected (Timeout)",

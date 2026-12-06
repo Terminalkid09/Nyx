@@ -22,6 +22,7 @@ class XxeCheck(BaseCheck):
                         body = resp.text
                         if "root:x:0:0:" in body or "[fonts]" in body:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="XXE detected — file read via external entity",

@@ -27,6 +27,7 @@ class NosqlInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code == 200:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="NoSQL injection detected",

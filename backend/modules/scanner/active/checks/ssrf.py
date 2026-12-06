@@ -36,6 +36,7 @@ class SsrfCheck(BaseCheck):
                         for indicator in SSRF_INDICATORS:
                             if indicator in resp.text:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="SSRF detected",

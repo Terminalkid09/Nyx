@@ -27,6 +27,7 @@ class OpenRedirectCheck(BaseCheck):
                         location = resp.headers.get("location", "") or resp.headers.get("Location", "")
                         if location and "evil" in location.lower():
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="medium",
                                 title="Open redirect detected",

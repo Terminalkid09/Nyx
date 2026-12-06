@@ -23,6 +23,7 @@ class SoapInjectionCheck(BaseCheck):
                         for indicator in indicators:
                             if indicator in resp.text:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="SOAP injection detected",

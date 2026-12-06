@@ -29,6 +29,7 @@ class ActiveLog4shellCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code in (500, 502) or "${" in resp.text:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="critical",
                                 title="Log4Shell Vulnerability (CVE-2021-44228)",

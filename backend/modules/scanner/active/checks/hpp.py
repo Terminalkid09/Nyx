@@ -58,6 +58,7 @@ class HppCheck(BaseCheck):
 
                             if test_vals:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="medium",
                                     title=f"HTTP Parameter Pollution possible: '{param}'",

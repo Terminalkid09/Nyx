@@ -37,6 +37,7 @@ class NoSqlInjectionActiveCheck(BaseCheck):
                             for pattern in error_patterns:
                                 if re.search(pattern, resp.text, re.IGNORECASE):
                                     results.append(CheckResult(
+                                        param=param,
                                         triggered=True,
                                         severity="high",
                                         title="NoSQL injection detected ($where, $ne)",

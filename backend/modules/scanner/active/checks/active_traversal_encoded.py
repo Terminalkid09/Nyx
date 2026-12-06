@@ -30,6 +30,7 @@ class ActiveTraversalEncodedCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if "root:x:0:0:" in resp.text or "root:" in resp.text[:2000]:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="critical",
                                 title=f"Encoded Path Traversal ({encoding_name})",

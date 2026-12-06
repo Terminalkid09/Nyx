@@ -11,6 +11,10 @@ class CheckResult:
     evidence: str | None = None
     remediation: str | None = None
     cwe: str | None = None
+    # Parameter the finding belongs to (None for header/server-level checks).
+    # Needed so deduplication does not collapse findings from different
+    # parameters that share the same CWE and title.
+    param: str | None = None
 
 
 class BaseCheck(ABC):

@@ -366,7 +366,8 @@ class ActiveScanner:
         max_payloads = depth_profile.max_payloads_per_param
 
         seen_findings = set()
-        
+        suppressed = 0
+
         for check in checks_to_run:
             try:
                 # Cap parameters for heavy (slow/blind/OAST) checks
@@ -383,10 +384,17 @@ class ActiveScanner:
                 unique_results = []
                 for r in results:
                     if r.triggered:
-                        # Deduplication key: CWE + Title + Param
-                        # This avoids the same check firing multiple times for slightly different payloads on the same parameter
-                        dedup_key = f"{r.cwe}_{r.title}"
+                        # Deduplication key: check + CWE + Title + Param. The
+                        # parameter is what keeps two vulnerable parameters on
+                        # the same endpoint from collapsing into one finding;
+                        # the check name avoids collisions between checks.
+                        dedup_key = (check.name, r.cwe, r.title, r.param or "")
                         if dedup_key in seen_findings:
+                            suppressed += 1
+                            logger.debug(
+                                "Active scan: deduplicated %s %r param=%r from %s",
+                                r.cwe, r.title, r.param, check.name,
+                            )
                             continue
                         seen_findings.add(dedup_key)
                         
@@ -412,10 +420,13 @@ class ActiveScanner:
                         "evidence": r.evidence,
                         "remediation": r.remediation,
                         "cwe": r.cwe,
+                        "param": r.param,
                         "cvss_score": getattr(r, 'cvss_score', None),
                         "cvss_vector": getattr(r, 'cvss_vector', None),
                     })
                     logger.info("Active check %s: %s (CVSS: %s)", check.name, r.title, getattr(r, 'cvss_score', 'N/A'))
             except Exception as e:
                 logger.error("Active check %s failed: %s", check.name, e)
+        if suppressed:
+            logger.info("Active scan: %d duplicate result(s) suppressed", suppressed)
         return all_results

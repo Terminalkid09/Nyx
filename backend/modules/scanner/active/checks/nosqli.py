@@ -79,6 +79,7 @@ class NoSqlInjectionCheck(BaseCheck):
                         for pattern in error_patterns:
                             if re.search(pattern, body_lower):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title="NoSQL injection error detected",
@@ -95,6 +96,7 @@ class NoSqlInjectionCheck(BaseCheck):
                             original_resp = await self._send_original(client, base_request)
                             if original_resp and resp.text != original_resp.text:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="medium",
                                     title="Possible NoSQL injection (behavioral change)",

@@ -25,6 +25,7 @@ class LdapInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code == 500 or "error" in resp.text.lower() or "exception" in resp.text.lower():
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="LDAP injection detected",

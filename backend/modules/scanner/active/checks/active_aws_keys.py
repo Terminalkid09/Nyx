@@ -37,6 +37,7 @@ class ActiveAwsKeysCheck(BaseCheck):
                     for pattern, key_type in AWS_KEY_PATTERNS:
                         if re.search(pattern, text):
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Sensitive Key Exposed",

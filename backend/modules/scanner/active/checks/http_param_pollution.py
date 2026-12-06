@@ -13,6 +13,7 @@ class HttpParamPollutionCheck(BaseCheck):
                 try:
                     resp = await client.request(**modified)
                     results.append(CheckResult(
+                        param=param,
                         triggered=True,
                         severity="medium",
                         title="HTTP parameter pollution detected",

@@ -20,6 +20,7 @@ class MqttInjectionCheck(BaseCheck):
                             for ind in error_indicators:
                                 if ind in resp.text.lower():
                                     results.append(CheckResult(
+                                        param=param,
                                         triggered=True,
                                         severity="high",
                                         title="MQTT injection detected",

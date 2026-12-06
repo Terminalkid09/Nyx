@@ -28,6 +28,7 @@ class ActiveEmailInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code in (200, 302, 303):
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Email Header Injection",

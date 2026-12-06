@@ -21,6 +21,7 @@ class ActiveSpelInjectionAdvancedCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="Advanced Spring Expression Language Injection Detected",
@@ -32,6 +33,7 @@ class ActiveSpelInjectionAdvancedCheck(BaseCheck):
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="critical",
                             title="Advanced Spring Expression Language Injection Detected (Timeout)",

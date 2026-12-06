@@ -32,6 +32,7 @@ class ActiveDomXssCheck(BaseCheck):
                     for source in DOM_XSS_SOURCES:
                         if source.lower() in body_lower:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Potential DOM-based XSS",

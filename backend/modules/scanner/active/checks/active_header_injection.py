@@ -19,6 +19,7 @@ class ActiveHeaderInjectionCheck(BaseCheck):
                     resp = await client.request(**modified)
                     if "X-Injected" in str(resp.headers):
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="high",
                             title="HTTP Header Injection",

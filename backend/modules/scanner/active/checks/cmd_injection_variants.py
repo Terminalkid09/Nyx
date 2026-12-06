@@ -31,6 +31,7 @@ class CmdInjectionVariantsCheck(BaseCheck):
                         resp = await client.request(**modified, timeout=5)
                     except httpx.TimeoutException:
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="high",
                             title="Possible blind command injection",

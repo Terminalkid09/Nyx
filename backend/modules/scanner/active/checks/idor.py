@@ -81,6 +81,7 @@ class IdorCheck(BaseCheck):
                             resp_size = len(resp.content)
                             if orig_size > 50 and abs(orig_size - resp_size) > 50:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="medium",
                                     title="Potential IDOR (size diff) — manual verification recommended",

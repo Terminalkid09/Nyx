@@ -23,6 +23,7 @@ class PrototypePollutionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code == 200 and "test" in resp.text.lower():
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Prototype pollution detected",

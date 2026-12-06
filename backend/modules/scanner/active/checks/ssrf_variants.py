@@ -34,6 +34,7 @@ class SsrfVariantsCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code == 200 and ("root" in resp.text or "localhost" in resp.text or "meta-data" in resp.text):
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="SSRF variant detected",

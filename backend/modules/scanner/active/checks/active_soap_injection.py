@@ -21,6 +21,7 @@ class ActiveSoapInjectionCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title="SOAP XML Injection Detected",
@@ -32,6 +33,7 @@ class ActiveSoapInjectionCheck(BaseCheck):
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="high",
                             title="SOAP XML Injection Detected (Timeout)",

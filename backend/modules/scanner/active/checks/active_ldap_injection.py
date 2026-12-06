@@ -21,6 +21,7 @@ class ActiveLdapInjectionCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="LDAP Injection Detected",
@@ -32,6 +33,7 @@ class ActiveLdapInjectionCheck(BaseCheck):
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="critical",
                             title="LDAP Injection Detected (Timeout)",

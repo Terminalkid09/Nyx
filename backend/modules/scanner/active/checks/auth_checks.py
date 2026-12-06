@@ -59,6 +59,7 @@ class ActiveAuthIdorCheck(BaseCheck):
                         body = resp.text.lower()
                         if test_id in body and resp.status_code == 200:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Insecure Direct Object Reference (IDOR)",

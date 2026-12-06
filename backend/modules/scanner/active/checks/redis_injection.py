@@ -20,6 +20,7 @@ class RedisInjectionCheck(BaseCheck):
                             for ind in indicators:
                                 if ind in resp.text:
                                     results.append(CheckResult(
+                                        param=param,
                                         triggered=True,
                                         severity="critical",
                                         title="Redis command injection detected",

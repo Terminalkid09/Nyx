@@ -39,6 +39,7 @@ class XssVariantsCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if payload in resp.text and "text/html" in (resp.headers.get("content-type", "")):
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Reflected XSS variant detected",

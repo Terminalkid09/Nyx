@@ -29,6 +29,7 @@ class LfiCheck(BaseCheck):
                         body_lower = resp.text.lower()
                         if "root:x:0:0:" in resp.text or "root:" in resp.text:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="LFI detected — /etc/passwd read",
@@ -39,6 +40,7 @@ class LfiCheck(BaseCheck):
                             ))
                         elif "[fonts]" in body_lower or "[extensions]" in body_lower:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="LFI detected — Windows file read",

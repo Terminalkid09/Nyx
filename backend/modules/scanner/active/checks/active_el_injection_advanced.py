@@ -21,6 +21,7 @@ class ActiveElInjectionAdvancedCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="Advanced Expression Language Injection Detected",
@@ -32,6 +33,7 @@ class ActiveElInjectionAdvancedCheck(BaseCheck):
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="critical",
                             title="Advanced Expression Language Injection Detected (Timeout)",

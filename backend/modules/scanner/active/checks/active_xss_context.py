@@ -153,6 +153,7 @@ class ActiveXssContextCheck(BaseCheck):
                         # (unencoded) in an executable position
                         if payload in resp_body:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title=f"Reflected XSS (context: {context})",

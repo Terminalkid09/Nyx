@@ -15,6 +15,7 @@ class ActiveOauthRedirectCheck(BaseCheck):
             for param in ['redirect_uri', 'redirect', 'callback']:
                 if param in params:
                     results.append(CheckResult(
+                        param=param,
                         triggered=True,
                         severity="high",
                         title="OAuth Redirect URI Parameter Detected",

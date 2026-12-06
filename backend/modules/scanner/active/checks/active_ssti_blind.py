@@ -35,6 +35,7 @@ class ActiveSstiBlindCheck(BaseCheck):
                         for indicator in SSTI_SUCCESS_INDICATORS:
                             if indicator in resp.text:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title=f"Server-Side Template Injection ({engine_name})",

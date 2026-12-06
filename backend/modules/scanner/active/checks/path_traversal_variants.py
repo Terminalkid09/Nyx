@@ -34,6 +34,7 @@ class PathTraversalVariantsCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if "root:x" in resp.text or "root:x" in resp.text or "[extensions]" in resp.text:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Path traversal variant detected",

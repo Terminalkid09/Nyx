@@ -26,6 +26,7 @@ class SstiInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if indicator in resp.text:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="SSTI injection detected",

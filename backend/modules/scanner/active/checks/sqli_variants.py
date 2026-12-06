@@ -47,6 +47,7 @@ class SqliVariantsCheck(BaseCheck):
                         for pattern, db_type in SQLI_ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title=f"SQL injection variant detected ({db_type})",
@@ -58,6 +59,7 @@ class SqliVariantsCheck(BaseCheck):
                     except httpx.TimeoutException:
                         if "SLEEP" in payload or "WAITFOR" in payload:
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Possible blind time-based SQL injection",

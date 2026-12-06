@@ -108,6 +108,7 @@ class ActiveSqliBlindCheck(BaseCheck):
 
         if evidence_parts:
             return CheckResult(
+                param=param,
                 triggered=True,
                 severity="high",
                 title=f"Boolean-blind SQL Injection ({operator})",

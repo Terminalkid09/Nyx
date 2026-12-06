@@ -17,6 +17,7 @@ class ActiveFormActionOverrideCheck(BaseCheck):
                     if form_action.startswith("/") or form_action.startswith("http"):
                         for param in list(set(inputs) & set(target_params)):
                             results.append(CheckResult(
+                                param=param,
                                 triggered=True,
                                 severity="medium",
                                 title="Form Action Override Possible",

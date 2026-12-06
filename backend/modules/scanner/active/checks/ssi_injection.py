@@ -27,6 +27,7 @@ class SsiInjectionCheck(BaseCheck):
                         for indicator in indicators:
                             if indicator in resp.text:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="SSI injection detected",

@@ -21,6 +21,7 @@ class ActiveXpathInjectionExtCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title="Extended XPath Injection Detected",
@@ -32,6 +33,7 @@ class ActiveXpathInjectionExtCheck(BaseCheck):
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
+                            param=param,
                             triggered=True,
                             severity="high",
                             title="Extended XPath Injection Detected (Timeout)",

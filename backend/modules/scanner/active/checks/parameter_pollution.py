@@ -45,6 +45,7 @@ class ParameterPollutionCheck(BaseCheck):
                             body_lower = resp.text.lower() if resp.text else ""
                             if "first" in body_lower or "second" in body_lower:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="medium",
                                     title=f"HTTP Parameter Pollution: '{param}'",
@@ -90,6 +91,7 @@ class ParameterPollutionCheck(BaseCheck):
                             resp = await client.request(**modified)
                             if resp.status_code == 200:
                                 results.append(CheckResult(
+                                    param=param,
                                     triggered=True,
                                     severity="medium",
                                     title=f"HTTP Parameter Pollution: '{param}' ({body_test['name']})",
