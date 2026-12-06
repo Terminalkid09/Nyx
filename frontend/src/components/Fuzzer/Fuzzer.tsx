@@ -12,6 +12,7 @@ import {
   cancelFuzzJob,
 } from '../../api/endpoints/fuzzer'
 import { FuzzResults } from './FuzzResults'
+import { TemplatePreview } from './TemplatePreview'
 
 interface PositionConfig {
   name: string
@@ -309,11 +310,6 @@ export function Fuzzer() {
     })
   }
 
-  const highlightedTemplate = template.replace(
-    /§([^§]+)§/g,
-    '<mark class="bg-purple-700 text-purple-200 rounded px-0.5">§$1§</mark>'
-  )
-
   return (
     <div className="flex flex-col h-full">
       <div className="p-2 border-b border-gray-800 text-sm font-medium text-gray-300 flex items-center gap-2">
@@ -375,10 +371,9 @@ export function Fuzzer() {
               onChange={(e) => setFuzzerTarget(selectedReqId, e.target.value)}
               spellCheck={false}
             />
-            <div
-              className="w-full h-36 bg-gray-900 border border-gray-800 rounded p-2 text-xs font-mono whitespace-pre-wrap break-all overflow-auto pointer-events-none text-gray-200"
-              dangerouslySetInnerHTML={{ __html: highlightedTemplate + ' ' }}
-            />
+            <div className="w-full h-36 bg-gray-900 border border-gray-800 rounded p-2 text-xs font-mono whitespace-pre-wrap break-all overflow-auto pointer-events-none text-gray-200">
+              <TemplatePreview template={template} />
+            </div>
           </div>
         </div>
 
