@@ -283,6 +283,73 @@ async def test_reset_session_data_with_fuzz_job_succeeds(db):
         assert (await session.execute(select(func.count(FuzzJob.id)))).scalar() == 0
 
 
+@pytest.mark.asyncio
+async def test_lightweight_migration_repairs_legacy_not_null_column(tmp_path):
+    """Frozen builds never run Alembic: an old DB must be rebuilt in place."""
+    from core.storage.database import _ensure_fuzz_jobs_base_request_nullable
+
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{(tmp_path / 'legacy.db').as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    event.listen(engine.sync_engine, "connect", _enable_sqlite_foreign_keys)
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            ddl = (await conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='fuzz_jobs'"
+            )).scalar()
+            legacy_ddl = ddl.replace(
+                "base_request_id CHAR(32),",
+                "base_request_id CHAR(32) NOT NULL,",
+            )
+            assert "base_request_id CHAR(32) NOT NULL," in legacy_ddl
+            await conn.exec_driver_sql("DROP TABLE fuzz_jobs")
+            await conn.exec_driver_sql(legacy_ddl)
+
+        session_id = await _seed_requests(db=maker, count=3)
+        async with maker() as session:
+            target = (
+                await session.execute(select(Request).order_by(Request.timestamp))
+            ).scalars().first()
+            job = FuzzJob(
+                session_id=session_id,
+                base_request_id=target.id,
+                request_template="GET / HTTP/1.1",
+                wordlist_name="params.txt",
+            )
+            session.add(job)
+            await session.commit()
+            job_id, target_id = job.id, target.id
+
+        async with engine.begin() as conn:
+            await _ensure_fuzz_jobs_base_request_nullable(conn)
+            await _ensure_fuzz_jobs_base_request_nullable(conn)  # idempotent
+            columns = {
+                row[1]: row[3]
+                for row in await conn.exec_driver_sql("PRAGMA table_info(fuzz_jobs)")
+            }
+            assert columns["base_request_id"] == 0
+            fks = {
+                (row[2], row[3])
+                for row in await conn.exec_driver_sql("PRAGMA foreign_key_list(fuzz_jobs)")
+            }
+            assert ("requests", "base_request_id") in fks
+
+        traffic.AsyncSessionLocal = maker
+        await TrafficStorageService._purge_old_requests(2, 0)
+
+        async with maker() as session:
+            assert await session.get(Request, target_id) is None
+            job = await session.get(FuzzJob, job_id)
+            assert job is not None
+            assert job.base_request_id is None
+            assert job.request_template == "GET / HTTP/1.1"
+    finally:
+        await engine.dispose()
+
+
 def test_fuzz_job_response_accepts_purged_base_request():
     from api.routes.fuzzer import JobResponse
 
