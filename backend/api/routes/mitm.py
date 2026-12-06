@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from core.proxy.engine import (
     ProxyEngine,
@@ -38,6 +38,11 @@ from modules.dhcp_spoof import DHCPSpoofer, detect_subnet_mask
 from modules.ndp_spoof import NDPSpoofer, is_ipv6
 from modules.vendor_lookup import lookup_vendor_async
 from modules.ca_portal import DEFAULT_PORT as CA_PORTAL_PORT
+from modules.wifi_ap import (
+    WiFiAPValidationError,
+    validate_passphrase,
+    validate_ssid,
+)
 from core.storage.traffic import MITM_SESSION_ID
 
 logger = logging.getLogger(__name__)
@@ -305,6 +310,25 @@ class MITMStartRequest(BaseModel):
     # browsers fall back to interceptable TCP/TLS; "allow" lets QUIC pass
     # through untouched (visible only in the passive network layer).
     quic_mode: str = "drop"
+
+    # SEC-01: the SSID and passphrase are interpolated into netsh arguments
+    # and hostapd.conf. Validate them at the edge so a hostile value is a 422
+    # instead of a command/config injection.
+    @field_validator("wifi_ap_ssid")
+    @classmethod
+    def _check_wifi_ap_ssid(cls, value: str) -> str:
+        try:
+            return validate_ssid(value)
+        except WiFiAPValidationError as exc:
+            raise ValueError(str(exc)) from exc
+
+    @field_validator("wifi_ap_passphrase")
+    @classmethod
+    def _check_wifi_ap_passphrase(cls, value: str) -> str:
+        try:
+            return validate_passphrase(value)
+        except WiFiAPValidationError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class MITMStartResponse(BaseModel):
@@ -686,9 +710,11 @@ async def _mitm_start_locked(req: MITMStartRequest):
                     passphrase=req.wifi_ap_passphrase or "nyxmitm2026",
                 )
                 ap_result = await wifi_ap_manager.start()
+                # Do not echo the passphrase into warnings/logs: the UI already
+                # has it, and this string may end up persisted.
                 warnings.append(
                     f"WiFi AP active: connect the target to SSID "
-                    f"'{req.wifi_ap_ssid or 'Nyx'}' (pass: {req.wifi_ap_passphrase or 'nyxmitm2026'}). "
+                    f"'{req.wifi_ap_ssid}' using the passphrase you configured. "
                     f"{ap_result.get('note', '')}"
                 )
                 _wifi_ap_manager = wifi_ap_manager

@@ -21,6 +21,7 @@ UI offers AP mode as an option; if unavailable it explains why.
 import asyncio
 import logging
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -37,6 +38,41 @@ _DHCP_RANGE = "192.168.42.10,192.168.42.100,12h"
 
 class WiFiAPError(Exception):
     """Raised when AP mode cannot be started on this platform."""
+
+
+class WiFiAPValidationError(ValueError):
+    """Raised when an SSID or passphrase is unsafe or invalid."""
+
+
+_SSID_MAX_BYTES = 32
+_PASSPHRASE_RE = re.compile(r"[A-Za-z0-9!@#$%^&*._+-]{8,63}")
+
+
+def validate_ssid(ssid: str) -> str:
+    """Validate a WiFi SSID before it reaches netsh or hostapd.conf.
+
+    The SSID is written into a line-oriented config file (Linux) and passed
+    to ``netsh`` (Windows), so quotes, backslashes and control characters
+    can break out of the value. None of them are worth supporting.
+    """
+    if not isinstance(ssid, str) or not ssid:
+        raise WiFiAPValidationError("SSID must be a non-empty string")
+    if len(ssid.encode("utf-8")) > _SSID_MAX_BYTES:
+        raise WiFiAPValidationError(f"SSID must be at most {_SSID_MAX_BYTES} bytes")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in ssid):
+        raise WiFiAPValidationError("SSID must not contain control characters")
+    if '"' in ssid or "\\" in ssid:
+        raise WiFiAPValidationError("SSID must not contain quotes or backslashes")
+    return ssid
+
+
+def validate_passphrase(passphrase: str) -> str:
+    """Validate a WPA2 passphrase against a conservative ASCII allowlist."""
+    if not isinstance(passphrase, str) or not _PASSPHRASE_RE.fullmatch(passphrase):
+        raise WiFiAPValidationError(
+            "Passphrase must be 8-63 characters from A-Z a-z 0-9 !@#$%^&*._-"
+        )
+    return passphrase
 
 
 def _platform() -> str:
@@ -61,7 +97,7 @@ def is_supported() -> dict:
         # Probe hostednetwork support via netsh (works on most Intel/Realtek).
         try:
             out = subprocess.check_output(
-                "netsh wlan show drivers", shell=True, timeout=8,
+                ["netsh", "wlan", "show", "drivers"], timeout=8,
                 stderr=subprocess.DEVNULL,
             ).decode("utf-8", errors="replace")
             if "Hosted network supported" in out and "Yes" in out:
@@ -85,8 +121,10 @@ class WiFiAPManager:
     """Start/stop a rogue access point with DHCP so targets route through us."""
 
     def __init__(self, ssid: str = _SSID, passphrase: str = _PASSPHRASE):
-        self.ssid = ssid
-        self.passphrase = passphrase
+        # Defense in depth: the API model validates too, but direct callers
+        # must not be able to build a manager with an injectable value.
+        self.ssid = validate_ssid(ssid)
+        self.passphrase = validate_passphrase(passphrase)
         self._running = False
         self._proc: subprocess.Popen | None = None
         self._hostapd_conf: str | None = None
@@ -129,14 +167,15 @@ class WiFiAPManager:
         try:
             if sys_platform == "windows":
                 subprocess.run(
-                    "netsh wlan stop hostednetwork", shell=True, timeout=10,
+                    ["netsh", "wlan", "stop", "hostednetwork"], timeout=10,
                     capture_output=True,
                 )
             elif sys_platform == "linux":
-                subprocess.run(
-                    "pkill -f hostapd; pkill -f dnsmasq", shell=True, timeout=10,
-                    capture_output=True,
-                )
+                for helper in ("hostapd", "dnsmasq"):
+                    subprocess.run(
+                        ["pkill", "-f", helper], timeout=10,
+                        capture_output=True,
+                    )
         except Exception:
             pass
         self._hostapd_conf = None
@@ -185,18 +224,21 @@ class WiFiAPManager:
         )
 
         try:
-            subprocess.run(f"ip link set {iface} up", shell=True, check=True, timeout=10)
+            # List argv everywhere: a shell buys nothing here and would turn
+            # any future interpolation into a command injection again.
+            subprocess.run(["ip", "link", "set", iface, "up"], check=True, timeout=10)
             subprocess.run(
-                f"ip addr add {_GATEWAY}/24 dev {iface}", shell=True, check=True, timeout=10
+                ["ip", "addr", "add", f"{_GATEWAY}/24", "dev", iface],
+                check=True, timeout=10,
             )
-            subprocess.run("sysctl -w net.ipv4.ip_forward=1", shell=True, timeout=10)
+            subprocess.run(["sysctl", "-w", "net.ipv4.ip_forward=1"], timeout=10)
             self._proc = subprocess.Popen(
-                f"hostapd {self._hostapd_conf}",
-                shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ["hostapd", self._hostapd_conf],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             subprocess.Popen(
-                f"dnsmasq --conf-file={self._dnsmasq_conf}",
-                shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ["dnsmasq", f"--conf-file={self._dnsmasq_conf}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             self._running = True
             return {
@@ -215,15 +257,19 @@ class WiFiAPManager:
     async def _start_windows(self) -> dict:
         """Windows hosted network (netsh). Requires Administrator."""
         try:
-            # Set the SSID/passphrase and start
-            set_cmd = (
-                f'netsh wlan set hostednetwork mode=allow '
-                f'ssid="{self.ssid}" key="{self.passphrase}"'
+            # argv, never a shell: cmd.exe would treat & | < > ^ as operators
+            # and the SSID is attacker-controlled input.
+            subprocess.run(
+                [
+                    "netsh", "wlan", "set", "hostednetwork", "mode=allow",
+                    f"ssid={self.ssid}", f"key={self.passphrase}",
+                ],
+                check=True, timeout=15, capture_output=True,
             )
-            subprocess.run(set_cmd, shell=True, check=True, timeout=15,
-                           capture_output=True)
-            subprocess.run("netsh wlan start hostednetwork", shell=True,
-                           check=True, timeout=15, capture_output=True)
+            subprocess.run(
+                ["netsh", "wlan", "start", "hostednetwork"],
+                check=True, timeout=15, capture_output=True,
+            )
             self._running = True
             return {
                 "status": "ok",
@@ -246,19 +292,16 @@ class WiFiAPManager:
     def _find_wifi_iface_linux() -> str | None:
         """Find a WiFi interface (wlan0, wlpXsY) on Linux."""
         try:
-            out = subprocess.check_output(
-                "ls /sys/class/net/", shell=True, timeout=5
-            ).decode().split()
-            for iface in out:
-                if iface.startswith(("wlan", "wl", "wlp", "wifi")):
-                    return iface
+            for iface in sorted(Path("/sys/class/net").iterdir()):
+                if iface.name.startswith(("wlan", "wl", "wlp", "wifi")):
+                    return iface.name
             # Fallback: iw dev
             out = subprocess.check_output(
-                "iw dev 2>/dev/null | grep Interface | awk '{print $2}'",
-                shell=True, timeout=5,
-            ).decode().split()
-            if out:
-                return out[0]
+                ["iw", "dev"], timeout=5, stderr=subprocess.DEVNULL,
+            ).decode()
+            match = re.search(r"Interface\s+(\S+)", out)
+            if match:
+                return match.group(1)
         except Exception as e:
             logger.debug("WiFi iface detection failed: %s", e)
         return None
