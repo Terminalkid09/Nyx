@@ -183,7 +183,7 @@ Built with:
 .venv315/Scripts/python.exe -m PyInstaller --noconfirm desktop/nyx-backend.spec
 ```
 
-Result: `dist/nyx-backend.exe`, **105,117,028 bytes**. Started standalone:
+Result: `dist/nyx-backend.exe`, **105,117,134 bytes**. Started standalone:
 
 - `/health` → 200, version 2.0.0, database OK, proxy alive;
 - `/api/version`, `/api/stealth`, passive stats, Site Map and Repeater → 200;
@@ -211,8 +211,8 @@ npm run dist -- --win --publish never
 
 | Artifact | Size | Notes |
 |---|---|---|
-| `Nyx-Setup-2.0.0.exe` | 220,180,992 B | NSIS, one-click, per-user |
-| `Nyx 2.0.0.msi` | 226,172,928 B | MSI for managed/GPO deployment |
+| `Nyx-Setup-2.0.0.exe` | 220,181,491 B | NSIS, one-click, per-user |
+| `Nyx 2.0.0.msi` | 226,168,832 B | MSI for managed/GPO deployment |
 | `latest.yml` | — | `version: 2.0.0`, SHA-512 and size recorded |
 
 The portable target is no longer built; the release ships the NSIS installer
@@ -222,7 +222,7 @@ and the MSI. Both were built after the collaborator port fix, from the same
 `win-unpacked/` contains:
 
 - `Nyx.exe` — its embedded manifest contains `requireAdministrator`;
-- `resources/backend/nyx-backend.exe` — 105,117,028 B;
+- `resources/backend/nyx-backend.exe` — 105,117,134 B;
 - `resources/backend/nyx-collaborator.exe` — 7,447,552 B;
 - `resources/frontend/index.html` + `assets/`.
 
