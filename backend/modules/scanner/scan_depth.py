@@ -11,8 +11,9 @@ Controls the intensity of active scans via named profiles:
                    high-value targets and compliance testing.
 
 The depth is passed through ``run_checks(..., depth="balanced")`` and filters
-the check set + caps payload counts. It does NOT change check logic — it only
-decides what runs and how hard.
+the check set + caps payload counts. It also carries the safety limits that
+bound a scan: a per-check deadline and a whole-scan budget. It does NOT change
+check logic — it only decides what runs, how hard, and for how long.
 """
 from dataclasses import dataclass
 
@@ -47,6 +48,12 @@ class ScanDepth:
     max_payloads_per_param: int = 20
     # Run heavy (slow/blind/OAST) checks at all
     include_heavy: bool = True
+    # Hard wall-clock limit for one check. A check exceeding it is cancelled
+    # and the scan moves on, so a single hung probe cannot stall the scan.
+    check_timeout_seconds: float = 60.0
+    # Wall-clock budget for the whole scan. When exhausted the scan stops and
+    # returns the partial result set instead of running unbounded.
+    total_budget_seconds: float = 600.0
 
     def skip_check(self, check_name: str) -> bool:
         """Return True if this check should be skipped for this depth."""
@@ -57,9 +64,20 @@ class ScanDepth:
 
 # Named profiles
 _DEPTHS: dict[str, ScanDepth] = {
-    "fast": ScanDepth(name="fast", max_payloads_per_param=5, include_heavy=False),
-    "balanced": ScanDepth(name="balanced", max_payloads_per_param=15, include_heavy=True),
-    "deep": ScanDepth(name="deep", max_payloads_per_param=50, include_heavy=True),
+    # Budgets grow with intensity: triage must return quickly, a full audit is
+    # allowed to spend more time but still has a hard ceiling.
+    "fast": ScanDepth(
+        name="fast", max_payloads_per_param=5, include_heavy=False,
+        check_timeout_seconds=30.0, total_budget_seconds=120.0,
+    ),
+    "balanced": ScanDepth(
+        name="balanced", max_payloads_per_param=15, include_heavy=True,
+        check_timeout_seconds=60.0, total_budget_seconds=600.0,
+    ),
+    "deep": ScanDepth(
+        name="deep", max_payloads_per_param=50, include_heavy=True,
+        check_timeout_seconds=120.0, total_budget_seconds=1800.0,
+    ),
 }
 
 # Default profile name

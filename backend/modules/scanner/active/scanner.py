@@ -1,4 +1,7 @@
+import asyncio
 import logging
+import time
+from dataclasses import dataclass
 from urllib.parse import urlparse
 from core.events.bus import EventBus
 from core.scope import ScopeViolation
@@ -160,6 +163,24 @@ from modules.scanner.active.checks.auth_checks import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ScanOutcome:
+    """Outcome of an active scan with its safety-limit telemetry.
+
+    ``timed_out`` is True when at least one check exceeded its per-check
+    deadline and was cancelled; the scan still ran the remaining checks.
+    ``truncated`` is True when the whole-scan budget ran out first, so
+    ``results`` is a partial set.
+    """
+
+    results: list[dict]
+    timed_out: bool = False
+    truncated: bool = False
+    checks_run: int = 0
+    checks_total: int = 0
+    elapsed_seconds: float = 0.0
 
 
 class ActiveScanner:
@@ -349,7 +370,38 @@ class ActiveScanner:
         checks_filter: list[str] | None = None,
         depth: str | None = None,
         scope_checker=None,
+        check_timeout: float | None = None,
+        total_budget: float | None = None,
     ) -> list[dict]:
+        """Backward-compatible wrapper that returns only the findings list.
+
+        Callers that need the timeout/truncation telemetry use :meth:`scan`.
+        """
+        outcome = await self.scan(
+            base_request,
+            target_params,
+            event=event,
+            fingerprint_info=fingerprint_info,
+            checks_filter=checks_filter,
+            depth=depth,
+            scope_checker=scope_checker,
+            check_timeout=check_timeout,
+            total_budget=total_budget,
+        )
+        return outcome.results
+
+    async def scan(
+        self,
+        base_request: dict,
+        target_params: list[str],
+        event: dict | None = None,
+        fingerprint_info: dict | None = None,
+        checks_filter: list[str] | None = None,
+        depth: str | None = None,
+        scope_checker=None,
+        check_timeout: float | None = None,
+        total_budget: float | None = None,
+    ) -> ScanOutcome:
         # Scope is a security barrier, not a report filter: the target must be
         # accepted before the first probe leaves the machine. Callers that can
         # run without a database (unit tests, lab harnesses) pass None; every
@@ -364,7 +416,19 @@ class ActiveScanner:
         from modules.scanner.scan_depth import get_depth
         depth_profile = get_depth(depth)
 
-        all_results = []
+        # Safety limits come from the depth profile; callers (API, lab
+        # harnesses) may tighten them, never disable them.
+        scan_budget = (
+            depth_profile.total_budget_seconds
+            if total_budget is None else float(total_budget)
+        )
+        per_check_timeout = (
+            depth_profile.check_timeout_seconds
+            if check_timeout is None else float(check_timeout)
+        )
+        if scan_budget <= 0 or per_check_timeout <= 0:
+            raise ValueError("check_timeout and total_budget must be positive")
+
         checks_to_run = self.checks
 
         if checks_filter:
@@ -388,8 +452,26 @@ class ActiveScanner:
 
         seen_findings = set()
         suppressed = 0
+        deadline = time.monotonic() + scan_budget
+        outcome = ScanOutcome(results=[], checks_total=len(checks_to_run))
+        started = time.monotonic()
 
         for check in checks_to_run:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                outcome.truncated = True
+                logger.warning(
+                    "Active scan budget of %.1fs exhausted after %d/%d checks; "
+                    "returning partial results",
+                    scan_budget, outcome.checks_run, outcome.checks_total,
+                )
+                break
+
+            # Per-check deadline: a probe that hangs (tarpit, slow-drip target,
+            # blocking socket) is cancelled instead of stalling the scan. The
+            # whole-scan budget can shorten the last allowed checks.
+            timeout = min(per_check_timeout, remaining)
+            outcome.checks_run += 1
             try:
                 # Cap parameters for heavy (slow/blind/OAST) checks
                 check_is_heavy = any(p in check.name for p in (
@@ -399,7 +481,9 @@ class ActiveScanner:
                 if check_is_heavy and len(target_params) > max_payloads:
                     params_for_check = target_params[:max_payloads]
 
-                results = await check.run(base_request, params_for_check)
+                results = await asyncio.wait_for(
+                    check.run(base_request, params_for_check), timeout=timeout
+                )
                 
                 # Apply CVSS and Deduplication
                 unique_results = []
@@ -437,7 +521,7 @@ class ActiveScanner:
                     )
 
                 for r in persisted_results:
-                    all_results.append({
+                    outcome.results.append({
                         "check": check.name,
                         "severity": r.severity,
                         "title": r.title,
@@ -450,8 +534,20 @@ class ActiveScanner:
                         "cvss_vector": getattr(r, 'cvss_vector', None),
                     })
                     logger.info("Active check %s: %s (CVSS: %s)", check.name, r.title, getattr(r, 'cvss_score', 'N/A'))
+            except asyncio.TimeoutError:
+                outcome.timed_out = True
+                logger.warning(
+                    "Active check %s exceeded its %.1fs deadline; continuing",
+                    check.name, timeout,
+                )
+            except asyncio.CancelledError:
+                # Never swallow cancellation: shutdown and caller cancels must
+                # propagate, not be reported as a failed check.
+                raise
             except Exception as e:
                 logger.error("Active check %s failed: %s", check.name, e)
+
+        outcome.elapsed_seconds = round(time.monotonic() - started, 3)
         if suppressed:
             logger.info("Active scan: %d duplicate result(s) suppressed", suppressed)
-        return all_results
+        return outcome

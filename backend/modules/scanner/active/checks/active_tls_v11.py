@@ -1,4 +1,7 @@
+import asyncio
 from urllib.parse import urlparse
+
+from modules.scanner.active.checks.tls_probe import probe_tls
 from modules.scanner.base_check import BaseCheck, CheckResult
 
 
@@ -7,32 +10,23 @@ class ActiveTlsV11Check(BaseCheck):
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results = []
-        parsed = urlparse(base_request.get("url", ""))
-        if parsed.scheme != "https":
+        if urlparse(base_request.get("url", "")).scheme != "https":
             return results
-        import ssl
-        import socket
         try:
-            hostname = parsed.netloc.split(":")[0]
-            port = 443
-            if ":" in parsed.netloc:
-                port = int(parsed.netloc.split(":")[1])
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            with socket.create_connection((hostname, port), timeout=10) as sock:
-                with ctx.wrap_socket(sock, server_hostname=hostname) as ssock:
-                    version = ssock.version()
-                    if version and "TLSv1.1" in version:
-                        results.append(CheckResult(
-                            triggered=True,
-                            severity="medium",
-                            title="TLSv1.1 Support Detected",
-                            description="Server supports TLSv1.1 protocol which is deprecated and should be disabled.",
-                            evidence=f"Negotiated version: {version}",
-                            remediation="Disable deprecated protocols. Support only TLSv1.2 and TLSv1.3.",
-                            cwe="CWE-326",
-                        ))
+            probe = await asyncio.to_thread(probe_tls, base_request.get("url", ""))
         except Exception:
-            pass
+            return results
+        if probe is None:
+            return results
+        version = probe.version
+        if version and "TLSv1.1" in version:
+            results.append(CheckResult(
+                triggered=True,
+                severity="medium",
+                title="TLSv1.1 Support Detected",
+                description="Server supports TLSv1.1 protocol which is deprecated and should be disabled.",
+                evidence=f"Negotiated version: {version}",
+                remediation="Disable deprecated protocols. Support only TLSv1.2 and TLSv1.3.",
+                cwe="CWE-326",
+            ))
         return results
