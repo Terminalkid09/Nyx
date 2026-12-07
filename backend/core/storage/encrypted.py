@@ -1,8 +1,11 @@
 """Optional SQLCipher encrypted database support.
 
-When NYX_SQLCIPHER_KEY is set (via env var or .env), the database is encrypted
-at rest using SQLCipher (AES-256-CBC). If the key is not set or sqlcipher3 is
-not installed, falls back to plain SQLite — no change in behavior.
+When NYX_SQLCIPHER_KEY is set in the process environment, the database is
+encrypted at rest using SQLCipher (AES-256-CBC). If the key is not set or
+sqlcipher3 is not installed, falls back to plain SQLite — no change in behavior.
+
+This module reads os.environ directly: a key that exists only in the project
+.env (which pydantic loads for Settings) does not enable encryption.
 
 This provides protection against casual file-system access (e.g., an attacker
 who steals a copy of nyx.db from the user's AppData directory). Full disk
@@ -16,7 +19,6 @@ Dependencies:
 """
 import logging
 import os
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,41 @@ def is_sqlcipher_available() -> bool:
         return False
 
 
+def _pragma_literal(value: str) -> str:
+    """Quote a value for a PRAGMA, which does not accept bind parameters."""
+    if "\x00" in value:
+        raise ValueError("SQLCipher key must not contain NUL characters")
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _apply_sqlcipher_key(cursor) -> None:
+    """Apply the key to a fresh connection, then the SQLCipher parameters.
+
+    The key is a passphrase, so its single quotes are doubled before being
+    placed in the SQL literal. A driver error can echo a fragment of the key
+    (SQLite reports the token near the syntax error), so failures are logged
+    and raised without the original message. Encryption never falls back to
+    plaintext: if the key cannot be applied, the connection is unusable.
+    """
+    try:
+        cursor.execute(f"PRAGMA key = {_pragma_literal(_SQLCIPHER_KEY)}")
+    except Exception:
+        logger.error(
+            "SQLCipher key could not be applied; check NYX_SQLCIPHER_KEY"
+        )
+        raise RuntimeError("SQLCipher key could not be applied") from None
+    cursor.execute("PRAGMA cipher_compatibility = 3")
+    cursor.execute("PRAGMA kdf_iter = 256000")
+
+
+def _set_sqlcipher_key(dbapi_conn, _connection_record) -> None:
+    cursor = dbapi_conn.cursor()
+    try:
+        _apply_sqlcipher_key(cursor)
+    finally:
+        cursor.close()
+
+
 def configure_sqlcipher_engine(engine) -> None:
     """Configure a SQLAlchemy engine for SQLCipher encryption.
 
@@ -41,8 +78,8 @@ def configure_sqlcipher_engine(engine) -> None:
     ``init_db()``). If sqlcipher3 is not available, this is a no-op and
     the default plain SQLite driver is used.
 
-    The key is injected via SQLAlchemy's ``connect_args`` event handler,
-    which is the standard way to pass PRAGMA statements on connection.
+    The key is injected via a ``connect`` event handler, which is the standard
+    way to pass PRAGMA statements on connection.
     """
     if not _SQLCIPHER_KEY:
         return
@@ -56,13 +93,7 @@ def configure_sqlcipher_engine(engine) -> None:
 
     from sqlalchemy import event
 
-    @event.listens_for(engine.sync_engine, "connect")
-    def _set_sqlcipher_key(dbapi_conn, _connection_record):
-        cursor = dbapi_conn.cursor()
-        cursor.execute(f"PRAGMA key = '{_SQLCIPHER_KEY}'")
-        cursor.execute("PRAGMA cipher_compatibility = 3")
-        cursor.execute("PRAGMA kdf_iter = 256000")
-        cursor.close()
+    event.listens_for(engine.sync_engine, "connect")(_set_sqlcipher_key)
 
     logger.info(
         "SQLCipher encryption enabled (AES-256-CBC, kdf_iter=256000). "
