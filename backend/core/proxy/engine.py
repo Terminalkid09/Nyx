@@ -791,6 +791,7 @@ class ProxyEngine:
         self.current_session_id = None
         self._stopped = threading.Event()
         self._addons: list = []
+        self._logger_addon = None
         self._start_error: str | None = None
         # Set once the proxy thread has finished its startup phase (master
         # created and bound, or startup error) — lets callers wait for a
@@ -870,6 +871,7 @@ class ProxyEngine:
                 logger.warning("Proxy thread still alive after 30s shutdown — proceeding anyway")
         self._thread = None
         self._master = None
+        self._logger_addon = None
         _stop_windivert()
         # Re-disable IP forwarding on physical interfaces and clear any system
         # proxy left behind by mitmproxy so browsers/apps work normally after
@@ -897,6 +899,19 @@ class ProxyEngine:
     def reset_activity(self) -> None:
         if self._activity_tracker is not None:
             self._activity_tracker.reset()
+
+    def noise_filter_stats(self) -> dict:
+        """Capture-side noise filter state for the proxy status endpoint."""
+        addon = self._logger_addon
+        if addon is None:
+            return {
+                "noise_filter_enabled": bool(settings.PROXY_NOISE_FILTER_ENABLED),
+                "noise_filtered": 0,
+            }
+        return {
+            "noise_filter_enabled": bool(addon.noise_filter_enabled),
+            "noise_filtered": int(addon.filtered_noise_count),
+        }
 
     def _run(self):
         self._start_error = None
@@ -1001,7 +1016,12 @@ class ProxyEngine:
                 settings.TLS_MITM,
             )
 
-        self._master.addons.add(LoggerAddon(self, max_body_size=settings.MAX_BODY_SIZE_BYTES))
+        self._logger_addon = LoggerAddon(
+            self,
+            max_body_size=settings.MAX_BODY_SIZE_BYTES,
+            noise_filter_enabled=settings.PROXY_NOISE_FILTER_ENABLED,
+        )
+        self._master.addons.add(self._logger_addon)
         self._master.addons.add(StealthAddon())
         self._master.addons.add(TlsMitmGate(enabled=self.tls_mitm))
         from core.proxy.addons.tls_fail import TlsFailTracker

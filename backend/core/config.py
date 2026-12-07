@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     # the target device (Samsung/Google/iOS captive detection, Play Protect).
     PROXY_IGNORE_HOSTS: list[str] | None = None
 
+    # Capture-side noise filter. Only exact OS/vendor telemetry hosts (and
+    # their well-known probe paths) are skipped; target traffic is never
+    # filtered by substring. Set to False to capture absolutely everything,
+    # including captive-portal checks.
+    PROXY_NOISE_FILTER_ENABLED: bool = True
+
     # Traffic retention: how many intercepted requests to keep in the local DB
     # before the janitor starts deleting the oldest ones. 0 = unlimited
     # (dangerous: the DB can grow to hundreds of MB).

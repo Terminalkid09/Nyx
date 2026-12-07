@@ -13,17 +13,33 @@ logger = logging.getLogger(__name__)
 
 SELF_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
-NOISE_DOMAINS = {
-    "api.github.com", "github.com", "githubusercontent.com",
+# Only OS/vendor telemetry that is safe to skip at capture time. Developer
+# services (GitHub above all) are deliberately absent: their traffic can carry
+# target data, credentials and exfiltration payloads, and dropping it silently
+# blinds every downstream consumer (traffic DB, passive scanner, AuthKeeper,
+# Live Audit, automations).
+#
+# Hosts are matched EXACTLY. Substring matching used to make
+# `github.com.attacker.test` look like GitHub; a look-alike host must be
+# captured like any other target. Trailing dots are normalised away.
+NOISE_HOSTS = frozenset({
     "ocsp.int-x3.letsencrypt.org", "ocsp.digicert.com",
     "ctldl.windowsupdate.com", "download.windowsupdate.com",
-    "www.msftconnecttest.com", "ipv6.msftconnecttest.com",
-    "msftncsi.com", "www.msftncsi.com",
     "crl.microsoft.com", "crl3.digicert.com", "crl4.digicert.com",
-}
+})
 
-NOISE_PATHS = {
-    "/success.txt", "/connecttest.txt", "/ncsi.txt", "/generate_204",
+# Probe paths are noise only on the host that actually serves them. A bare
+# `/generate_204` (or `/success.txt`) on an arbitrary target is a normal
+# request and must be captured.
+NOISE_PATHS_BY_HOST = {
+    "www.msftconnecttest.com": frozenset({"/connecttest.txt"}),
+    "ipv6.msftconnecttest.com": frozenset({"/connecttest.txt"}),
+    "msftncsi.com": frozenset({"/ncsi.txt"}),
+    "www.msftncsi.com": frozenset({"/ncsi.txt"}),
+    "connectivitycheck.gstatic.com": frozenset({"/generate_204"}),
+    "connectivitycheck.android.com": frozenset({"/generate_204"}),
+    "clients3.google.com": frozenset({"/generate_204"}),
+    "captive.apple.com": frozenset({"/success.txt"}),
 }
 
 # Header names that contain authentication material. The values are replaced
@@ -47,9 +63,16 @@ def _redact_headers(headers: dict) -> dict:
 
 
 class LoggerAddon:
-    def __init__(self, engine: "ProxyEngine", max_body_size: int = 10 * 1024 * 1024):
+    def __init__(
+        self,
+        engine: "ProxyEngine",
+        max_body_size: int = 10 * 1024 * 1024,
+        noise_filter_enabled: bool = True,
+    ):
         self.engine = engine
         self.max_body_size = max_body_size
+        self.noise_filter_enabled = noise_filter_enabled
+        self.filtered_noise_count = 0
         self._request_start_times: dict[int, float] = {}
 
     def _is_self_traffic(self, flow: http.HTTPFlow) -> bool:
@@ -61,19 +84,41 @@ class LoggerAddon:
             return True
         return False
 
+    @staticmethod
+    def _normalize_host(host: str) -> str:
+        return (host or "").strip().lower().rstrip(".")
+
+    @staticmethod
+    def _normalize_path(path: str) -> str:
+        path = (path or "/").split("?", 1)[0]
+        return path.rstrip("/") or "/"
+
     def _is_noise(self, flow: http.HTTPFlow) -> bool:
-        host = flow.request.pretty_host.lower()
-        if any(noise in host for noise in NOISE_DOMAINS):
+        """True only for known OS/vendor telemetry.
+
+        Never use substring checks here: the filter is a capture hole, and a
+        target can choose a host/path that contains a noise string. Hosts are
+        exact, paths are scoped to their host.
+        """
+        if not self.noise_filter_enabled:
+            return False
+        host = self._normalize_host(flow.request.pretty_host)
+        if host in NOISE_HOSTS:
             return True
-        for p in NOISE_PATHS:
-            if flow.request.path.rstrip("/") == p or flow.request.path.startswith(p + "?"):
-                return True
-        return False
+        path = self._normalize_path(flow.request.path)
+        return path in NOISE_PATHS_BY_HOST.get(host, ())
 
     def request(self, flow: http.HTTPFlow):
         if self._is_self_traffic(flow):
             return
         if self._is_noise(flow):
+            self.filtered_noise_count += 1
+            from core.metrics import registry as _metrics
+            _metrics.inc("proxy_requests_noise_filtered_total")
+            # Log only the host: paths and query strings can contain tokens.
+            logger.debug(
+                "Noise filter skipped request to %s", flow.request.pretty_host
+            )
             return
         # NOTE: We intentionally do NOT gate on capture_active here.
         # During transparent MITM (ARP/DHCP/NDP spoofing), the browser-based

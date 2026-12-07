@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from core.config import settings
 from core.proxy.engine import ProxyEngine
 import uuid
 
@@ -16,8 +17,17 @@ def init_proxy(engine: ProxyEngine):
 @router.get("/capture")
 async def get_capture_status():
     if not _engine:
-        return {"capture_active": True, "tls_mitm": True}
-    return {"capture_active": _engine.capture_active, "tls_mitm": _engine.tls_mitm}
+        return {
+            "capture_active": True,
+            "tls_mitm": True,
+            "noise_filter_enabled": bool(settings.PROXY_NOISE_FILTER_ENABLED),
+            "noise_filtered": 0,
+        }
+    return {
+        "capture_active": _engine.capture_active,
+        "tls_mitm": _engine.tls_mitm,
+        **_engine.noise_filter_stats(),
+    }
 
 
 class CaptureToggle(BaseModel):
