@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from api.deps import get_db
 from core.storage.models import InterceptorRule
+from modules.interceptor.engine import InvalidModificationError
 from pydantic import BaseModel
 import uuid
 
@@ -121,21 +122,24 @@ async def delete_rule(rule_id: uuid.UUID, request: Request, db: AsyncSession = D
 
 @router.get("/status")
 async def get_interceptor_status(request: Request):
-    engine = _get_engine(request)
-    return {"enabled": engine.enabled}
+    return _get_engine(request).get_status()
 
 
 @router.post("/toggle")
 async def toggle_interceptor(request: Request):
     engine = _get_engine(request)
-    engine.enabled = not engine.enabled
-    return {"enabled": engine.enabled}
+    if engine.enabled:
+        # Explicitly disabling interception must release the flows already
+        # paused; otherwise they stay stuck until TTL/shutdown.
+        engine.pause_intercept()
+    else:
+        engine.resume_intercept()
+    return engine.get_status()
 
 
 @router.get("/paused")
 async def get_paused(request: Request):
-    engine = _get_engine(request)
-    return engine.get_paused()
+    return _get_engine(request).get_paused()
 
 
 @router.post("/forward/{item_id}")
@@ -143,6 +147,8 @@ async def forward_item(item_id: str, mods: ForwardModifications | None = None, r
     engine = _get_engine(request)
     try:
         await engine.forward_item(item_id, mods.model_dump(exclude_none=True) if mods else None)
+    except InvalidModificationError as e:
+        raise HTTPException(400, detail=str(e))
     except ValueError as e:
         raise HTTPException(404, detail=str(e))
     return {"status": "forwarded"}

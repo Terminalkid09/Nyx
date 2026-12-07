@@ -93,6 +93,13 @@ class Settings(BaseSettings):
     # devices when the CA cannot be trusted yet.
     TLS_MITM: bool = True
 
+    # Interceptor pause safety. A paused flow is killed (never forwarded) after
+    # this many seconds, and at most this many flows may be paused at once. The
+    # engine clamps both to positive values so a zero/negative setting cannot
+    # disable the safeguards.
+    INTERCEPTOR_PAUSE_TTL_SECONDS: int = 120
+    INTERCEPTOR_MAX_PAUSED_FLOWS: int = 100
+
     # Hosts that are never MITM'd — traffic to them is tunneled untouched.
     # These are OS vendor connectivity/telemetry endpoints that, when
     # intercepted, trigger "captive portal" / "untrusted network" alerts on
