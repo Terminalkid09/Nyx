@@ -233,6 +233,14 @@ async def health(request: Request):
     proxy_alive = proxy_engine._master is not None if proxy_engine else False
     proxy_ok = proxy_alive and not getattr(proxy_engine, "_start_error", None) if proxy_engine else True
 
+    event_bus = getattr(request.app.state, "event_bus", None)
+    if event_bus is None:
+        import sys as _sys_bus
+        main_mod = _sys_bus.modules.get("main") or _sys_bus.modules.get("backend.main")
+        if main_mod:
+            event_bus = getattr(main_mod, "event_bus", None)
+    event_bus_stats = event_bus.stats() if event_bus is not None else None
+
     mem = psutil.Process().memory_info()
     start_time = getattr(request.app.state, "_start_time", None)
     if start_time is None:
@@ -240,8 +248,9 @@ async def health(request: Request):
         main_mod = _sys2.modules.get("main") or _sys2.modules.get("backend.main")
         start_time = getattr(main_mod, "_START_TIME", _time.time()) if main_mod else _time.time()
 
+    bus_degraded = bool(event_bus_stats and event_bus_stats.get("degraded"))
     return {
-        "status": "ok" if (db_ok and proxy_ok) else "degraded",
+        "status": "ok" if (db_ok and proxy_ok and not bus_degraded) else "degraded",
         "app": "Nyx",
         "version": "1.0.0",
         "uptime_sec": int(_time.time() - start_time),
@@ -253,6 +262,7 @@ async def health(request: Request):
             "port": settings.PROXY_PORT,
             "mode": settings.PROXY_MODE,
         },
+        "event_bus": event_bus_stats,
         "memory": {
             "rss_mb": round(mem.rss / (1024 * 1024), 1),
             "vms_mb": round(mem.vms / (1024 * 1024), 1),

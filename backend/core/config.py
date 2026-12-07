@@ -112,6 +112,13 @@ class Settings(BaseSettings):
     # including captive-portal checks.
     PROXY_NOISE_FILTER_ENABLED: bool = True
 
+    # EventBus dispatch safety. A handler that hangs (locked DB, stalled
+    # WebSocket, call without timeout) must not keep one of the 50 dispatch
+    # slots forever: after this many seconds it is cancelled, counted and
+    # logged. Without this, 50 stuck handlers silently stopped the bus until
+    # the process was restarted (BUG-11).
+    EVENT_BUS_HANDLER_TIMEOUT_SECONDS: float = 30.0
+
     # Traffic retention: how many intercepted requests to keep in the local DB
     # before the janitor starts deleting the oldest ones. 0 = unlimited
     # (dangerous: the DB can grow to hundreds of MB).
