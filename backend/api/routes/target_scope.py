@@ -1,5 +1,6 @@
 import re
 import uuid
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -45,7 +46,7 @@ class RuleResponse(BaseModel):
     match_domain: bool
     protocols: list
     order: int
-    created_at: str
+    created_at: datetime
 
     model_config = {"from_attributes": True}
 
