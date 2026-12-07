@@ -65,14 +65,17 @@ class ReporterService:
             html = template.render(**context)
             try:
                 from weasyprint import HTML as WeasyprintHTML
-            except ImportError:
-                # Returning the HTML bytes under an ``application/pdf``
-                # content type produced a .pdf file that no reader could open.
-                # Fail loudly and let the caller pick another format.
+            except (ImportError, OSError) as exc:
+                # ImportError: package not installed. OSError: installed but the
+                # native Pango/GObject libraries are missing (common on Windows
+                # without GTK). Both used to escape as an opaque 500; returning
+                # HTML bytes under an ``application/pdf`` content type produced
+                # a .pdf no reader could open, so fail loudly instead.
+                logger.warning("WeasyPrint unavailable: %s", exc)
                 raise ValueError(
                     "PDF export requires the optional 'weasyprint' dependency "
-                    "(pip install weasyprint). Use format=html and print to PDF, "
-                    "or install it in the backend environment."
+                    "and its native Pango/GTK libraries. Install both, or use "
+                    "format=html and print to PDF."
                 )
             try:
                 return WeasyprintHTML(string=html).write_pdf()

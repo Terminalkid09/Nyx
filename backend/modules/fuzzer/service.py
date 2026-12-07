@@ -15,6 +15,7 @@ import httpx
 
 logger = logging.getLogger(__name__)
 from core.events.bus import EventBus
+from core.stealth import stealth
 from core.storage.models import FuzzJob, FuzzResult
 from core.storage.database import AsyncSessionLocal
 
@@ -145,11 +146,11 @@ class PayloadProcessor:
 
     @staticmethod
     def md5_hash(payload: str) -> str:
-        return hashlib.md5(payload.encode()).hexdigest()
+        return hashlib.md5(payload.encode(), usedforsecurity=False).hexdigest()
 
     @staticmethod
     def sha1_hash(payload: str) -> str:
-        return hashlib.sha1(payload.encode()).hexdigest()
+        return hashlib.sha1(payload.encode(), usedforsecurity=False).hexdigest()
 
     @staticmethod
     def sha256_hash(payload: str) -> str:
@@ -578,7 +579,12 @@ class FuzzerService:
                     # only to the job-level authorization check.
                     from core.roe import pace
                     await pace(parsed.get("url", ""))
+                    # The raw template keeps its own User-Agent when it has one;
+                    # stealth only fills what the operator did not set.
+                    parsed["headers"] = stealth.headers(parsed.get("headers") or {})
+                    await stealth.pace(parsed.get("url", ""))
                     resp = await client.request(**parsed)
+                    stealth.note_response(parsed.get("url", ""), resp.status_code)
                     body_text = resp.text
                     resp_headers_str = "\r\n".join(f"{k}: {v}" for k, v in resp.headers.items())
                     response_str = f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}\r\n{resp_headers_str}\r\n\r\n{body_text}"
@@ -664,8 +670,10 @@ class FuzzerService:
         # Bounded worker pool over a queue: at most FUZZ_WORKERS payloads are
         # in flight, and cancellation is honoured between items.
         work_queue: asyncio.Queue = asyncio.Queue()
-        for payload_map in payload_mappings:
-            work_queue.put_nowait(payload_map)
+        # Carry the payload's position so ``seq`` reflects request order, not
+        # the order in which concurrent workers happen to finish.
+        for index, payload_map in enumerate(payload_mappings):
+            work_queue.put_nowait((index, payload_map))
 
         # Results are streamed to fuzz_results in batches instead of being
         # accumulated and written as one JSON blob at the end (BUG-04 fase B).
@@ -690,14 +698,14 @@ class FuzzerService:
             nonlocal stored
             while True:
                 try:
-                    payload_map = work_queue.get_nowait()
+                    index, payload_map = work_queue.get_nowait()
                 except asyncio.QueueEmpty:
                     return
                 if job_id in self._cancel_flags:
                     continue
                 result = await send_one(payload_map)
                 if result is not None and stored < MAX_STORED_RESULTS:
-                    batch.append(build_result_row(job_id, stored, result))
+                    batch.append(build_result_row(job_id, index, result))
                     stored += 1
                     if len(batch) >= RESULTS_BATCH:
                         await flush_results()

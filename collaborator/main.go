@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -25,7 +26,7 @@ func main() {
 	store := storage.New(cfg.InteractionTTL)
 
 	if cfg.WebhookURL != "" {
-		notifier := webhook.New(cfg.WebhookURL)
+		notifier := webhook.New(cfg.WebhookURL, cfg.WebhookToken)
 		store.SetNotifier(notifier)
 	}
 
@@ -36,26 +37,38 @@ func main() {
 
 	go func() {
 		if err := dnsSrv.Start(); err != nil {
-			errCh <- err
+			errCh <- fmt.Errorf("dns: %w", err)
 		}
 	}()
 
 	go func() {
 		if err := httpSrv.Start(); err != nil {
-			errCh <- err
+			errCh <- fmt.Errorf("http: %w", err)
 		}
 	}()
 
-	log.Printf("collaborator ready: domain=%s, dns=:%d, http=:%d",
+	log.Printf("collaborator starting: domain=%s, dns=:%d, http=:%d (falls back if busy)",
 		cfg.Domain, cfg.DNSPort, cfg.HTTPPort)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
-	select {
-	case sig := <-sigCh:
-		log.Printf("received signal %v, shutting down", sig)
-	case err := <-errCh:
-		log.Fatalf("server error: %v", err)
+	// A busy port is not fatal: each listener walks to the next free one. If
+	// one of them still cannot bind, keep the other running instead of
+	// taking the whole helper down.
+	failed := 0
+	for {
+		select {
+		case sig := <-sigCh:
+			log.Printf("received signal %v, shutting down", sig)
+			return
+		case err := <-errCh:
+			failed++
+			log.Printf("server error: %v", err)
+			if failed >= 2 {
+				log.Fatalf("no listener could bind")
+			}
+			log.Printf("continuing with the remaining listener")
+		}
 	}
 }

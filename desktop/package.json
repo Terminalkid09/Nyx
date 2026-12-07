@@ -18,8 +18,12 @@
                   "appId":  "com.nyx.desktop",
                   "productName":  "Nyx",
                   "directories":  {
-                                  "output":  "dist"
+                                  "output":  "dist",
+                                  "buildResources":  "."
                               },
+                  "asar":  true,
+                  "compression":  "maximum",
+                  "npmRebuild":  false,
                   "files":  [
                               "main.js",
                               "preload.js",
@@ -29,9 +33,10 @@
                               "icon.*",
                               "package.json",
                               "node_modules/**/*",
-                              "!node_modules/**/test/**",
-                              "!node_modules/**/tests/**",
-                              "!node_modules/.cache/**"
+                              "!**/*.map",
+                              "!**/test/**",
+                              "!**/tests/**",
+                              "!**/.cache/**"
                           ],
                   "extraResources":  [
                                          {
@@ -53,7 +58,7 @@
                   "win":  {
                               "target":  [
                                              "nsis",
-                                             "portable"
+                                             "msi"
                                          ],
                               "icon":  "icon.ico",
                               "requestedExecutionLevel":  "requireAdministrator"
@@ -83,8 +88,9 @@
                            "uninstallerIcon":  "icon.ico",
                            "createDesktopShortcut":  true,
                            "createStartMenuShortcut":  true,
-                           "deleteAppDataOnUninstall":  true,
-                           "runAfterFinish":  false
+                           "deleteAppDataOnUninstall":  false,
+                           "runAfterFinish":  false,
+                           "differentialPackage":  true
                        },
                   "dmg":  {
                               "title":  "Nyx ${version}",
@@ -101,7 +107,7 @@
     "name": "Nyx Developer",
     "email": "Terminalkid09@users.noreply.github.com"
   },
-    "license":  "ISC",
+    "license":  "MIT",
     "devDependencies":  {
                             "electron":  "^43.1.1",
                             "electron-builder":  "^26.15.3"

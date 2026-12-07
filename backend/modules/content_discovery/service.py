@@ -12,6 +12,7 @@ import httpx
 from core.authorization import authorize
 from core.events.bus import EventBus
 from core.roe import pace
+from core.stealth import stealth
 from core.storage.finding_events import persist_results
 from core.storage.traffic import DEFAULT_SESSION_ID
 from modules.scanner.base_check import CheckResult
@@ -221,6 +222,9 @@ class ContentDiscoveryService:
         }
         if self._transport is not None:
             client_kwargs["transport"] = self._transport
+        # Discovery sends thousands of probes; without browser-like defaults a
+        # single UA rule blocks the whole run.
+        client_kwargs["headers"] = stealth.headers()
 
         async with httpx.AsyncClient(**client_kwargs) as client:
             # ── Soft-404 calibration ─────────────────────────────────────
@@ -236,7 +240,9 @@ class ContentDiscoveryService:
                     continue
                 try:
                     await pace(url)
+                    await stealth.pace(url)
                     resp = await client.request(methods[0], url)
+                    stealth.note_response(url, resp.status_code)
                 except Exception as e:
                     logger.debug("Wildcard check failed: %s", e)
                     continue
@@ -293,9 +299,11 @@ class ContentDiscoveryService:
                     return None
                 try:
                     await pace(url)
+                    await stealth.pace(url)
                     start = time.monotonic()
                     resp = await client.request(method, url)
                     elapsed_ms = int((time.monotonic() - start) * 1000)
+                    stealth.note_response(url, resp.status_code)
                 except Exception as e:
                     logger.debug("Request failed for %s %s: %s", method, url, e)
                     return None

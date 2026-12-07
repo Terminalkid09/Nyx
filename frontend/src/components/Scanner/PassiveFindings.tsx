@@ -9,6 +9,20 @@ import { useAutoExploitStore } from '../../store/useAutoExploitStore'
 import { useSessionStore } from '../../store/useSessionStore'
 import { retestFinding, updateFinding } from '../../api/endpoints/triage'
 import { NyxFinding } from '../../types'
+import { Loader2, RefreshCw, AlertTriangle } from 'lucide-react'
+
+interface PassiveStats {
+  available: boolean
+  responses_seen?: number
+  responses_analysed?: number
+  duplicates_skipped?: number
+  checks_run?: number
+  checks_failed?: number
+  findings_emitted?: number
+  checks?: number
+  cached_findings?: number
+  cached_responses?: number
+}
 
 const SEVERITY_COLORS: Record<string, string> = {
   critical: 'text-red-400 bg-red-400/10',
@@ -29,6 +43,27 @@ export function PassiveFindings() {
   const navigate = useNavigate()
   const [retesting, setRetesting] = useState<Record<string, 'idle' | 'loading' | 'confirmed' | 'needs_review' | 'error'>>({})
   const [dismissed, setDismissed] = useState<Record<string, boolean>>({})
+  const [loadingFindings, setLoadingFindings] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [stats, setStats] = useState<PassiveStats | null>(null)
+
+  // Passive scanner throughput (checks run, duplicate responses skipped).
+  // A failed poll must never surface an error: the strip is informational.
+  useEffect(() => {
+    let mounted = true
+    const loadStats = async () => {
+      try {
+        const { data } = await apiClient.get<PassiveStats>('/api/findings/passive/stats')
+        if (mounted) setStats(data)
+      } catch {
+        if (mounted) setStats(null)
+      }
+    }
+    loadStats()
+    const interval = setInterval(loadStats, 5000)
+    return () => { mounted = false; clearInterval(interval) }
+  }, [])
 
   useEffect(() => {
     const handleOutsideClick = () => setOpenMenuId(null)
@@ -41,6 +76,8 @@ export function PassiveFindings() {
     if (!activeSessionId) return
     let mounted = true
     const fetchHistory = async () => {
+      setLoadingFindings(true)
+      setLoadError(null)
       try {
         const { data } = await apiClient.get('/api/findings', {
           params: { session_id: activeSessionId, per_page: 500 }
@@ -48,13 +85,24 @@ export function PassiveFindings() {
         if (mounted) {
           setFindings(data.items)
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error('Failed to load findings history', err)
+        if (mounted) {
+          setLoadError(
+            err?.response?.data?.detail ||
+              (err?.code === 'ECONNABORTED'
+                ? 'The backend took too long to answer. It may still be starting.'
+                : err?.message) ||
+              'Could not load findings.'
+          )
+        }
+      } finally {
+        if (mounted) setLoadingFindings(false)
       }
     }
     fetchHistory()
     return () => { mounted = false }
-  }, [activeSessionId, setFindings])
+  }, [activeSessionId, setFindings, reloadKey])
 
   const sendToRepeater = useCallback(async (f: NyxFinding) => {
     const req = requests.find((r) => r.id === f.request_id)
@@ -107,9 +155,44 @@ export function PassiveFindings() {
       <div className="p-2 border-b border-gray-800 text-sm font-medium text-gray-300 flex items-center gap-2">
         <span>Passive Scanner Findings</span>
         <span className="text-xs text-gray-500">({findings.length} total)</span>
+        {stats?.available && (
+          <span className="ml-auto flex items-center gap-2 text-[10px] text-gray-500 font-mono">
+            <span title="Passive checks registered">{stats.checks} checks</span>
+            <span className="text-gray-700">·</span>
+            <span title="Distinct responses analysed">{stats.responses_analysed} analysed</span>
+            <span className="text-gray-700">·</span>
+            <span title="Byte-identical responses skipped by the dedup cache">
+              {stats.duplicates_skipped} skipped
+            </span>
+            {(stats.checks_failed ?? 0) > 0 && (
+              <span className="text-amber-500" title="Checks that raised an exception">
+                {stats.checks_failed} failed
+              </span>
+            )}
+          </span>
+        )}
       </div>
       <div className="flex-1 overflow-auto p-2 space-y-2">
-        {findings.length === 0 ? (
+        {loadError && (
+          <div role="alert" className="flex items-start justify-between gap-3 p-3 rounded bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+            <span className="flex items-start gap-2">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+              {loadError}
+            </span>
+            <button
+              onClick={() => setReloadKey((key) => key + 1)}
+              className="shrink-0 flex items-center gap-1 underline hover:text-red-200"
+            >
+              <RefreshCw size={11} /> Retry
+            </button>
+          </div>
+        )}
+        {loadingFindings && findings.length === 0 && !loadError && (
+          <div role="status" className="flex items-center justify-center gap-2 text-gray-500 text-xs p-8">
+            <Loader2 size={14} className="animate-spin" /> Loading findings…
+          </div>
+        )}
+        {!loadingFindings && findings.length === 0 && !loadError ? (
           <div className="text-gray-500 text-xs p-4 text-center">
             No findings yet. Traffic is analyzed automatically as it passes through the proxy.
           </div>

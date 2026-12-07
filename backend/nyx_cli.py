@@ -28,7 +28,10 @@ def severity_at_least(value: str, threshold: str) -> bool:
 
 
 def build_base_request(url: str, method: str = "GET", headers=None, body: str | None = None) -> dict:
-    merged = {"User-Agent": "Nyx-CLI/1.1"}
+    from core.stealth import stealth
+
+    # Explicit --header values always win; stealth only fills the gaps.
+    merged = stealth.headers()
     for raw in headers or []:
         key, _, value = raw.partition(":")
         if key.strip():

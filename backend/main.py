@@ -5,6 +5,28 @@ import threading
 import time as _time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+
+# A windowed PyInstaller build (console=False) has no stdout/stderr streams.
+# uvicorn and the logging handlers write to them, and on Windows a write to a
+# closed stream raises OSError — the packaged backend then exits silently
+# before binding its port (the desktop window stays black). Bind the real
+# streams to a log file under NYX_HOME so the app keeps working and the log is
+# still inspectable.
+if getattr(__import__("sys"), "frozen", False) and (__import__("sys").stdout is None or __import__("sys").stderr is None):
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    _log_dir = _Path(os.environ.get("NYX_HOME") or os.environ.get("LOCALAPPDATA") or os.getcwd())
+    try:
+        _log_dir.mkdir(parents=True, exist_ok=True)
+        _log_file = open(_log_dir / "nyx-backend.log", "a", encoding="utf-8", buffering=1)
+    except OSError:
+        _log_file = open(os.devnull, "w", encoding="utf-8")
+    if _sys.stdout is None:
+        _sys.stdout = _log_file
+    if _sys.stderr is None:
+        _sys.stderr = _log_file
+
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from core.config import settings
 from core.events.bus import EventBus
@@ -117,6 +139,9 @@ async def lifespan(app: FastAPI):
 
     passive_scanner = PassiveScanner(event_bus)
     passive_scanner.register()
+    app.state.passive_scanner = passive_scanner
+    from api.routes.scanner import init_passive_scanner
+    init_passive_scanner(passive_scanner)
     active_scanner = ActiveScanner(event_bus)
     app.state.active_scanner = active_scanner
     from api.routes.auth_scan import init_auth_scanner
@@ -155,6 +180,11 @@ async def lifespan(app: FastAPI):
     if not ok:
         logger.critical("Proxy engine failed to start: %s", msg)
         raise RuntimeError(f"Proxy engine failed to start: {msg}")
+
+    # Firewall rules are an OS mutation: create them only in a real app boot,
+    # never as a side effect of importing this module.
+    from api.routes.mitm import startup_mitm
+    startup_mitm()
 
     # Start the CA portal now that the proxy has generated the CA — targets can
     # reach http://<nyx-ip>:18081/ to install/remove the CA without touching
@@ -435,6 +465,23 @@ for _sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
 from core.api_auth import verify_api_key
 app.middleware("http")(verify_api_key)
 
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    """Headers that browsers only honor outside a meta tag.
+
+    ``frame-ancestors`` is ignored when delivered through
+    ``<meta http-equiv>`` (Chrome logs a console error), so the clickjacking
+    guard is sent as a response header. A CSP header and the document's meta
+    policy are both enforced; they do not replace each other.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    if "content-security-policy" not in response.headers:
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    return response
+
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
 from api.routes.system import router as system_router
@@ -549,6 +596,7 @@ from api.routes.live_audit import router as live_audit_router
 from api.routes.dashboard import router as dashboard_router
 from api.routes.scan_policies import router as scan_policies_router
 from api.routes.settings import router as settings_router
+from api.routes.stealth import router as stealth_router
 from api.routes.mitm import router as mitm_router, init_mitm
 from api.routes.proxy import router as proxy_router, init_proxy
 from api.routes.auth_scan import router as auth_scan_router
@@ -612,6 +660,7 @@ app.include_router(live_audit_router)
 app.include_router(dashboard_router)
 app.include_router(scan_policies_router)
 app.include_router(settings_router)
+app.include_router(stealth_router)
 app.include_router(mitm_router)
 app.include_router(proxy_router)
 app.include_router(auth_scan_router)
@@ -634,18 +683,36 @@ if FRONTEND_DIST.exists():
 if __name__ == "__main__":
     import uvicorn
 
-    # The shell normally picks a free port and passes API_PORT. When the binary
-    # is started directly, a busy 8000 used to abort with a bare "address
-    # already in use"; move to the next free port instead and say where we
-    # ended up.
-    from core.netports import pick_free_port
+    # The shell picks a free port and passes it in API_PORT, then loads the
+    # window on exactly that port. When API_PORT was given explicitly we MUST
+    # bind it: silently moving to another port left the window pointing at a
+    # port nothing listens on, which is the black screen users saw. Only a
+    # direct manual launch (no API_PORT in the environment) is allowed to
+    # walk to the next free port.
+    _api_port = settings.API_PORT
+    _port_was_forced = bool(os.environ.get("API_PORT"))
+    if not _port_was_forced:
+        from core.netports import pick_free_port
 
-    _api_port = pick_free_port(settings.API_PORT, host=settings.API_HOST or "127.0.0.1")
-    if _api_port != settings.API_PORT:
-        logger.warning(
-            "API port %d is busy; listening on %d instead",
-            settings.API_PORT,
-            _api_port,
-        )
-        settings.API_PORT = _api_port
+        _api_port = pick_free_port(settings.API_PORT, host=settings.API_HOST or "127.0.0.1")
+        if _api_port != settings.API_PORT:
+            logger.warning(
+                "API port %d is busy; listening on %d instead",
+                settings.API_PORT,
+                _api_port,
+            )
+            settings.API_PORT = _api_port
+
+    # The OOB checks and the auto-exploit engine call the API through this URL.
+    # When the API moves (busy 8000, or a port chosen by the desktop shell) the
+    # default would keep pointing at the old port and every collaborator call
+    # would fail. Follow the bound port for the built-in local default; keep an
+    # operator's environment/.env override untouched.
+    _collab_default = settings.COLLABORATOR_URL.rstrip("/")
+    if not os.environ.get("COLLABORATOR_URL") and _collab_default in (
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ):
+        settings.COLLABORATOR_URL = f"http://127.0.0.1:{_api_port}"
+
     uvicorn.run(app, host=settings.API_HOST, port=_api_port)

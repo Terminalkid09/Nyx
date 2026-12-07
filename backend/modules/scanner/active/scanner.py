@@ -5,6 +5,7 @@ import uuid
 from urllib.parse import urlparse
 from core.config import settings
 from core.events.bus import EventBus
+from core.stealth import stealth
 from core.storage.finding_events import persist_results
 from modules.scanner.fingerprint import fingerprint_server, select_checks_for_target
 from modules.scanner.cvss_mapper import get_cvss_for_cwe
@@ -229,6 +230,12 @@ class ActiveScanner:
                     await pace(target_url)
                 except Exception:
                     logger.debug("RoE pacing lookup failed", exc_info=True)
+
+                # Stealth pacing is per host and jittered. It sits next to RoE
+                # because both are ceilings on what leaves the machine, but it
+                # is independent: RoE is a signed commitment, stealth is
+                # observability.
+                await stealth.pace(target_url)
 
                 timeout = settings.SCAN_CHECK_TIMEOUT_SECONDS
                 if remaining is not None:

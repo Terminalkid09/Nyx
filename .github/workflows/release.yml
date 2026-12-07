@@ -25,10 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.15'
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
@@ -41,7 +41,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          pip install -r backend/requirements.txt
+          python backend/scripts/install_deps.py --no-dev
           pip install pyinstaller
 
       - name: Build backend binary (PyInstaller)
@@ -78,8 +78,8 @@ jobs:
           - os: windows-latest
             target: --win
             asset_pattern: |
-              desktop/dist/*.exe
-              desktop/dist/*.exe.blockmap
+              desktop/dist/Nyx-Setup-*.exe
+              desktop/dist/Nyx-Setup-*.exe.blockmap
               desktop/dist/latest.yml
           - os: macos-latest
             target: --mac

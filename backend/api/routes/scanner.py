@@ -7,6 +7,29 @@ import uuid
 
 router = APIRouter(prefix="/api/findings", tags=["scanner"])
 
+_passive_scanner = None
+
+
+def init_passive_scanner(scanner) -> None:
+    """Expose the live passive scanner so /passive/stats reports real counters."""
+    global _passive_scanner
+    _passive_scanner = scanner
+
+
+@router.get("/passive/stats")
+async def passive_stats():
+    """Passive scanner throughput: responses analysed, duplicates skipped,
+    checks run/failed, findings emitted. Bounded caches keep memory flat."""
+    if _passive_scanner is None:
+        return {"available": False}
+    return {
+        "available": True,
+        **getattr(_passive_scanner, "stats", {}),
+        "checks": len(getattr(_passive_scanner, "checks", [])),
+        "cached_findings": len(getattr(_passive_scanner, "seen_findings", {})),
+        "cached_responses": len(getattr(_passive_scanner, "_response_fingerprints", {})),
+    }
+
 
 @router.get("", response_model=FindingListResponse)
 async def list_all_findings(

@@ -163,9 +163,9 @@ class DecoderService:
             case "gunzip":
                 return gzip_mod.decompress(base64.b64decode(input_str)).decode("utf-8", errors="replace")
             case "md5":
-                return hashlib.md5(input_str.encode()).hexdigest()
+                return hashlib.md5(input_str.encode(), usedforsecurity=False).hexdigest()
             case "sha1":
-                return hashlib.sha1(input_str.encode()).hexdigest()
+                return hashlib.sha1(input_str.encode(), usedforsecurity=False).hexdigest()
             case "sha224":
                 return hashlib.sha224(input_str.encode()).hexdigest()
             case "sha256":
@@ -777,9 +777,9 @@ class DecoderService:
     def hash_string(self, input_str: str, algorithm: str) -> str:
         match algorithm:
             case "md5":
-                return hashlib.md5(input_str.encode()).hexdigest()
+                return hashlib.md5(input_str.encode(), usedforsecurity=False).hexdigest()
             case "sha1":
-                return hashlib.sha1(input_str.encode()).hexdigest()
+                return hashlib.sha1(input_str.encode(), usedforsecurity=False).hexdigest()
             case "sha256":
                 return hashlib.sha256(input_str.encode()).hexdigest()
             case "sha384":

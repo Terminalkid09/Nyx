@@ -2,179 +2,293 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; frame-src http: https:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: http: https:; frame-src http: https:;">
 <title>Nyx Browser</title>
 <style>
+  :root {
+    --bg: #05070d;
+    --chrome: #0b1120;
+    --panel: #111a2e;
+    --border: #1e293b;
+    --text: #e2e8f0;
+    --muted: #7c8ba1;
+    --accent: #8b5cf6;
+    --accent-soft: rgba(139, 92, 246, .16);
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --toolbar-h: 50px;
+    --status-h: 24px;
+  }
+
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body { height: 100%; }
 
   body {
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: #030712;
+    background: var(--bg);
+    color: var(--text);
     overflow: hidden;
     user-select: none;
   }
 
-  /* ─── Top chrome / toolbar ─── */
+  /* ── Toolbar ─────────────────────────────────────────────────────── */
   #chrome {
-    position: fixed; top: 0; left: 0; right: 0;
-    display: flex; align-items: center; gap: 6px;
-    padding: 5px 10px;
-    background: #0f172a;
-    border-bottom: 1px solid #1e293b;
+    position: fixed; inset: 0 0 auto 0;
+    height: var(--toolbar-h);
+    display: flex; align-items: center; gap: 4px;
+    padding: 0 10px;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border);
     z-index: 2147483647;
-    height: 44px;
     -webkit-app-region: drag;
   }
 
   .nav-btn {
     -webkit-app-region: no-drag;
-    background: transparent; border: none; color: #64748b;
-    cursor: pointer; padding: 5px 7px; border-radius: 6px;
-    font-size: 15px; line-height: 1; transition: background .12s, color .12s, transform .08s;
-    min-width: 30px; display: flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    background: transparent; border: none; border-radius: 7px;
+    color: var(--muted); cursor: pointer; flex-shrink: 0;
+    transition: background .12s ease, color .12s ease;
   }
-  .nav-btn:hover { background: #1e293b; color: #e2e8f0; }
-  .nav-btn:active { background: #334155; transform: scale(.9); }
-  .nav-btn:disabled { opacity: .25; cursor: default; pointer-events: none; }
-  .nav-btn.flash { background: #7c3aed; color: #fff; }
+  .nav-btn:hover:not(:disabled) { background: var(--panel); color: var(--text); }
+  .nav-btn:active:not(:disabled) { transform: scale(.94); }
+  .nav-btn:disabled { opacity: .28; cursor: default; }
+  .nav-btn.active { background: var(--accent-soft); color: #c4b5fd; }
+  .nav-btn svg { width: 16px; height: 16px; }
 
-  /* ─── URL bar ─── */
-  #url-bar {
+  #address {
     -webkit-app-region: no-drag;
-    flex: 1; display: flex; align-items: center;
-    background: #1e293b; border: 1.5px solid #334155;
-    border-radius: 8px; padding: 3px 10px; margin: 0 4px;
-    transition: border-color .15s, box-shadow .15s;
+    flex: 1; min-width: 120px;
+    display: flex; align-items: center; gap: 8px;
+    height: 34px; padding: 0 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    transition: border-color .15s ease, box-shadow .15s ease;
   }
-  #url-bar:focus-within { border-color: #7c3aed; box-shadow: 0 0 0 2px rgba(124,58,237,.18); }
+  #address:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(139, 92, 246, .15);
+  }
 
-  #lock-icon { font-size: 12px; margin-right: 6px; flex-shrink: 0; }
-  #lock-icon.secure { color: #34d399; }
-  #lock-icon.insecure { color: #f59e0b; }
-  #lock-icon.error { color: #f87171; }
+  #scheme {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10px; font-weight: 700; letter-spacing: .04em;
+    color: var(--muted); flex-shrink: 0;
+    padding: 2px 6px; border-radius: 4px;
+    background: rgba(148, 163, 184, .08);
+  }
+  #scheme.secure { color: var(--ok); background: rgba(52, 211, 153, .1); }
+  #scheme.insecure { color: var(--warn); background: rgba(251, 191, 36, .1); }
+  #scheme.error { color: var(--bad); background: rgba(248, 113, 113, .1); }
+
+  #favicon {
+    width: 14px; height: 14px; border-radius: 3px;
+    object-fit: contain; flex-shrink: 0; display: none;
+  }
 
   #url-input {
-    flex: 1; background: transparent; border: none; outline: none;
-    color: #e2e8f0; font-size: 13px; font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace;
-    padding: 3px 0;
+    flex: 1; min-width: 0;
+    background: transparent; border: none; outline: none;
+    color: var(--text); font-size: 13px;
+    font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace;
+    padding: 2px 0;
   }
   #url-input::placeholder { color: #475569; }
-  #url-input::selection { background: #7c3aed44; }
+  #url-input::selection { background: rgba(139, 92, 246, .4); }
 
   #capture-badge {
     -webkit-app-region: no-drag;
-    font-size: 10px; font-weight: 700; color: #a855f7;
-    background: rgba(168,85,247,.12); border: 1px solid rgba(168,85,247,.25);
-    padding: 2px 7px; border-radius: 4px; letter-spacing: .3px;
-    margin-left: 4px; flex-shrink: 0;
+    font-size: 9px; font-weight: 700; letter-spacing: .06em;
+    padding: 3px 7px; border-radius: 5px; flex-shrink: 0;
+    color: #c4b5fd; background: var(--accent-soft);
+    border: 1px solid rgba(139, 92, 246, .3);
+    white-space: nowrap;
+  }
+  #capture-badge.off {
+    color: var(--muted); background: rgba(100, 116, 139, .12);
+    border-color: rgba(100, 116, 139, .25);
   }
 
-  /* ─── Loading bar ─── */
-  #loading-bar {
-    position: fixed; top: 44px; left: 0; right: 0; height: 2px;
-    z-index: 2147483647; background: transparent; overflow: hidden;
+  /* ── Loading line: cheap 2px transform, no repaint loop ──────────── */
+  #progress {
+    position: fixed; top: var(--toolbar-h); left: 0; right: 0;
+    height: 2px; z-index: 2147483647;
+    background: transparent; overflow: hidden; pointer-events: none;
   }
-  #loading-fill {
-    height: 100%; width: 0; background: linear-gradient(90deg, #7c3aed, #a855f7, #6366f1);
-    border-radius: 2px; transition: width .3s ease;
+  #progress-bar {
+    height: 100%; width: 100%;
+    background: linear-gradient(90deg, #7c3aed, #a78bfa, #6366f1);
+    transform: scaleX(0); transform-origin: left center;
+    transition: transform .18s ease-out;
   }
-  #loading-bar.active #loading-fill {
-    animation: load-progress 2s ease-in-out infinite;
-  }
-  @keyframes load-progress {
-    0%   { width: 0%; opacity: 1; }
-    60%  { width: 80%; opacity: 1; }
-    100% { width: 100%; opacity: 0; }
-  }
+  #progress.pending #progress-bar { transform: scaleX(.7); transition: transform 8s cubic-bezier(.1,.6,.2,1); }
+  #progress.done #progress-bar { transform: scaleX(1); opacity: 0; transition: transform .1s ease-out, opacity .25s ease .1s; }
 
-  /* ─── Webview ─── */
+  /* ── Page ────────────────────────────────────────────────────────── */
   #page {
-    position: fixed; top: 46px; left: 0; right: 0; bottom: 22px;
-    border: none; width: 100%; height: calc(100vh - 68px);
+    position: fixed;
+    top: var(--toolbar-h); left: 0; right: 0; bottom: var(--status-h);
+    width: 100%; border: none; background: #ffffff;
   }
 
-  /* ─── Error overlay (covers the black screen) ─── */
+  /* ── Find bar ────────────────────────────────────────────────────── */
+  #findbar {
+    position: fixed; top: calc(var(--toolbar-h) + 8px); right: 16px;
+    display: none; align-items: center; gap: 6px;
+    padding: 6px 8px; border-radius: 9px;
+    background: var(--panel); border: 1px solid var(--border);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+    z-index: 2147483647;
+  }
+  #findbar.visible { display: flex; }
+  #find-input {
+    width: 190px; background: transparent; border: none; outline: none;
+    color: var(--text); font-size: 12px;
+  }
+  #find-count { font-size: 11px; color: var(--muted); min-width: 42px; text-align: center; }
+  .find-btn {
+    width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
+    background: transparent; border: none; border-radius: 5px;
+    color: var(--muted); cursor: pointer;
+  }
+  .find-btn:hover { background: var(--border); color: var(--text); }
+  .find-btn svg { width: 13px; height: 13px; }
+
+  /* ── Error page ──────────────────────────────────────────────────── */
   #error-overlay {
-    position: fixed; top: 46px; left: 0; right: 0; bottom: 22px;
-    background: #030712; z-index: 1000;
-    display: none; flex-direction: column; align-items: center; justify-content: center;
-    gap: 16px; padding: 40px; text-align: center;
+    position: fixed;
+    top: var(--toolbar-h); left: 0; right: 0; bottom: var(--status-h);
+    display: none; align-items: center; justify-content: center;
+    padding: 32px; background: var(--bg); z-index: 1000;
   }
   #error-overlay.visible { display: flex; }
-  .error-icon { font-size: 52px; filter: grayscale(.3); }
-  .error-title { font-size: 18px; font-weight: 600; color: #f1f5f9; }
-  .error-desc { font-size: 13px; color: #64748b; max-width: 480px; line-height: 1.6; }
-  .error-code { font-size: 12px; font-family: monospace; color: #475569;
-    background: #0f172a; padding: 4px 12px; border-radius: 6px; border: 1px solid #1e293b; }
-  .error-tips { margin-top: 8px; }
-  .error-tips p { font-size: 12px; color: #475569; margin: 3px 0; }
-  .error-tips p strong { color: #94a3b8; }
-  .btn-retry {
-    margin-top: 8px; padding: 8px 24px; background: #7c3aed; border: none;
-    color: #fff; border-radius: 8px; font-size: 13px; font-weight: 600;
-    cursor: pointer; transition: background .15s, transform .08s;
-  }
-  .btn-retry:hover { background: #6d28d9; }
-  .btn-retry:active { transform: scale(.96); }
 
-  /* ─── Status bar ─── */
+  .error-card {
+    width: 100%; max-width: 520px;
+    padding: 28px; border-radius: 14px;
+    background: var(--chrome); border: 1px solid var(--border);
+    text-align: left;
+  }
+  .error-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .error-dot {
+    width: 34px; height: 34px; border-radius: 9px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(248, 113, 113, .12); color: var(--bad);
+    font-size: 18px; flex-shrink: 0;
+  }
+  .error-title { font-size: 16px; font-weight: 650; }
+  .error-host { font-size: 11px; color: var(--muted); font-family: monospace; margin-top: 2px; word-break: break-all; }
+  .error-desc { font-size: 13px; color: #a8b3c4; line-height: 1.6; margin-bottom: 14px; }
+  .error-code {
+    display: inline-block; font-size: 11px; font-family: monospace;
+    color: #8b98ab; background: var(--panel); border: 1px solid var(--border);
+    padding: 3px 8px; border-radius: 5px; margin-bottom: 16px;
+  }
+  .error-tips { display: flex; flex-direction: column; gap: 6px; margin-bottom: 20px; }
+  .error-tips p { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .error-tips strong { color: #cbd5e1; font-weight: 600; }
+  .error-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 8px 16px; border-radius: 8px; font-size: 12px; font-weight: 600;
+    border: 1px solid transparent; cursor: pointer;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { background: #7c3aed; }
+  .btn-ghost {
+    background: transparent; color: #cbd5e1; border-color: var(--border);
+  }
+  .btn-ghost:hover { background: var(--panel); }
+
+  /* ── Status bar ──────────────────────────────────────────────────── */
   #status-bar {
-    position: fixed; bottom: 0; left: 0; right: 0; height: 22px;
-    background: #0f172a; border-top: 1px solid #1e293b;
-    z-index: 2147483647; display: flex; align-items: center;
-    padding: 0 12px; gap: 12px; font-size: 10px; font-family: monospace; color: #475569;
+    position: fixed; inset: auto 0 0 0; height: var(--status-h);
+    display: flex; align-items: center; gap: 14px;
+    padding: 0 12px; font-size: 10px; font-family: monospace;
+    background: var(--chrome); border-top: 1px solid var(--border);
+    color: var(--muted); z-index: 2147483647;
   }
   #status-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #proxy-indicator {
-    color: #a855f7; font-weight: 700; flex-shrink: 0;
-    display: flex; align-items: center; gap: 4px;
-  }
-  #proxy-dot {
-    width: 6px; height: 6px; border-radius: 50%; background: #a855f7;
-    box-shadow: 0 0 6px #a855f7;
-  }
+  #zoom-text { color: #94a3b8; }
+  #proxy-indicator { display: flex; align-items: center; gap: 5px; color: #a78bfa; font-weight: 700; }
+  #proxy-dot { width: 6px; height: 6px; border-radius: 50%; background: #a78bfa; }
 </style>
 </head>
 <body>
 
-<!-- ── Toolbar ── -->
 <div id="chrome">
-  <button id="back-btn" class="nav-btn" title="Back (Alt+←)">&#9664;</button>
-  <button id="forward-btn" class="nav-btn" title="Forward (Alt+→)">&#9654;</button>
-  <button id="refresh-btn" class="nav-btn" title="Refresh (F5)" style="font-size:18px;">&#8635;</button>
+  <button id="back-btn" class="nav-btn" title="Back (Alt+Left)" aria-label="Back">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <button id="forward-btn" class="nav-btn" title="Forward (Alt+Right)" aria-label="Forward">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+  </button>
+  <button id="refresh-btn" class="nav-btn" title="Reload (F5)" aria-label="Reload">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
+  </button>
 
-  <div id="url-bar">
-    <span id="lock-icon" title="">🔒</span>
-    <input id="url-input" type="text" placeholder="Search or enter a URL..." spellcheck="false" autofocus>
+  <div id="address">
+    <span id="scheme" title="Connection security">—</span>
+    <img id="favicon" alt="">
+    <input id="url-input" type="text" placeholder="Enter a URL or search…" spellcheck="false" autocomplete="off" autofocus aria-label="Address bar">
+    <span id="capture-badge">CAPTURE OFF</span>
   </div>
 
-  <span id="capture-badge" title="Traffic is being proxied through Nyx on 127.0.0.1:8080">⬤ PROXIED</span>
+  <button id="find-btn" class="nav-btn" title="Find in page (Ctrl+F)" aria-label="Find in page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+  </button>
+  <button id="devtools-btn" class="nav-btn" title="Developer tools (F12)" aria-label="Developer tools">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 9l-4 3 4 3"/><path d="M16 9l4 3-4 3"/></svg>
+  </button>
 </div>
 
-<!-- ── Progress bar ── -->
-<div id="loading-bar"><div id="loading-fill"></div></div>
+<div id="progress"><div id="progress-bar"></div></div>
 
-<!-- ── Webview ── -->
-<!-- No ``allowpopups``: popups from a test target inherited this partition
-     and rendered outside every navigation guard. The main process enforces
-     the same rule with setWindowOpenHandler. -->
+<div id="findbar">
+  <input id="find-input" type="text" placeholder="Find in page…" spellcheck="false" autocomplete="off" aria-label="Find text">
+  <span id="find-count">0/0</span>
+  <button id="find-prev" class="find-btn" title="Previous (Shift+Enter)" aria-label="Previous match">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 15l-6-6-6 6"/></svg>
+  </button>
+  <button id="find-next" class="find-btn" title="Next (Enter)" aria-label="Next match">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+  </button>
+  <button id="find-close" class="find-btn" title="Close (Esc)" aria-label="Close find bar">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+  </button>
+</div>
+
 <webview id="page" src="about:blank" partition="persist:nyx-browser"
          webpreferences="contextIsolation=yes, nodeIntegration=no, sandbox=yes"></webview>
 
-<!-- ── Error overlay (shown instead of blank/black screen) ── -->
 <div id="error-overlay">
-  <div class="error-icon">🌐</div>
-  <div class="error-title" id="err-title">Connection Failed</div>
-  <div class="error-desc" id="err-desc">Nyx could not connect to this site.</div>
-  <div class="error-code" id="err-code"></div>
-  <div class="error-tips" id="err-tips"></div>
-  <button class="btn-retry" id="btn-retry">Try Again</button>
+  <div class="error-card">
+    <div class="error-head">
+      <div class="error-dot">!</div>
+      <div>
+        <div class="error-title" id="err-title">Page could not be loaded</div>
+        <div class="error-host" id="err-host"></div>
+      </div>
+    </div>
+    <p class="error-desc" id="err-desc">Nyx could not open this page.</p>
+    <div class="error-code" id="err-code"></div>
+    <div class="error-tips" id="err-tips"></div>
+    <div class="error-actions">
+      <button class="btn btn-primary" id="btn-retry">Try again</button>
+      <button class="btn btn-ghost" id="btn-http">Retry with HTTP</button>
+      <button class="btn btn-ghost" id="btn-copy">Copy URL</button>
+    </div>
+  </div>
 </div>
 
-<!-- ── Status bar ── -->
 <div id="status-bar">
-  <span id="status-text">Ready — type a URL and press Enter</span>
-  <span id="proxy-indicator"><span id="proxy-dot"></span> <span id="proxy-port-text">127.0.0.1:8080</span></span>
+  <span id="status-text" role="status" aria-live="polite">Ready</span>
+  <span id="zoom-text">100%</span>
+  <span id="proxy-indicator"><span id="proxy-dot"></span><span id="proxy-port-text">127.0.0.1:8080</span></span>
 </div>
 
 <script src="browser-renderer.js"></script>

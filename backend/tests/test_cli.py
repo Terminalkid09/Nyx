@@ -40,7 +40,10 @@ def test_build_base_request_merges_headers():
     assert request["method"] == "POST"
     assert request["headers"]["X-Test"] == "1"
     assert request["headers"]["Accept"] == "*/*"
-    assert request["headers"]["User-Agent"].startswith("Nyx-CLI")
+    # The default stealth profile sends a browser User-Agent so a CI scan is
+    # not blocked by a one-line "Nyx" rule. An explicit --header still wins.
+    assert request["headers"]["User-Agent"].startswith("Mozilla/5.0")
+    assert "Nyx" not in request["headers"]["User-Agent"]
     assert request["body"] == "a=1"
 
 
@@ -53,10 +56,15 @@ def test_summarise_counts_and_threshold():
     assert summary["passed"] is False
 
 
+async def _noop_init_db(*args, **kwargs):
+    """Keep CLI tests hermetic: do not run Alembic on the shared test DB."""
+
+
 def test_cli_exit_one_when_threshold_met(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "modules.scanner.active.scanner.ActiveScanner", FakeScanner
     )
+    monkeypatch.setattr("core.storage.database.init_db", _noop_init_db)
     out = tmp_path / "report.json"
     code = nyx_cli.main([
         "scan", "--url", "https://example.com/", "--fail-on", "high",
@@ -72,6 +80,7 @@ def test_cli_exit_zero_when_below_threshold(monkeypatch):
     monkeypatch.setattr(
         "modules.scanner.active.scanner.ActiveScanner", FakeScanner
     )
+    monkeypatch.setattr("core.storage.database.init_db", _noop_init_db)
     code = nyx_cli.main([
         "scan", "--url", "https://example.com/", "--fail-on", "critical",
     ])
@@ -86,6 +95,7 @@ def test_cli_invalid_url_returns_two(monkeypatch):
     monkeypatch.setattr(
         "modules.scanner.active.scanner.ActiveScanner", BrokenScanner
     )
+    monkeypatch.setattr("core.storage.database.init_db", _noop_init_db)
     assert nyx_cli.main(["scan", "--url", "https://example.com/"]) == 2
 
 
@@ -104,6 +114,7 @@ def test_extract_params_from_form_body():
 
 def test_cli_tests_parameters_found_in_the_url(monkeypatch):
     monkeypatch.setattr("modules.scanner.active.scanner.ActiveScanner", FakeScanner)
+    monkeypatch.setattr("core.storage.database.init_db", _noop_init_db)
     FakeScanner.last_call = None
 
     code = nyx_cli.main([

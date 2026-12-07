@@ -1,4 +1,5 @@
 """Local deliberately-vulnerable target for Nyx live verification."""
+import json
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -21,6 +22,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        body = self.rfile.read(length).decode("utf-8", errors="replace") if length else ""
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/echo":
+            return self._send(
+                200,
+                json.dumps({
+                    "path": self.path,
+                    "headers": {k: v for k, v in self.headers.items()},
+                    "body": body,
+                }),
+            )
+        return self._send(200, "posted")
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
@@ -42,6 +58,18 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/.env":
             return self._send(200, "DB_PASSWORD=supersecret\nAWS_KEY=AKIAEXAMPLE\n")
+
+        if path == "/echo":
+            # Reflects the request so live tests can prove that a header or
+            # body modification actually reached the target.
+            return self._send(
+                200,
+                json.dumps({
+                    "path": self.path,
+                    "headers": {k: v for k, v in self.headers.items()},
+                    "body": "",
+                }),
+            )
 
         if path in ("/admin", "/admin/"):
             return self._send(200, "<html><body>Admin panel</body></html>")

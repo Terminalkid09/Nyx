@@ -153,11 +153,27 @@ class CrawlerService:
         collected_cookies: list[dict] = []
 
         async with async_playwright() as p:
-            browser = await p.chromium.launch(
-                headless=True,
-                proxy=self.proxy,
-                args=["--ignore-certificate-errors"],
-            )
+            try:
+                browser = await self._launch_chromium(p)
+            except Exception as e:  # noqa: BLE001 — no usable browser → BFS
+                # Packaged builds may not ship a Playwright Chromium and a
+                # stock machine may have no browser at all. Crawling must still
+                # work: fall back to a plain HTTP BFS instead of failing.
+                logger.warning(
+                    "Playwright browser unavailable (%s); falling back to basic BFS", e
+                )
+                result = await self._fallback_bfs(
+                    start_url, base_domain, max_depth, max_pages,
+                    include, exclude, disallowed_prefixes,
+                    session_id=session_id, job_id=job_id,
+                )
+                return {
+                    "job_id": job_id,
+                    "status": "completed",
+                    "discovered_urls": result,
+                    "forms_found": [],
+                    "pages_visited": len(result),
+                }
             context = await browser.new_context(
                 ignore_https_errors=True,
                 extra_http_headers=extra_headers if extra_headers else None,
@@ -375,7 +391,7 @@ class CrawlerService:
         urls = []
         try:
             import httpx
-            from xml.etree import ElementTree
+            from defusedxml import ElementTree
             parsed = urlparse(start_url)
             sitemap_url = f"{parsed.scheme}://{parsed.netloc}/sitemap.xml"
             allowed, kind, detail = await authorize(session_id, sitemap_url)
@@ -710,6 +726,30 @@ class CrawlerService:
                 await page.wait_for_timeout(2000)
             except Exception:
                 pass
+
+    async def _launch_chromium(self, p):
+        """Launch a headless Chromium, tolerating a missing Playwright browser.
+
+        Order: Playwright's own downloaded Chromium → a system Edge/Chrome
+        channel → raise. A packaged backend may not ship the ~300 MB browser
+        download; a stock Windows machine always has Edge, and any machine may
+        have Chrome. The caller falls back to plain-HTTP BFS if all fail.
+        """
+        args = ["--ignore-certificate-errors"]
+        try:
+            return await p.chromium.launch(
+                headless=True, proxy=self.proxy, args=args
+            )
+        except Exception:
+            last: Exception | None = None
+            for channel in ("msedge", "chrome"):
+                try:
+                    return await p.chromium.launch(
+                        headless=True, proxy=self.proxy, args=args, channel=channel
+                    )
+                except Exception as e:  # noqa: BLE001 — try next channel
+                    last = e
+            raise last if last is not None else RuntimeError("no chromium")
 
     async def _fallback_bfs(
         self,

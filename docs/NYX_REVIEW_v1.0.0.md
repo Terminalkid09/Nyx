@@ -1,3 +1,10 @@
+> **Archived — historical document (Italian).**
+> This is the v1.0.0 review as delivered on 21 October 2026, kept for the
+> audit trail. It is not maintained for 2.x: findings quoted here may already
+> be fixed, and file/line references no longer match the tree. For the current
+> state see `README.md`, `CHANGELOG.md` and `docs/NYX_LIVE_TEST_REPORT.md`.
+> The original Italian text is intentionally left unchanged.
+
 # Nyx v1.0.0 — Revisione tecnica, sicurezza e piano di lavoro
 
 | | |

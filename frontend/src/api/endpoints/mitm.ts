@@ -22,6 +22,12 @@ export interface MitmStatus {
   gateway_ip: string | null
   admin_mode: boolean
   proxy_mode?: string | null
+  // Explicit proxy engine lifecycle and last measured startup time.
+  state?: 'stopped' | 'starting' | 'running' | 'stopping' | 'error'
+  state_changed_at?: number
+  last_startup_ms?: number | null
+  started_at?: number | null
+  last_error?: string | null
   redirect_active?: boolean
   captured_flows?: number
   last_traffic_seen?: string | null

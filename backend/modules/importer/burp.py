@@ -13,7 +13,8 @@ doctype, so rejecting one is both safe and lossless.
 """
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
+from defusedxml import DefusedXmlException
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -85,7 +86,7 @@ def parse_document(text: str, *, max_items: int = MAX_ITEMS) -> BurpDocument:
 
     try:
         root = ET.fromstring(text)
-    except ET.ParseError as exc:
+    except (ET.ParseError, DefusedXmlException) as exc:
         raise BurpImportError(f"Malformed XML: {exc}") from exc
 
     if root.tag.lower() != "items":

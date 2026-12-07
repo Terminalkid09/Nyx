@@ -470,6 +470,20 @@ export function MitmPage() {
             </div>
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between">
+                <span className="text-gray-400">Proxy engine</span>
+                <span className={statusColor(status?.state === 'running')}>
+                  {(status?.state || 'stopped').toUpperCase()}
+                  {status?.state === 'running' && status?.last_startup_ms != null
+                    ? ` · ${status.last_startup_ms} ms`
+                    : ''}
+                </span>
+              </div>
+              {status?.state === 'error' && status?.last_error && (
+                <div className="text-[10px] text-red-400 bg-red-500/10 rounded p-1.5 break-words">
+                  {status.last_error}
+                </div>
+              )}
+              <div className="flex justify-between">
                 <span className="text-gray-400">MITM transport</span>
                 <span className={transportDegraded ? 'text-amber-400' : statusColor(transportReady)}>
                   {transportReady ? 'UP' : transportDegraded ? 'BLOCKED' : 'DOWN'}
@@ -692,7 +706,7 @@ export function MitmPage() {
                 className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-700 text-white text-sm font-medium rounded-lg transition-colors"
               >
                 <Square size={16} />
-                {loading ? 'Stopping...' : 'Stop Interception'}
+                {loading ? 'Stopping…' : 'Stop Interception'}
               </button>
               <a
                 href="/api/ca-certificate"

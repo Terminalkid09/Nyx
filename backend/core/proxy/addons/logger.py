@@ -112,6 +112,12 @@ class LoggerAddon:
         # The toggle only affects the UI's "Pause capture" button for manual
         # proxy mode; transparent mode always captures.
         self._request_start_times[id(flow)] = time.monotonic()
+        # Bound memory if responses/errors are missed: drop stale keys.
+        if len(self._request_start_times) > 10_000:
+            cutoff = time.monotonic() - 300.0
+            self._request_start_times = {
+                k: v for k, v in self._request_start_times.items() if v >= cutoff
+            }
         request_id = uuid.uuid4()
         flow.metadata["nyx_request_id"] = str(request_id)
         flow.metadata["nyx_session_id"] = self.engine.current_session_id
@@ -196,3 +202,7 @@ class LoggerAddon:
             ),
         }
         self.engine.emit_event(event)
+
+    def error(self, flow: http.HTTPFlow):
+        """A flow that ends without a response must not leak a start-time key."""
+        self._request_start_times.pop(id(flow), None)

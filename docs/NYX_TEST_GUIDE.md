@@ -1,355 +1,205 @@
-# Nyx Desktop — Guida al Test Completo
+# Nyx Desktop — End-to-End Test Guide
 
-> **Versione:** 1.0.0 | **Backend:** FastAPI + mitmproxy | **Frontend:** React + Electron
+> **Version:** 2.0.0 | **Backend:** FastAPI + mitmproxy 12 | **Runtime:** Python 3.12–3.15 (3.15 primary) | **Frontend:** React + Electron
 
 ---
 
-## 1. Avvio
+## 1. Start the application
 
-### Opzione A — Versione installata (packaged)
+### Option A — installed build
 
-1. Esegui `Nyx Setup 1.0.0.exe` (installer) → installa con privilegi admin
-2. Avvia Nyx dal menu Start / desktop shortcut
-3. L'Electron app avvia automaticamente il backend (porta 8000) e apre la UI
+1. Run `Nyx-Setup-2.0.0.exe` (or `Nyx 2.0.0.msi` for a managed deploy).
+   Windows asks for elevation because transparent interception and firewall
+   rules need it.
+2. Launch Nyx from the Start menu or the desktop shortcut.
+3. The Electron shell starts the bundled `nyx-backend.exe`, picks a free API
+   and proxy port (8000/8080 when available), and opens the UI.
 
-### Opzione B — Sviluppo (dev mode)
+### Option B — source checkout
 
-```powershell
-# Terminale 1 — Backend (NON admin, proxy già in transparent)
+```bash
+# Terminal 1 — backend (Python 3.12–3.15)
 cd backend
-uvicorn main:app --host 127.0.0.1 --port 8000
+pip install -r requirements.txt -r requirements-dev.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
-# Terminale 2 — Frontend
+# Terminal 2 — UI
 cd frontend
-npm run dev        # → http://localhost:5173 (proxato su :8000)
+npm install
+npm run dev        # http://localhost:5173, proxied to :8000
 
-# Oppure: Desktop Electron (non serve frontend separato)
+# Or the Electron shell (starts its own backend)
 cd desktop
-npm start          # avvia backend + finestra Electron
+npm start
 ```
+
+### Readiness check
+
+```bash
+curl http://127.0.0.1:8000/health      # status, version, proxy, memory
+curl http://127.0.0.1:8000/api/version # {"name":"nyx","version":"2.0.0"}
+```
+
+The MITM page shows the proxy engine state (`stopped`, `starting`, `running`,
+`stopping`, `error`), the measured startup time and the last startup error.
 
 ---
 
-## 2. Test MITM — Intercettazione Traffico
+## 2. MITM interception (two devices)
 
-> **Prerequisiti:** PC e telefono sulla stessa rete WiFi.
-> **PC:** `192.168.1.155` | **Telefono:** `192.168.1.210` | **Gateway:** `192.168.1.1`
+Requirements: PC and target on the same network; admin/root on the Nyx host.
 
-### 2.1 Avvia Intercettazione
+1. Open **MITM**, enter the target IP and the gateway IP.
+2. Choose the transport:
+   - **Auto** — DHCP first, ARP fallback after ~20 s.
+   - **ARP classic** — continuous ARP replies.
+   - **ARP reactive** — answers only when the target asks for the gateway;
+     lowest traffic, recommended for modern phones.
+   - **DHCP only** — rogue DHCP lease, no ARP.
+   - **WiFi AP** — the target joins Nyx's hotspot instead of being spoofed.
+3. Start interception. The dashboard shows the active target and gateway.
+4. Install the Nyx CA on the target from the CA portal
+   (`http://<nyx-ip>:18081/`) to decrypt HTTPS. Without it, HTTPS is tunnelled.
+5. Open **Proxy** and confirm requests appear. Stop interception when finished;
+   leases and firewall rules are restored.
 
-Dalla sidebar → **Proxy Config**
+> Transparent MITM cannot be verified from a single machine: it needs a real
+> target. The rest of this guide can run against a local target.
 
-| Campo | Valore |
+---
+
+## 3. Proxy, Repeater, Interceptor, Match & Replace
+
+Use a local target such as `python .live_test/target.py` (port 8099).
+
+| Step | Action | Expected |
+|---|---|---|
+| 3.1 | Browse through the proxy | Request and response appear in **Proxy** |
+| 3.2 | Send a request to **Repeater**, change a header and the body, send it | The target reflects the modified header/body |
+| 3.3 | Create an **Interceptor** rule on a path, enable interception, request that path | The request is paused in **Interceptor** |
+| 3.4 | Edit a header, click Forward | The target receives the edited header |
+| 3.5 | Create a **Match & Replace** rule on a header value | The rewritten value reaches the target |
+| 3.6 | Add a response-body rule | The response shown in Nyx is rewritten |
+
+Repeater and the proxy never apply the stealth profile: they must send exactly
+what the operator wrote.
+
+---
+
+## 4. Passive and active scanning
+
+1. With capture on, request a page that exposes headers, cookies or a `.env`.
+2. **Scanner** lists passive findings; the header shows checks registered,
+   responses analysed, duplicates skipped and failures.
+3. Run an **Active Scan** on a parameter (for example `?id=1`) with the `sqli`
+   and `xss` checks.
+4. Findings are persisted, deduplicated per parameter, and appear in **Proxy**,
+   **Scanner**, the report and the attack-path graph.
+5. A check that exceeds `SCAN_CHECK_TIMEOUT_SECONDS` is cancelled and counted;
+   it cannot block the rest of the scan.
+
+---
+
+## 5. Fuzzer, crawler and content discovery
+
+- **Fuzzer:** create a job from a raw request with `§position§` markers, choose
+  the attack type and wordlist, run it. Results are written in batches to
+  `fuzz_results`; `/api/fuzzer/jobs/{id}/results` supports paging.
+- **Crawler:** start from a URL. It uses Playwright and the proxy port the
+  engine actually bound; the job moves from `running` to `completed`.
+- **Content discovery:** choose a wordlist and extensions; soft-404
+  calibration prevents a catch-all page from producing false positives.
+
+---
+
+## 6. Site Map
+
+Open **Site Map**. It aggregates every host and path in the current session,
+with methods, status codes, hit counts and the last-seen time. Use the filter
+and copy a path's URL. When the capture exceeds the map limit, the header says
+**partial** instead of hiding hosts.
+
+---
+
+## 7. Scan Stealth
+
+Open **Settings → Scan Stealth**.
+
+| Profile | Spacing | Behaviour |
+|---|---|---|
+| `off` | none | No shaping; Nyx identifies itself. Only for targets you own. |
+| `balanced` (default) | 50 ms + 0–150 ms jitter | Browser-like headers, adaptive backoff on 403/429/503 |
+| `paranoid` | 400 ms + 0–800 ms jitter | Same, much slower and more irregular |
+
+Apply a profile and confirm the message and the live counters (paced requests,
+blocked answers, backoffs, hosts tracked). The environment variable
+`NYX_STEALTH_PROFILE` sets the startup default. Repeater and proxy requests are
+not altered.
+
+---
+
+## 8. Network capture
+
+1. Open **Network** and choose the interface (the default-route interface is
+   marked).
+2. Start capture. Generate traffic (`ping`, DNS, HTTP).
+3. Confirm the packet list, detail dissection, protocol frames (ARP, ICMP, DNS,
+   TLS, HTTP), TCP/UDP streams and PCAP export.
+4. Stop capture. Captures need Npcap on Windows and root on Linux/macOS.
+5. Packet rewriting (UDP policy, QUIC blocking) requires the elevated
+   transparent transport and is exercised from **MITM**.
+
+---
+
+## 9. Reports
+
+Generate HTML, Markdown and JSON reports from a session. PDF needs the optional
+WeasyPrint dependency **and** native Pango/GTK; without them the API returns a
+400 that names the missing libraries, and the other formats keep working.
+
+---
+
+## 10. Automated checks
+
+```bash
+# Backend — full suite on Python 3.15
+cd backend && NYX_SKIP_OS_CLEANUP=1 python -m pytest -q
+
+# Legacy suites at the repository root
+PYTHONPATH=backend python -m pytest tests -q
+
+# Frontend
+cd frontend
+npx tsc --noEmit
+npm test
+npm run build
+```
+
+CI runs the full backend suite on 3.15, verifies dependency installs on 3.12
+and 3.14, installs exactly what the README documents on a fresh Windows
+runner, and builds/type-checks/tests the frontend.
+
+The live harness in `.live_test/` adds:
+
+```bash
+python .live_test/e2e_flows.py        # 17 end-to-end flows
+python .live_test/live_extra.py       # header edits, interception, stealth, capture
+python .live_test/frontend_smoke.py   # every primary UI route in Chromium
+python .live_test/build_matrix.py     # regenerate docs/NYX_TEST_MATRIX.md
+```
+
+These scripts send traffic only to the local target on `127.0.0.1:8099`.
+
+---
+
+## 11. Troubleshooting
+
+| Symptom | Cause / fix |
 |---|---|
-| Proxy Host | `0.0.0.0` |
-| Proxy Port | `8080` |
-| Mode | `transparent` |
-
-Poi clicca **Start Interception** (o vai in sidebar → **MITM**)
-
-Nella schermata MITM:
-- **Target IP:** `192.168.1.210`
-- **Gateway IP:** `192.168.1.1`
-- **DNS Spoof:** ✅ ON
-- Clicca **Start**
-
-> ✅ **Verifica:** La dashboard mostra "MITM Active" con target e gateway.
-> Il backend avvia:
-> 1. ARP spoofing (PC impersona il gateway verso il telefono)
-> 2. DNS spoofing (cattura tutte le richieste DNS)
-> 3. Proxy trasparente in ascolto su `0.0.0.0:8080`
-
-### 2.2 Genera Traffico
-
-Usa il telefono (`192.168.1.210`) per navigare su **siti HTTP** (non HTTPS, a meno di aver installato il CA):
-
-- `http://example.com`
-- `http://httpbin.org/get`
-- Qualsiasi sito HTTP
-
-> ❗ **HTTPS** richiede installazione del certificato CA:
-> - Dalla UI → clicca **Download CA** (o `GET /api/ca-certificate`)
-> - Installa sul telefono come certificato attendibile
-> - Su Android: Impostazioni → Sicurezza → Certificati → Installa
-
-### 2.3 Verifica Cattura
-
-Dalla sidebar → **Proxy**
-
-- I request/response appaiono in tempo reale (WebSocket)
-- Usa il filtro (method, host, status code)
-- Clicca su un request per vedere dettagli (headers, body)
-
-### 2.4 Ferma Intercettazione
-
-- Torna su **MITM** → clicca **Stop**
-- Il traffico viene ripristinato (ARP restore, DNS restore)
-- Le sessioni catturate rimangono salvate
-
----
-
-## 3. Test Scanner (Passivo + Attivo)
-
-### 3.1 Scanner Passivo
-
-Dalla sidebar → **Scanner** (o **Passive Findings**)
-
-- I finding generati automaticamente dal traffico proxy appaiono qui
-- Ordinabili per severità (Critical, High, Medium, Low, Info)
-- Clicca su un finding → dettagli con evidenza e remediation
-- Pulsante **Retest** → riconferma se la vulnerabilità persiste
-- Pulsante **Send to Repeater** → invia il request originale al Repeater
-
-### 3.2 Scanner Attivo
-
-Dalla sidebar → **Scanner → Active Scanner**
-
-1. Seleziona un request dalla lista proxy
-2. Scegli i check da eseguire:
-   - SQL Injection (SQLi)
-   - Cross-Site Scripting (XSS)
-   - Server-Side Request Forgery (SSRF)
-   - Open Redirect
-   - Local File Inclusion (LFI)
-   - Insecure Direct Object Reference (IDOR)
-   - Server-Side Template Injection (SSTI)
-   - XML External Entity (XXE)
-3. Clicca **Run Scan**
-4. I risultati appaiono in tempo reale
-
-> ✅ **API testato:** `POST /api/active-scanner/run` con `base_request` + `target_params`
-
-### 3.3 Live Audit
-
-Dalla sidebar → **Live Audit**
-
-- Abilita auditing continuo sul traffico proxy
-- Configura throttle, scope-only, check types
-- I finding vengono generati automaticamente
-
----
-
-## 4. Test Strumenti Principali
-
-### 4.1 Repeater
-
-Sidebar → **Repeater**
-
-1. Crea un tab → incolla URL, method, headers, body
-2. Clicca **Send**
-3. Vedi la risposta (status, headers, body)
-4. Naviga cronologia (History)
-
-> ✅ **API testato:** `POST /api/repeater/send`, `GET/POST /api/repeater/tabs`
-
-### 4.2 Decoder
-
-Sidebar → **Decoder**
-
-Prova tutte le trasformazioni:
-
-| Input | Codec | Output atteso |
-|---|---|---|
-| `dGVzdA==` | `base64_decode` | `test` |
-| `hello world` | `url_encode` | `hello%20world` |
-| `hello%20world` | `url_decode` | `hello world` |
-| `dGVzdA==` | Smart Decode | Rileva base64 |
-| Qualsiasi stringa | Hex Dump | Output esadecimale |
-| Qualsiasi stringa | Charset Detect | Encoding rilevato |
-
-> ✅ **API testato:** Tutti i decoder endpoint funzionanti
-
-### 4.3 Sequencer
-
-Sidebar → **Sequencer**
-
-1. Incolla almeno 100 token (es. da CSRF, session ID)
-2. Scegli analisi:
-   - **Analyze** — analisi base
-   - **Detailed** — bit entropy, compression
-   - **FIPS 140-2** — test standard
-   - **Chi-Square, Monte Carlo, Bit Analysis** — test statistici
-3. Clicca **Run**
-
-> ✅ **API testato:** `POST /api/sequencer/analyze` con 100+ token
-
-### 4.4 Fuzzer
-
-Sidebar → **Fuzzer**
-
-1. Clicca **New Job**
-2. Configura target URL, positions, wordlist
-3. Scegli attack type (Sniper, Pitchfork, Cluster Bomb)
-4. Configura grep match / extractors
-5. Clicca **Start**
-6. I risultati appaiono in tempo reale
-
-### 4.5 Crawler
-
-Sidebar → **Crawler**
-
-1. Inserisci URL target
-2. Configura max depth, max pages, scope
-3. Abilita form fill / login macro se serve
-4. Clicca **Start**
-5. Monitora progresso
-
-### 4.6 Comparer
-
-Sidebar → **Comparer**
-
-1. Aggiungi due items da confrontare
-2. Scegli confronto word-level
-3. Vedi le differenze highlightate
-
-### 4.7 Auth Tester
-
-Sidebar → **Auth**
-
-- JWT Decode — decodifica JWT token
-- JWT Analyze — analisi header+payload
-- JWT Brute Force — brute force secret
-- JWT Crack — cracking con wordlist
-- OAuth Debug — debug flusso OAuth
-
-### 4.8 Content Discovery
-
-Sidebar → **Content Discovery**
-
-1. Inserisci URL target
-2. Scegli wordlist
-3. Clicca **Start**
-4. Scopre directory/file nascosti
-
----
-
-## 5. Test Gestione Sessioni
-
-### 5.1 Session Handling
-
-Sidebar → **Session Handling**
-
-- **Cookie Jar:** vedi/cancella cookie intercettati
-- **Macro:** crea macro (sequenze di request) e run
-- **Session Check Rules:** definisci regole per sessioni valide
-
-### 5.2 Match & Replace
-
-Sidebar → **M&R Rules**
-
-1. Crea regola → campo da matchare + sostituzione
-2. Abilita/disabilita con toggle
-3. Le regole si applicano automaticamente al traffico proxy
-
-### 5.3 Interceptor
-
-Sidebar → **Interceptor**
-
-1. Attiva interceptor con toggle
-2. I request/response vengono messi in pausa
-3. Scegli: Forward (con modifiche) oppure Drop
-4. Utile per manipolare traffico in tempo reale
-
----
-
-## 6. Test Report
-
-### 6.1 Genera Report
-
-Sidebar → **Reporter**
-
-1. Seleziona sessione
-2. Scegli formato: JSON / HTML / PDF
-3. Clicca **Generate**
-4. Il report include: executive summary, findings matrix, recommendations
-
-> ✅ **API testato:** `POST /api/reports/generate?session_id={uuid}&format=json`
-
-### 6.2 Export Dati
-
-Sidebar → Dashboard → pulsanti export:
-
-- **Export CSV** — eventi in formato tabellare
-- **Export JSON** — dati grezzi
-- **Export PDF** — report formattato
-
----
-
-## 7. Test Automazione
-
-### 7.1 AutoScan & Alerts
-
-Sidebar → **AutoScan**
-
-- Crea template di scan automatizzato
-- Configura webhook (Slack, Discord, email)
-- Schedule scans periodiche
-
-### 7.2 Scan Pipeline
-
-Sidebar → **Scan Pipeline**
-
-1. Crea pipeline (es. Crawl → Passive Scan → Active Scan → Report)
-2. Avvia pipeline
-3. Monitora progresso step-by-step
-
----
-
-## 8. Verifica Finale — Checklist
-
-| # | Test | Pass/Fail |
-|---|---|---|
-| 1 | Nyx Desktop si avvia (loading → UI) | □ |
-| 2 | Health check funziona | □ |
-| 3 | MITM Start → ARP spoof attivo | □ |
-| 4 | Traffico HTTP catturato (Proxy log) | □ |
-| 5 | MITM Stop → traffico ripristinato | □ |
-| 6 | Scanner passivo → findings visibili | □ |
-| 7 | Scanner attivo → check eseguiti | □ |
-| 8 | Repeater → request/response funziona | □ |
-| 9 | Decoder → tutte le trasformazioni OK | □ |
-| 10 | Sequencer → analisi token funziona | □ |
-| 11 | Fuzzer → job eseguito con risultati | □ |
-| 12 | Crawler → crawling completato | □ |
-| 13 | Comparer → diff funzionante | □ |
-| 14 | Auth → JWT decode/analyze OK | □ |
-| 15 | Content Discovery → risultati visibili | □ |
-| 16 | Session Handling → cookie/macro OK | □ |
-| 17 | Match & Replace → regole applicate | □ |
-| 18 | Interceptor → pause/forward/drop OK | □ |
-| 19 | Report → generato con findings | □ |
-| 20 | Export CSV/JSON/PDF → download OK | □ |
-
----
-
-## 9. Note Tecniche
-
-### API Testate (riepilogo)
-
-```
-19/22 API endpoint testati con successo
-Proxy:       OK   (GET/PUT /api/settings/proxy)
-Decoder:     OK   (POST /api/decoder/transform, smart-decode, hex-dump, charset-detect)
-Auth Scan:   OK   (GET/POST /api/auth/profiles)
-Scanner:     OK   (POST /api/active-scanner/run)
-Collaborator:OK   (GET /api/collaborator/generate-token, /health)
-Sequencer:   OK   (POST /api/sequencer/analyze)
-Dashboard:   OK   (GET /api/dashboard/stats)
-MITM:        OK   (GET /api/mitm/status, /api/mitm/portal, /api/ca-certificate)
-Projects:    OK   (GET /api/projects)
-Sessions:    OK   (GET /api/sessions)
-Reports:     OK   (POST /api/reports/generate)
-```
-
-### Admin Mode
-
-Il backend rileva se è eseguito con privilegi admin:
-- **Con admin:** ARP spoofing + netsh/iptables redirect funzionano
-- **Senza admin:** Il proxy trasparente è attivo ma senza ARP spoofing (i pacchetti non vengono reindirizzati automaticamente)
-
-L'Electron desktop può essere lanciato "as administrator" per abilitare tutte le funzionalità.
-
-### Proxy Mode
-
-- **Transparent** (default): Il proxy ascolta in trasparenza. Il traffico deve essere reindirizzato via ARP spoofing o firewall rules.
-- **Regular**: Il proxy funge da forward proxy classico. Il client va configurato manualmente con proxy `PC_IP:8080`.
+| API on 8001 instead of 8000 | Port 8000 was busy; the shell picks the next free port. |
+| Proxy on another port | Port 8080 was busy; the engine moves and reports the real port. |
+| MITM start returns 400 | Not elevated, or WinDivert/port redirect failed. Read the message; use the manual proxy (Stealth Mode) if needed. |
+| HTTPS not decrypted | The target does not trust the Nyx CA. Install it from the CA portal. |
+| PDF export returns 400 | WeasyPrint or native Pango/GTK is missing. |
+| Crawler stays `running` | Confirm Playwright Chromium is installed (`playwright install chromium`) and the proxy port matches `/api/settings/proxy`. |
+| Empty Site Map | The capture is bound to another session; switch the session or browse through the proxy again. |

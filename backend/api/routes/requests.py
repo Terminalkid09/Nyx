@@ -125,6 +125,88 @@ async def export_har(
     )
 
 
+@router.get("/sitemap")
+async def get_sitemap(
+    session_id: uuid.UUID | None = Query(None),
+    limit: int = Query(2000, ge=1, le=10000),
+    db: AsyncSession = Depends(get_db),
+):
+    """Burp-style target site map: hosts -> paths -> methods/statuses.
+
+    Aggregated in SQL (one row per host/path/method/status) instead of loading
+    every captured request, so it stays usable on a 100k-request engagement.
+    ``limit`` bounds the number of distinct groups returned; ``truncated``
+    tells the UI that the map is partial rather than silently dropping hosts.
+    """
+    from sqlalchemy import func, select
+
+    from core.storage.models import Request
+
+    query = select(
+        Request.host,
+        Request.path,
+        Request.method,
+        Request.response_status,
+        func.count(Request.id).label("hits"),
+        func.max(Request.timestamp).label("last_seen"),
+    )
+    if session_id is not None:
+        query = query.where(Request.session_id == session_id)
+    query = (
+        query.group_by(Request.host, Request.path, Request.method, Request.response_status)
+        .order_by(func.max(Request.timestamp).desc())
+        .limit(limit)
+    )
+    rows = (await db.execute(query)).all()
+
+    hosts: dict[str, dict] = {}
+    total_paths = 0
+    for host, path, method, status, hits, last_seen in rows:
+        node = hosts.setdefault(host, {"host": host, "hits": 0, "paths": {}})
+        node["hits"] += hits
+        path_node = node["paths"].setdefault(
+            path,
+            {"path": path, "hits": 0, "methods": [], "statuses": [], "last_seen": None},
+        )
+        path_node["hits"] += hits
+        if method and method not in path_node["methods"]:
+            path_node["methods"].append(method)
+        if status is not None and status not in path_node["statuses"]:
+            path_node["statuses"].append(status)
+        if last_seen is not None and (
+            path_node["last_seen"] is None or last_seen > path_node["last_seen"]
+        ):
+            path_node["last_seen"] = last_seen
+
+    payload_hosts = []
+    for host in sorted(hosts.values(), key=lambda h: h["hits"], reverse=True):
+        paths = sorted(host["paths"].values(), key=lambda p: p["hits"], reverse=True)
+        total_paths += len(paths)
+        payload_hosts.append({
+            "host": host["host"],
+            "hits": host["hits"],
+            "paths": [
+                {
+                    "path": p["path"],
+                    "hits": p["hits"],
+                    "methods": sorted(p["methods"]),
+                    "statuses": sorted(p["statuses"]),
+                    "last_seen": (
+                        p["last_seen"].isoformat() if p["last_seen"] is not None else None
+                    ),
+                }
+                for p in paths
+            ],
+        })
+
+    return {
+        "hosts": payload_hosts,
+        "total_hosts": len(payload_hosts),
+        "total_paths": total_paths,
+        "truncated": len(rows) >= limit,
+    }
+
+
 @router.get("/{request_id}", response_model=RequestResponse)
 async def get_request_by_id(request_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     req = await get_request(db, request_id)

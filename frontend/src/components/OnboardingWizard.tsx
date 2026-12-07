@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ShieldCheck, LayoutDashboard, Wifi, Search, ArrowRight, Settings, CheckCircle, ChevronLeft, ChevronRight } from 'lucide-react'
+import { readLocal, writeLocal } from '../utils/storage'
 
 interface StepProps {
   title: string
@@ -80,17 +81,17 @@ export default function OnboardingWizard() {
   const navigate = useNavigate()
 
   useEffect(() => {
-    const done = localStorage.getItem('nyx_onboarding_complete')
+    const done = readLocal('nyx_onboarding_complete')
     if (!done) setOpen(true)
   }, [])
 
   const close = useCallback(() => {
-    localStorage.setItem('nyx_onboarding_complete', 'true')
+    writeLocal('nyx_onboarding_complete', 'true')
     setOpen(false)
   }, [])
 
   const skip = useCallback(() => {
-    localStorage.setItem('nyx_onboarding_complete', 'true')
+    writeLocal('nyx_onboarding_complete', 'true')
     setOpen(false)
   }, [])
 

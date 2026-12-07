@@ -191,6 +191,10 @@ async def build_status(
         "gateway_ip": spoofer.gateway_ip if spoofer else (ndp_spoofer.gateway_ip6 if ndp_spoofer else None),
         "admin_mode": admin_mode,
         "proxy_mode": engine.mode if engine else None,
+        # Explicit engine lifecycle (stopped/starting/running/stopping/error)
+        # and how long the last start took. The UI uses this to show a phase
+        # instead of an ambiguous "INACTIVE" while the proxy is binding.
+        **(engine.state_snapshot() if engine is not None else {}),
         "redirect_active": redirect_active,
         "captured_flows": proxy_count,
         # Last time the proxy actually handled a flow — lets the UI warn when

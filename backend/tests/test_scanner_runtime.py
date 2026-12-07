@@ -109,22 +109,43 @@ async def test_malformed_session_id_blocks_the_scan():
 @pytest.mark.asyncio
 async def test_checks_run_concurrently(monkeypatch):
     monkeypatch.setattr(settings, "SCAN_MAX_CONCURRENCY", 2)
+    # Pacing is a separate feature: it intentionally spaces probes out and
+    # would mask whether the checks themselves overlap. Disable it so this
+    # test measures concurrency only, then prove overlap with a barrier
+    # instead of a wall-clock threshold that breaks on a loaded CI runner.
+    import modules.scanner.active.scanner as scanner_module
+
+    async def no_pace(_target):
+        return None
+
+    monkeypatch.setattr(scanner_module.stealth, "pace", no_pace)
+
+    release = asyncio.Event()
+    started = 0
+    timeouts = 0
 
     class TimedCheck:
         def __init__(self, name):
             self.name = name
 
         async def run(self, base_request, params):
-            await asyncio.sleep(0.2)
+            nonlocal started, timeouts
+            started += 1
+            if started >= 2:
+                release.set()
+            try:
+                await asyncio.wait_for(release.wait(), 1.0)
+            except asyncio.TimeoutError:
+                timeouts += 1
+                raise
             return []
 
     scanner = ActiveScanner()
     scanner._checks = [TimedCheck("a"), TimedCheck("b")]
-    started = time.monotonic()
     await scanner.run_checks(BASE, ["q"], event={"session_id": None})
-    elapsed = time.monotonic() - started
 
-    assert elapsed < 0.35  # sequential would be >= 0.4
+    assert started == 2
+    assert timeouts == 0  # a sequential scanner would make the first check wait alone
 
 
 @pytest.mark.asyncio

@@ -6,6 +6,8 @@ from collections import defaultdict
 from urllib.parse import urlparse, parse_qs, urljoin
 from datetime import datetime, timezone, timedelta
 
+from core.stealth import stealth
+
 logger = logging.getLogger(__name__)
 
 URL_PATTERN = re.compile(r'(?:href|src|action)=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -308,7 +310,7 @@ class AutoScanEngine:
         base_request = {
             'method': 'GET',
             'url': url,
-            'headers': {'User-Agent': 'Nyx-AutoScan/1.0'},
+            'headers': stealth.headers(),
             'body': None,
         }
 

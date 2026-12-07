@@ -95,6 +95,29 @@ class TestReporterService:
                 )
 
     @pytest.mark.asyncio
+    async def test_generate_pdf_without_native_pango_raises(self, reporter, sample_findings, monkeypatch):
+        """Windows installs WeasyPrint but often lacks GTK/Pango.
+
+        That surfaces as OSError from the import, not ImportError; it used to
+        escape as a 500 instead of the documented 400.
+        """
+        import builtins
+
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "weasyprint" or name.startswith("weasyprint."):
+                raise OSError("cannot load library 'libgobject-2.0-0'")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", fake_import)
+        with pytest.raises(ValueError, match="Pango"):
+            await reporter.generate(
+                session_id=uuid.uuid4(), findings=sample_findings,
+                request_count=10, format="pdf",
+            )
+
+    @pytest.mark.asyncio
     async def test_generate_empty_findings(self, reporter):
         sid = uuid.uuid4()
         result = await reporter.generate(session_id=sid, findings=[], request_count=0, format="json")

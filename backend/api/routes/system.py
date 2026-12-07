@@ -270,6 +270,17 @@ async def healthz():
     return {"status": "alive"}
 
 
+@router.get("/api/version")
+async def version():
+    """Release version (single source: ``core/version.py``).
+
+    Lets CI/E2E verify the running build is current before testing, and is
+    distinct from ``/health``/``/healthz`` (liveness)."""
+    from core.version import VERSION
+
+    return {"name": "nyx", "version": VERSION}
+
+
 @router.get("/metrics")
 async def metrics():
     from core.metrics import registry as _metrics_registry

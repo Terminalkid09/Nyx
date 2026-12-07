@@ -38,6 +38,15 @@ class FakeEngine:
     def tls_failures(self):
         return 3, ["pinned.example.test"]
 
+    def state_snapshot(self):
+        return {
+            "state": "running",
+            "state_changed_at": 1_700_000_000.0,
+            "last_startup_ms": 42,
+            "started_at": 1_700_000_000.0,
+            "last_error": None,
+        }
+
 
 async def _status(**kwargs):
     base = dict(

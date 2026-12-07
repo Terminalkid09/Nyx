@@ -61,10 +61,19 @@ def ensure_windows_firewall(port: int, protocol: str = "TCP", rule_prefix: str =
             ],
             capture_output=True, text=True, timeout=30,
         )
-        if result.returncode == 0:
+        if result.returncode != 0:
+            logger.warning("Firewall rule failed (rc=%d): %s", result.returncode, result.stderr.strip()[:200])
+            return False
+        # Transactional: verify the rule now exists; roll back if not.
+        verify = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+            capture_output=True, text=True, timeout=20,
+        )
+        if verify.returncode == 0 and (rule_name in verify.stdout or rule_name in verify.stdout.replace("\0", "")):
             logger.info("Added firewall rule '%s' (port %d)", rule_name, port)
             return True
-        logger.warning("Firewall rule failed (rc=%d): %s", result.returncode, result.stderr.strip()[:200])
+        logger.warning("Firewall rule added but not verified for '%s' — rolling back", rule_name)
+        remove_windows_firewall(port, protocol=protocol, rule_prefix=rule_prefix)
         return False
     except Exception as exc:  # noqa: BLE001 — firewall trouble must not break the session
         logger.warning("Firewall rule error: %s", exc)

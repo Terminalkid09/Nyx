@@ -1,6 +1,12 @@
+# Supported interpreters: Python 3.12–3.15. mitmproxy 12 requires >=3.12 and
+# is the first line that supports 3.15: on 3.14+ it uses the standard-library
+# zstd module instead of the zstandard wheel, and its cryptography/pydivert
+# bounds have Windows wheels for 3.15. Keep mitmproxy's own pydivert bound in
+# sync (<=3.1.3) — a narrower/looser one makes a plain `pip install -r` fail
+# with ResolutionImpossible on Windows.
 fastapi>=0.111.0,<1.0.0
 uvicorn[standard]>=0.29.0,<1.0.0
-mitmproxy==11.0.2
+mitmproxy>=12.3.1,<13.0.0
 sqlalchemy[asyncio]>=2.0.30,<3.0.0
 aiosqlite>=0.20.0,<1.0.0
 # The Docker stack points DATABASE_URL at Postgres; without this driver the
@@ -8,21 +14,24 @@ aiosqlite>=0.20.0,<1.0.0
 asyncpg>=0.29.0,<1.0.0
 alembic>=1.13.0,<2.0.0
 httpx>=0.27.0,<1.0.0
-pydantic>=2.7.0,<3.0.0
+pydantic>=2.11.0,<3.0.0
 pydantic-settings>=2.3.0,<3.0.0
 playwright>=1.44.0,<2.0.0
 jinja2>=3.1.0,<4.0.0
 pyyaml>=6.0,<7.0
-weasyprint>=62.0,<64.0
+# 70 is the current release and publishes a 3.15 wheel; the old <64 bound
+# pulled a version with no wheel past 3.12.
+weasyprint>=70.0,<71.0
 scapy>=2.5.0,<3.0.0
 # /health reports process memory through psutil; without it the endpoint the
 # desktop shell polls on every start returns 500 in a clean environment.
 psutil>=5.9.0,<8.0.0
 # Windows-only transparent transport (WinDivert). Guarded at the import site,
-# so Linux images and Docker skip it.
-pydivert>=3.0.0,<4.0.0; sys_platform == "win32"
+# so Linux images and Docker skip it. The upper bound mirrors mitmproxy 12.3.1
+# (pydivert>=2.0.3,<=3.1.3 on win32).
+pydivert>=2.0.3,<=3.1.3; sys_platform == "win32"
 qrcode[pil]>=7.4.0
-psutil>=5.9.0
 
 # Optional: SQLCipher encrypted database (set NYX_SQLCIPHER_KEY to enable)
 # pysqlcipher3>=1.2.0  # uncomment to enable at-rest encryption
+defusedxml>=0.7.1

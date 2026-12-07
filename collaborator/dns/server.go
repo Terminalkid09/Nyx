@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Terminalkid09/nyx/collaborator/config"
+	"github.com/Terminalkid09/nyx/collaborator/netutil"
 	"github.com/Terminalkid09/nyx/collaborator/storage"
 )
 
@@ -15,6 +16,7 @@ type Server struct {
 	config *config.Config
 	store  *storage.Store
 	domain string
+	port   int
 }
 
 func New(cfg *config.Config, store *storage.Store) *Server {
@@ -26,14 +28,20 @@ func New(cfg *config.Config, store *storage.Store) *Server {
 }
 
 func (s *Server) Start() error {
-	addr := fmt.Sprintf(":%d", s.config.DNSPort)
-	pc, err := net.ListenPacket("udp", addr)
+	// 5353 and 15353 are the useful fallbacks when 53 is taken by another
+	// resolver. Callbacks only work when the target can reach this port, so the
+	// caller must be told when the preferred one moved.
+	pc, port, err := netutil.UDP(s.config.DNSPort, 50, 5353, 15353)
 	if err != nil {
 		return fmt.Errorf("dns listen: %w", err)
 	}
 	defer pc.Close()
+	if port != s.config.DNSPort {
+		log.Printf("[dns] port %d busy; using %d (OOB callbacks must target this port)", s.config.DNSPort, port)
+	}
+	s.port = port
 
-	log.Printf("[dns] listening on %s (domain: %s)", addr, s.domain)
+	log.Printf("[dns] listening on :%d (domain: %s)", port, s.domain)
 
 	buf := make([]byte, 512)
 	for {
@@ -49,6 +57,11 @@ func (s *Server) Start() error {
 
 		go s.handle(pc, addr, buf[:n])
 	}
+}
+
+// Port is the UDP port the DNS listener actually owns, after fallback.
+func (s *Server) Port() int {
+	return s.port
 }
 
 func (s *Server) handle(pc net.PacketConn, addr net.Addr, data []byte) {
