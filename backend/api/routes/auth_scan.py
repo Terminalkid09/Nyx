@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from modules.auth.models import AuthProfile, MacroStep
 from modules.auth.store import list_profiles, get_profile, create_profile, update_profile, delete_profile
+from core.scope import ScopeViolation, make_scope_checker
 from modules.scanner.active.scanner import ActiveScanner
 from core.storage.database import AsyncSessionLocal
 from core.storage.models import Request as CapturedRequest
@@ -39,6 +40,7 @@ class AuthenticatedScanRequest(BaseModel):
     target_url: str
     params: list[str] = []
     profile: AuthProfile | None = None
+    session_id: str | None = None
 
 
 @router.post("/login/record", response_model=LoginRecordResponse)
@@ -107,8 +109,13 @@ async def auth_scan(req: AuthenticatedScanRequest):
         "headers": {"User-Agent": "Nyx-AuthScanner/1.0"},
     }
 
+    scope_checker = make_scope_checker(req.session_id)
     try:
-        results = await _active_scanner.run_checks(base_request, req.params)
+        results = await _active_scanner.run_checks(
+            base_request, req.params, scope_checker=scope_checker
+        )
+    except ScopeViolation as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Scan failed: {e}")
 

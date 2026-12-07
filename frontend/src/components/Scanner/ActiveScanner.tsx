@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
 import { apiClient } from '../../api/client'
 import { useProxyStore } from '../../store/useProxyStore'
+import { useSessionStore } from '../../store/useSessionStore'
 import { ProxyRequestPicker } from '../ProxyRequestPicker/ProxyRequestPicker'
 
 const CHECKS = [
@@ -17,6 +18,7 @@ const CHECKS = [
 
 export function ActiveScanner() {
   const requests = useProxyStore((s) => s.requests)
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const [searchParams] = useSearchParams()
   const location = useLocation()
   const navState = (location.state || {}) as Record<string, any>
@@ -70,6 +72,7 @@ export function ActiveScanner() {
     let scanMethod: string
     let scanHeaders: Record<string, string>
     let scanBody: string
+    let scanSessionId = activeSessionId
 
     if (useCustomUrl) {
       if (!customUrl) { setError('Enter a target URL'); return }
@@ -96,6 +99,7 @@ export function ActiveScanner() {
       scanMethod = req.method
       scanHeaders = req.request_headers || {}
       scanBody = req.request_body || ''
+      scanSessionId = req.session_id || activeSessionId
     }
     if (selectedChecks.length === 0) return
 
@@ -114,6 +118,7 @@ export function ActiveScanner() {
         },
         target_params: params.length > 0 ? params : [''],
         checks: selectedChecks,
+        session_id: scanSessionId,
       })
       setResults(data.results || [])
     } catch (err: any) {

@@ -1,6 +1,7 @@
 import logging
 from urllib.parse import urlparse
 from core.events.bus import EventBus
+from core.scope import ScopeViolation
 from core.storage.finding_events import persist_results
 from modules.scanner.fingerprint import fingerprint_server, select_checks_for_target
 from modules.scanner.cvss_mapper import get_cvss_for_cwe
@@ -339,7 +340,27 @@ class ActiveScanner:
             logger.error("Param discovery failed for %s: %s", target_url, e)
             return []
 
-    async def run_checks(self, base_request: dict, target_params: list[str], event: dict | None = None, fingerprint_info: dict | None = None, checks_filter: list[str] | None = None, depth: str | None = None) -> list[dict]:
+    async def run_checks(
+        self,
+        base_request: dict,
+        target_params: list[str],
+        event: dict | None = None,
+        fingerprint_info: dict | None = None,
+        checks_filter: list[str] | None = None,
+        depth: str | None = None,
+        scope_checker=None,
+    ) -> list[dict]:
+        # Scope is a security barrier, not a report filter: the target must be
+        # accepted before the first probe leaves the machine. Callers that can
+        # run without a database (unit tests, lab harnesses) pass None; every
+        # production entry point passes a checker.
+        url = (base_request or {}).get("url", "")
+        if scope_checker is not None:
+            in_scope, rule_name = await scope_checker(url)
+            if not in_scope:
+                logger.warning("Active scan blocked by scope rule %s: %s", rule_name, url)
+                raise ScopeViolation(url, rule_name)
+
         from modules.scanner.scan_depth import get_depth
         depth_profile = get_depth(depth)
 

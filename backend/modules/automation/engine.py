@@ -5,6 +5,8 @@ from collections import defaultdict
 from urllib.parse import urlparse, parse_qs
 from datetime import datetime, timezone, timedelta
 
+from core.scope import ScopeViolation, make_scope_checker
+
 logger = logging.getLogger(__name__)
 
 URL_PATTERN = re.compile(r'(?:href|src|action)=["\']([^"\']+)["\']', re.IGNORECASE)
@@ -169,6 +171,7 @@ class AutoScanEngine:
             'params': params[:self.max_params_per_scan],
             'priority': priority,
             'host': parsed.hostname or '',
+            'session_id': (event or {}).get('session_id'),
             'discovered_at': datetime.now(timezone.utc).isoformat(),
         })
 
@@ -195,6 +198,30 @@ class AutoScanEngine:
     async def _scan_url(self, item: dict):
         url = item['url']
         params = item['params']
+
+        # AutoScan is driven by captured traffic, which includes third-party
+        # hosts the user never chose. Check the scope before any probe; if the
+        # rules cannot be evaluated, fail closed instead of scanning blindly.
+        scope_checker = make_scope_checker(item.get('session_id'))
+        try:
+            in_scope, rule_name = await scope_checker(url)
+        except Exception as e:
+            logger.error("AutoScan scope check failed for %s: %s", url, e)
+            await self.event_bus.publish({
+                'type': 'automation.scan_blocked',
+                'url': url,
+                'rule': 'scope-check-failed',
+            })
+            return
+        if not in_scope:
+            logger.warning("AutoScan skipped out-of-scope URL %s (rule %s)", url, rule_name)
+            await self.event_bus.publish({
+                'type': 'automation.scan_blocked',
+                'url': url,
+                'rule': rule_name,
+            })
+            return
+
         logger.info("Active scanning %s with params %s", url, params)
 
         await self.event_bus.publish({
@@ -215,9 +242,16 @@ class AutoScanEngine:
             # caps payloads — full-depth scans on every captured URL are what
             # froze the backend (see __init__ note).
             results = await self.active_scanner.run_checks(
-                base_request, params, depth="fast"
+                base_request, params, depth="fast", scope_checker=scope_checker
             )
             logger.info("Scan of %s complete: %d findings", url, len(results))
+        except ScopeViolation as e:
+            logger.warning("AutoScan blocked by scope before probing: %s", e)
+            await self.event_bus.publish({
+                'type': 'automation.scan_blocked',
+                'url': url,
+                'rule': e.rule,
+            })
         except Exception as e:
             logger.error("Active scan of %s failed: %s", url, e)
 
