@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from collections import defaultdict
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urljoin, urlparse, urlsplit, urlunsplit
 from datetime import datetime, timezone, timedelta
 
 from core.scope import ScopeViolation, make_scope_checker
@@ -90,18 +90,58 @@ class AutoScanEngine:
         if redirect_url:
             self._add_discovered(redirect_url, 'redirect', event)
 
+    @staticmethod
+    def _absolute_url(url: str, event: dict | None) -> str | None:
+        """Return an absolute http(s) URL, or None when it cannot be attributed.
+
+        Discovered links and Location headers may be relative. Storing them
+        raw gave them host='' and made identical paths from different origins
+        collide (BUG-13). Resolve against the page that contained them and
+        fail closed when no absolute web URL can be built.
+        """
+        raw = (url or "").strip()
+        if not raw:
+            return None
+        base = (event or {}).get("url") or ""
+        try:
+            absolute = urljoin(base, raw)
+            parts = urlsplit(absolute)
+            port = parts.port  # deferred validation of malformed ports
+        except ValueError:
+            return None
+
+        scheme = parts.scheme.lower()
+        host = parts.hostname
+        if scheme not in ("http", "https") or not host:
+            return None
+
+        # Rebuild the netloc without userinfo: credentials embedded in a
+        # discovered link must never reach the UI or a report.
+        netloc = f"[{host}]" if ":" in host else host
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+
+        # Fragments are client-side only: /a#x and /a#y are the same endpoint.
+        return urlunsplit((scheme, netloc, parts.path or "/", parts.query, ""))
+
     def _add_discovered(self, url: str, source: str, event: dict):
-        if url not in self.discovered_urls:
-            self.discovered_urls[url] = {
-                'url': url,
+        absolute = self._absolute_url(url, event)
+        if absolute is None:
+            return
+        if absolute not in self.discovered_urls:
+            parsed = urlsplit(absolute)
+            self.discovered_urls[absolute] = {
+                'url': absolute,
                 'source': source,
                 'timestamp': datetime.now(timezone.utc).isoformat(),
-                'host': urlparse(url).hostname or '',
+                'host': (parsed.hostname or '').lower(),
             }
             try:
-                asyncio.create_task(self._publish_url_discovered(url, source))
+                loop = asyncio.get_running_loop()
             except RuntimeError:
-                pass
+                loop = None
+            if loop is not None:
+                loop.create_task(self._publish_url_discovered(absolute, source))
 
     async def _publish_url_discovered(self, url: str, source: str):
         await self.event_bus.publish({
