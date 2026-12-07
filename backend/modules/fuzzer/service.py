@@ -439,6 +439,120 @@ class FuzzerService:
         finally:
             self._cancel_flags.discard(job_id)
 
+    @staticmethod
+    def validate_matchers(
+        extractors: list[dict], grep_matches: list[dict]
+    ) -> str | None:
+        """Return why an extractor/grep config is invalid, or None.
+
+        The API rejects these at creation time; this check also covers jobs
+        replayed from stored JSON and runs before any request is sent.
+        """
+        for ext in extractors:
+            name = ext.get("name", "")
+            pattern = ext.get("pattern", "")
+            if not isinstance(pattern, str):
+                return f"extractor {name!r}: pattern must be a string"
+            if not ext.get("is_regex"):
+                continue
+            group = ext.get("group", 0)
+            if not isinstance(group, int) or isinstance(group, bool) or group < 0:
+                return f"extractor {name!r}: group must be a non-negative integer"
+            try:
+                compiled = re.compile(pattern)
+            except (re.error, TypeError) as exc:
+                return f"extractor {name!r}: invalid regex: {exc}"
+            if group > compiled.groups:
+                return (
+                    f"extractor {name!r}: group {group} does not exist in a "
+                    f"pattern with {compiled.groups} group(s)"
+                )
+        for gm in grep_matches:
+            name = gm.get("name", "")
+            pattern = gm.get("pattern", "")
+            if not isinstance(pattern, str):
+                return f"grep {name!r}: pattern must be a string"
+            if not gm.get("is_regex"):
+                continue
+            try:
+                re.compile(pattern)
+            except (re.error, TypeError) as exc:
+                return f"grep {name!r}: invalid regex: {exc}"
+        return None
+
+    def _extract_values(
+        self, body_text: str, extractors: list[dict], job_id: uuid.UUID
+    ) -> dict:
+        """Run every extractor in isolation so one bad entry cannot erase a result.
+
+        ``m.lastindex`` is the last group that participated in the match, not
+        the number of groups: using it made an optional group silently fall
+        back to the whole match. ``pattern.groups`` is the real bound, and
+        ``m.group(group)`` is None when the group exists but did not match.
+        """
+        extracted: dict = {}
+        for ext in extractors:
+            name = ext.get("name", "")
+            pattern = ext.get("pattern", "")
+            group = ext.get("group", 0)
+            if not isinstance(pattern, str):
+                extracted[name] = None
+                logger.warning(
+                    "Fuzzer job %s: extractor %r has a non-string pattern",
+                    job_id,
+                    name,
+                )
+                continue
+            if not ext.get("is_regex"):
+                idx = body_text.find(pattern)
+                extracted[name] = pattern if idx != -1 else None
+                continue
+            try:
+                if not isinstance(group, int) or isinstance(group, bool) or group < 0:
+                    raise ValueError("group must be a non-negative integer")
+                m = re.search(pattern, body_text)
+                if m is None:
+                    extracted[name] = None
+                elif group > m.re.groups:
+                    raise ValueError(
+                        f"group {group} does not exist in a pattern with "
+                        f"{m.re.groups} group(s)"
+                    )
+                else:
+                    extracted[name] = m.group(group)
+            except (re.error, TypeError, ValueError) as exc:
+                extracted[name] = None
+                logger.warning(
+                    "Fuzzer job %s: extractor %r failed: %s", job_id, name, exc
+                )
+        return extracted
+
+    def _grep_values(
+        self, body_text: str, grep_matches: list[dict], job_id: uuid.UUID
+    ) -> dict:
+        """Run every grep in isolation so an invalid regex cannot drop the result."""
+        matches: dict = {}
+        for gm in grep_matches:
+            name = gm.get("name", "")
+            pattern = gm.get("pattern", "")
+            if not isinstance(pattern, str):
+                matches[name] = False
+                logger.warning(
+                    "Fuzzer job %s: grep %r has a non-string pattern", job_id, name
+                )
+                continue
+            try:
+                if gm.get("is_regex"):
+                    matches[name] = bool(re.search(pattern, body_text))
+                else:
+                    matches[name] = pattern in body_text
+            except (re.error, TypeError) as exc:
+                matches[name] = False
+                logger.warning(
+                    "Fuzzer job %s: grep %r failed: %s", job_id, name, exc
+                )
+        return matches
+
     async def _send_payload(
         self,
         client: httpx.AsyncClient,
@@ -527,32 +641,12 @@ class FuzzerService:
                     "body_sha256": body_sha256,
                 }
 
-                for gm in grep_matches:
-                    name = gm.get("name", "")
-                    pattern = gm.get("pattern", "")
-                    is_regex = gm.get("is_regex", False)
-                    if is_regex:
-                        result["grep_results"][name] = bool(re.search(pattern, body_text))
-                    else:
-                        result["grep_results"][name] = pattern in body_text
-
-                for ext in extractors:
-                    name = ext.get("name", "")
-                    pattern = ext.get("pattern", "")
-                    is_regex = ext.get("is_regex", False)
-                    group = ext.get("group", 0)
-                    if is_regex:
-                        m = re.search(pattern, body_text)
-                        if m:
-                            lastindex = m.lastindex or 0
-                            result["extracted"][name] = (
-                                m.group(group) if group <= lastindex else m.group(0)
-                            )
-                        else:
-                            result["extracted"][name] = None
-                    else:
-                        idx = body_text.find(pattern)
-                        result["extracted"][name] = pattern if idx != -1 else None
+                result["grep_results"] = self._grep_values(
+                    body_text, grep_matches, job_id
+                )
+                result["extracted"] = self._extract_values(
+                    body_text, extractors, job_id
+                )
 
                 return result
         except Exception as exc:
@@ -583,6 +677,16 @@ class FuzzerService:
         extractors: list[dict],
         rate_limit_rps: int,
     ):
+        config_error = self.validate_matchers(extractors, grep_matches)
+        if config_error:
+            logger.error(
+                "Fuzz job %s rejected before sending traffic: %s",
+                job_id,
+                config_error,
+            )
+            await self._finalize_job(job_id, 0, failed=True)
+            return
+
         try:
             rate_limiter = TokenBucket(rate=float(rate_limit_rps))
         except ValueError:

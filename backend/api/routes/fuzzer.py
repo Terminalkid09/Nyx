@@ -1,4 +1,5 @@
 import asyncio
+import re
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -8,7 +9,7 @@ from api.deps import get_db
 from core.storage.models import FuzzJob, FuzzResult
 from core.events.bus import EventBus
 from modules.fuzzer.service import FuzzerService, MAX_PAYLOADS_PER_JOB
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 router = APIRouter(prefix="/api/fuzzer", tags=["fuzzer"])
 
@@ -24,12 +25,44 @@ class GrepMatchConfig(BaseModel):
     pattern: str
     is_regex: bool = False
 
+    @model_validator(mode="after")
+    def _validate_regex(self):
+        """Reject an invalid regex at creation instead of on every response.
+
+        These patterns run against target-controlled bodies; a bad one used
+        to abort the whole result loop and turn every request into an error.
+        """
+        if self.is_regex:
+            try:
+                re.compile(self.pattern)
+            except re.error as exc:
+                raise ValueError(f"Invalid grep regex: {exc}") from exc
+        return self
+
 
 class ExtractorConfig(BaseModel):
     name: str
     pattern: str
     is_regex: bool = False
-    group: int = 0
+    # Group 0 is the full match. Negative values reached m.group(-1) and
+    # raised IndexError; groups beyond the pattern silently returned the
+    # whole match (BUG-12).
+    group: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_group(self):
+        if not self.is_regex:
+            return self
+        try:
+            compiled = re.compile(self.pattern)
+        except re.error as exc:
+            raise ValueError(f"Invalid extractor regex: {exc}") from exc
+        if self.group > compiled.groups:
+            raise ValueError(
+                f"Group {self.group} does not exist in a pattern with "
+                f"{compiled.groups} group(s)"
+            )
+        return self
 
 
 class FuzzCreateRequest(BaseModel):
