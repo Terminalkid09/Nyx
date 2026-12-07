@@ -1,5 +1,7 @@
 import logging
+import os
 import sys
+from pathlib import Path
 from sqlalchemy import MetaData, event
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
@@ -58,6 +60,73 @@ AsyncSessionLocal = async_sessionmaker(
     class_=AsyncSession,
     expire_on_commit=False,
 )
+
+
+def _legacy_sqlite_path() -> Path:
+    """Pre-BUG-08 default location: ``backend/nyx.db`` in the source tree."""
+    return Path(__file__).resolve().parent.parent.parent / "nyx.db"
+
+
+def adopt_legacy_sqlite_database(
+    legacy: Path | None = None, target: Path | None = None
+) -> bool:
+    """Copy a legacy source-tree DB into the canonical data directory once.
+
+    Only the known ``backend/nyx.db`` location is considered — never the
+    process CWD, which may be attacker-controlled. The original file is left
+    in place as a backup and an existing target is never overwritten.
+    """
+    if not _is_sqlite:
+        return False
+
+    target_path = target if target is not None else settings.sqlite_path
+    if target_path is None or target_path.exists():
+        return False
+
+    legacy_path = legacy if legacy is not None else _legacy_sqlite_path()
+    if not legacy_path.is_file() or legacy_path.resolve() == target_path.resolve():
+        return False
+
+    if is_sqlcipher_available():
+        # The stdlib sqlite3 driver cannot read an encrypted database. Do not
+        # create an empty canonical DB in its place without telling the user.
+        logger.warning(
+            "Legacy database %s is encrypted (NYX_SQLCIPHER_KEY is set); "
+            "migrate it manually to %s",
+            legacy_path, target_path,
+        )
+        return False
+
+    import sqlite3
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = target_path.with_name(target_path.name + ".adopting")
+    try:
+        temp_path.unlink(missing_ok=True)
+        source = sqlite3.connect(
+            legacy_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5
+        )
+        destination = sqlite3.connect(str(temp_path), timeout=5)
+        try:
+            # The backup API copies committed WAL pages too.
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        os.replace(temp_path, target_path)
+    except Exception as e:
+        temp_path.unlink(missing_ok=True)
+        logger.warning(
+            "Could not adopt legacy database %s into %s: %s",
+            legacy_path, target_path, e,
+        )
+        return False
+
+    logger.warning(
+        "Adopted legacy SQLite database %s -> %s (original kept as backup)",
+        legacy_path, target_path,
+    )
+    return True
 
 
 async def _enable_wal():
@@ -138,6 +207,9 @@ async def _apply_lightweight_migrations():
 
 
 async def run_alembic_migration():
+    # Adopt the pre-BUG-08 backend/nyx.db once, before the engine opens the
+    # canonical file. Never read a database from the process CWD.
+    adopt_legacy_sqlite_database()
     await _enable_wal()
     if getattr(sys, "frozen", False):
         logger.info("Frozen build detected — DATABASE_URL=%r engine=%r", settings.DATABASE_URL, type(engine).__module__)

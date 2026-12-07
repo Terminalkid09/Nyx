@@ -699,7 +699,8 @@ The installer will be generated in `desktop/dist/`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DATABASE_URL` | `sqlite+aiosqlite:///nyx.db` | Database connection string (use `postgresql+asyncpg://...` for PostgreSQL) |
+| `DATABASE_URL` | `sqlite+aiosqlite:///nyx.db` | Database connection string (use `postgresql+asyncpg://...` for PostgreSQL). Relative SQLite paths resolve under `NYX_HOME` (or `backend/data`), never the process CWD. |
+| `NYX_HOME` | `backend/data` | Base directory for persisted local data (secrets and the default SQLite database) |
 | `SECRET_KEY` | auto-generated | Backend secret key for sessions |
 | `DEBUG` | `false` | Enable debug logging |
 | `PROXY_HOST` | `127.0.0.1` | Proxy listen address |

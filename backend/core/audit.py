@@ -173,11 +173,22 @@ def flush_audit_sync() -> int:
         return 0
 
     try:
-        # Extract the sqlite file path from the DATABASE_URL
-        # (e.g. "sqlite+aiosqlite:///nyx.db" → "nyx.db")
-        db_url = settings.DATABASE_URL
-        path = db_url.split("///", 1)[-1] if "///" in db_url else "nyx.db"
-        conn = sqlite3.connect(path, timeout=5)
+        # Resolved once by core.config, so the emergency flush always writes
+        # to the same file as the async engine (never a CWD-relative path).
+        path = settings.sqlite_path
+        if path is None:
+            logger.warning(
+                "Audit trail emergency flush skipped: DATABASE_URL is not a "
+                "file-backed SQLite database"
+            )
+            return 0
+        if not path.exists():
+            logger.warning(
+                "Audit trail emergency flush skipped: database file %s does not exist",
+                path,
+            )
+            return 0
+        conn = sqlite3.connect(str(path), timeout=5)
         try:
             now = datetime.now(timezone.utc).isoformat()
             for entry in drained:
