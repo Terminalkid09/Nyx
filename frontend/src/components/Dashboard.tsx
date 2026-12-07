@@ -142,9 +142,9 @@ export function Dashboard() {
       await apiClient.post('/api/recommendations/execute', { rec_id: rec.id })
       setRecs(prev => prev.filter(r => r.id !== rec.id))
       const moduleRoutes: Record<string, string> = {
-        fuzzer: '/fuzzer',
+        fuzzer: '/workbench?tool=intruder',
         auto_exploit: '/auto-exploit',
-        active_scanner: '/scanner',
+        active_scanner: '/workbench?tool=scanner',
         triage: '/triage',
         crawler: '/crawler',
         content_discovery: '/content-discovery',
@@ -261,10 +261,10 @@ export function Dashboard() {
             )}
             {[
               { to: '/scan/new', icon: Plus, label: 'New Scan', color: 'text-purple-400' },
-              { to: '/proxy', icon: Play, label: 'Proxy', color: 'text-blue-400' },
+              { to: '/workbench?tool=history', icon: Play, label: 'History', color: 'text-blue-400' },
               { to: '/scanner', icon: Bug, label: 'Findings', color: 'text-red-400' },
-              { to: '/repeater', icon: ExternalLink, label: 'Repeater', color: 'text-green-400' },
-              { to: '/fuzzer', icon: Target, label: 'Fuzzer', color: 'text-yellow-400' },
+              { to: '/workbench?tool=repeater', icon: ExternalLink, label: 'Repeater', color: 'text-green-400' },
+              { to: '/workbench?tool=intruder', icon: Target, label: 'Intruder', color: 'text-yellow-400' },
               { to: '/automation', icon: Webhook, label: 'Automation', color: 'text-cyan-400' },
               { to: '/live-audit', icon: Activity, label: 'Live', color: 'text-purple-400' },
             ].map(btn => (
@@ -289,7 +289,7 @@ export function Dashboard() {
           <StatCard label="Active Scans" value={s.active_scans} icon={Zap} color="#22d3ee"
             onClick={() => navigate('/scan-jobs')} />
           <StatCard label="Fuzz Jobs" value={s.active_fuzz_jobs} icon={Target} color="#f59e0b"
-            onClick={() => navigate('/fuzzer')} />
+            onClick={() => navigate('/workbench?tool=intruder')} />
           <AnimatedStat label="Endpoints" value={s.total_endpoints} icon={Server} color="#22c55e" />
           <AnimatedStat label="Proxy Today" value={s.proxy_requests_today} icon={Globe} color="#3b82f6" />
           <StatCard label="Pipelines" value={s.active_pipelines || 0} icon={Activity} color="#06b6d4"

@@ -70,7 +70,7 @@ export function SiteMap() {
     try {
       const params: Record<string, string | number> = { limit: 2000 }
       if (activeSessionId) params.session_id = activeSessionId
-      const response = await apiClient.get<SiteMapData>('/api/requests/sitemap', { params })
+      const response = await apiClient.get<SiteMapData>('/api/workbench/sitemap', { params })
       setData(response.data)
     } catch (err: any) {
       const timedOut = err?.code === 'ECONNABORTED'
@@ -250,9 +250,9 @@ export function SiteMap() {
                               <Copy size={12} />
                             </button>
                             <button
-                              onClick={() => navigate('/proxy')}
-                              title="Open in Proxy history"
-                              aria-label="Open in Proxy history"
+                              onClick={() => navigate(`/workbench?tool=history&search=${encodeURIComponent(`${host.host}${path.path}`)}`)}
+                              title="Open in Workbench history"
+                              aria-label="Open in Workbench history"
                               className="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-700"
                             >
                               <ExternalLink size={12} />

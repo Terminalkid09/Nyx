@@ -3,6 +3,7 @@ import re
 import hashlib
 import base64
 import asyncio
+import random
 from contextlib import asynccontextmanager
 import uuid
 import binascii
@@ -12,6 +13,7 @@ import logging
 from pathlib import Path
 from itertools import product
 import httpx
+from sqlalchemy import func, select
 
 logger = logging.getLogger(__name__)
 from core.events.bus import EventBus
@@ -195,6 +197,8 @@ class FuzzerService:
     def __init__(self, event_bus: EventBus, wordlists_dir: str | Path | None = None):
         self.event_bus = event_bus
         self._cancel_flags: set[uuid.UUID] = set()
+        self._stop_flags: set[uuid.UUID] = set()
+        self._pause_events: dict[uuid.UUID, asyncio.Event] = {}
         self._waf_detected: dict[str, bool] = {}
         self._waf_backoff_until: dict[str, float] = {}
         self._consecutive_blocks: dict[str, int] = {}
@@ -459,11 +463,25 @@ class FuzzerService:
         grep_matches: list[dict],
         extractors: list[dict],
         rate_limit_rps: int,
+        options: dict | None = None,
+        resume_from: int = 0,
     ):
+        options = options or {}
+        pace_seconds = max(0.0, float(options.get("jitter_ms", 0) or 0)) / 1000.0
+        stop_on_match = bool(options.get("stop_on_match", False))
+        use_cookies = bool(options.get("use_cookies", True))
+        use_stealth = bool(options.get("stealth", True))
+        workers = max(1, min(int(options.get("concurrency", FUZZ_WORKERS) or FUZZ_WORKERS), 100))
         rate_limiter = TokenBucket(rate=float(rate_limit_rps))
         payload_mappings = self.generate_payloads(positions, wordlists, attack_type)
         total = len(payload_mappings)
-        completed = 0
+        # Resume after a restart: ``fuzz_results`` keeps the payload index, so
+        # the service can continue from the first missing index instead of
+        # replaying the whole attack. A stale or absurd cursor is clamped.
+        resume_from = max(0, min(int(resume_from or 0), total))
+        completed = resume_from
+        self._pause_events[job_id] = asyncio.Event()
+        self._pause_events[job_id].set()
 
         job_session_id = None
 
@@ -473,6 +491,7 @@ class FuzzerService:
                 job_session_id = job.session_id
                 job.status = "running"
                 job.total_requests = total
+                job.completed_requests = resume_from
                 await db.commit()
 
         # Scope/RoE gate before a single payload leaves the machine. The
@@ -511,25 +530,49 @@ class FuzzerService:
                     "detail": detail,
                 })
                 self._cancel_flags.discard(job_id)
+                self._pause_events.pop(job_id, None)
                 return
 
         # One client for the whole job: TLS handshakes are reused instead of
         # paying a new handshake for every payload.
+        proxy = (options.get("proxy") or "").strip() or None
+        if proxy and "://" not in proxy:
+            proxy = f"http://{proxy}"
         shared_http_client = httpx.AsyncClient(
-            verify=False, timeout=10,
-            limits=httpx.Limits(max_connections=FUZZ_WORKERS,
-                                max_keepalive_connections=FUZZ_WORKERS // 2),
+            verify=bool(options.get("verify_tls", False)),
+            timeout=float(options.get("timeout", 15) or 15),
+            follow_redirects=bool(options.get("follow_redirects", False)),
+            http2=(options.get("http_version", "auto") in ("auto", "2")),
+            proxy=proxy,
+            trust_env=False,
+            limits=httpx.Limits(max_connections=workers,
+                                max_keepalive_connections=max(1, workers // 2)),
         )
 
         @asynccontextmanager
         async def shared_client():
             yield shared_http_client
 
+        async def wait_while_paused():
+            event = self._pause_events.get(job_id)
+            while event is not None and not event.is_set():
+                if job_id in self._cancel_flags or job_id in self._stop_flags:
+                    return
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+
         async def send_one(payload_map: dict[str, str]) -> dict | None:
             nonlocal completed
-            if job_id in self._cancel_flags:
+            if job_id in self._cancel_flags or job_id in self._stop_flags:
                 return None
 
+            await wait_while_paused()
+            if job_id in self._cancel_flags or job_id in self._stop_flags:
+                return None
+            if pace_seconds:
+                await asyncio.sleep(random.uniform(0, pace_seconds))
             await rate_limiter.acquire()
             request_str = self._substitute(template, payload_map)
             try:
@@ -581,10 +624,14 @@ class FuzzerService:
                     await pace(parsed.get("url", ""))
                     # The raw template keeps its own User-Agent when it has one;
                     # stealth only fills what the operator did not set.
-                    parsed["headers"] = stealth.headers(parsed.get("headers") or {})
-                    await stealth.pace(parsed.get("url", ""))
+                    if use_stealth:
+                        parsed["headers"] = stealth.headers(parsed.get("headers") or {})
+                        await stealth.pace(parsed.get("url", ""))
+                    if not use_cookies:
+                        client.cookies.clear()
                     resp = await client.request(**parsed)
-                    stealth.note_response(parsed.get("url", ""), resp.status_code)
+                    if use_stealth:
+                        stealth.note_response(parsed.get("url", ""), resp.status_code)
                     body_text = resp.text
                     resp_headers_str = "\r\n".join(f"{k}: {v}" for k, v in resp.headers.items())
                     response_str = f"HTTP/1.1 {resp.status_code} {resp.reason_phrase}\r\n{resp_headers_str}\r\n\r\n{body_text}"
@@ -642,6 +689,9 @@ class FuzzerService:
                             else:
                                 result["extracted"][name] = None
 
+                    if stop_on_match and any(result["grep_results"].values()):
+                        self._stop_flags.add(job_id)
+
                 except Exception as e:
                     result = {
                         "payload": payload_map,
@@ -673,12 +723,14 @@ class FuzzerService:
         # Carry the payload's position so ``seq`` reflects request order, not
         # the order in which concurrent workers happen to finish.
         for index, payload_map in enumerate(payload_mappings):
+            if index < resume_from:
+                continue
             work_queue.put_nowait((index, payload_map))
 
         # Results are streamed to fuzz_results in batches instead of being
         # accumulated and written as one JSON blob at the end (BUG-04 fase B).
         batch: list[FuzzResult] = []
-        stored = 0
+        stored = min(resume_from, MAX_STORED_RESULTS)
 
         async def flush_results():
             nonlocal batch
@@ -701,7 +753,7 @@ class FuzzerService:
                     index, payload_map = work_queue.get_nowait()
                 except asyncio.QueueEmpty:
                     return
-                if job_id in self._cancel_flags:
+                if job_id in self._cancel_flags or job_id in self._stop_flags:
                     continue
                 result = await send_one(payload_map)
                 if result is not None and stored < MAX_STORED_RESULTS:
@@ -710,7 +762,7 @@ class FuzzerService:
                     if len(batch) >= RESULTS_BATCH:
                         await flush_results()
 
-        worker_count = min(FUZZ_WORKERS, max(1, total))
+        worker_count = min(workers, max(1, total - resume_from))
         try:
             await asyncio.gather(*(fuzz_worker() for _ in range(worker_count)))
         except Exception:
@@ -731,12 +783,114 @@ class FuzzerService:
             if job:
                 if job_id in self._cancel_flags:
                     job.status = "cancelled"
+                elif job_id in self._stop_flags:
+                    job.status = "stopped"
                 else:
                     job.status = "done"
                 job.completed_requests = completed
                 await db.commit()
 
         self._cancel_flags.discard(job_id)
+        self._stop_flags.discard(job_id)
+        self._pause_events.pop(job_id, None)
 
     def cancel_job(self, job_id: uuid.UUID):
         self._cancel_flags.add(job_id)
+        event = self._pause_events.get(job_id)
+        if event:
+            event.set()
+
+    def pause_job(self, job_id: uuid.UUID) -> bool:
+        event = self._pause_events.get(job_id)
+        if event is None:
+            return False
+        event.clear()
+        return True
+
+    def resume_job(self, job_id: uuid.UUID) -> bool:
+        event = self._pause_events.get(job_id)
+        if event is None:
+            return False
+        event.set()
+        return True
+
+    async def recover_jobs(self) -> int:
+        """Pause jobs a previous backend process left running.
+
+        A task only exists in memory, so after a restart its job row would sit
+        on ``running`` forever. Marking those rows ``paused`` makes them
+        visible and resumable from the persisted template, positions and
+        options.
+        """
+        async with AsyncSessionLocal() as db:
+            rows = (await db.execute(
+                select(FuzzJob).where(FuzzJob.status.in_(("running", "pending")))
+            )).scalars().all()
+            for job in rows:
+                job.status = "paused"
+            if rows:
+                await db.commit()
+            return len(rows)
+
+    async def start_job_from_db(self, job_id: uuid.UUID) -> bool:
+        """Resume a persisted job whose in-memory task no longer exists."""
+        async with AsyncSessionLocal() as db:
+            job = await db.get(FuzzJob, job_id)
+            if job is None:
+                raise ValueError("Job not found")
+            if job_id in self._pause_events and job.status == "running":
+                return False
+
+            positions = list(job.positions or [])
+            wordlists: dict[str, list[str]] = {}
+            for position in positions:
+                name = str(position.get("name") or "")
+                path = str(position.get("wordlist_path") or "")
+                payloads = self.expand_wordlist(path) if path else []
+                if not name or not payloads:
+                    raise ValueError(
+                        f"Wordlist '{path}' is missing or empty for position '{name}'"
+                    )
+                wordlists[name] = payloads
+
+            max_seq = await db.scalar(
+                select(func.max(FuzzResult.seq)).where(FuzzResult.job_id == job_id)
+            )
+            if max_seq is not None:
+                resume_from = int(max_seq) + 1
+            else:
+                # Jobs created before fuzz_results kept results in the job row.
+                resume_from = len(job.results or [])
+
+            if job.total_requests and resume_from >= job.total_requests:
+                job.status = "done"
+                job.completed_requests = job.total_requests
+                await db.commit()
+                return True
+
+            options = dict(job.options or {})
+            options["resume_from"] = resume_from
+            job.status = "running"
+            job.completed_requests = resume_from
+            await db.commit()
+
+            template = job.request_template
+            attack_type = job.attack_type
+            grep_matches = list(job.grep_matches or [])
+            extractors = list(job.extractors or [])
+            rate_limit_rps = job.rate_limit_rps
+
+        asyncio.create_task(self.run_job(
+            job_id=job_id,
+            template=template,
+            positions=positions,
+            wordlists=wordlists,
+            attack_type=attack_type,
+            processors=[],
+            grep_matches=grep_matches,
+            extractors=extractors,
+            rate_limit_rps=rate_limit_rps,
+            options=options,
+            resume_from=resume_from,
+        ))
+        return True

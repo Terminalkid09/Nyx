@@ -143,10 +143,10 @@ export default function OnboardingWizard() {
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
-                onClick={() => navigate('/proxy')}
+                onClick={() => navigate('/workbench?tool=history')}
                 className="bg-gray-700 hover:bg-gray-600 text-gray-200 px-5 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
               >
-                Open Proxy
+                Open Workbench
               </button>
             </div>
           )}

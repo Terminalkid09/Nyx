@@ -437,8 +437,24 @@ function createMainWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      // The Workbench browser panel embeds the same hardened partition as the
+      // standalone browser window. The <webview> has no preload and no Node.
+      webviewTag: true,
       preload: path.join(__dirname, 'preload.js'),
     },
+  });
+
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    if (!/^https?:\/\//i.test(params.src || '') && params.src !== 'about:blank') {
+      event.preventDefault();
+    }
+  });
+  mainWindow.webContents.on('did-attach-webview', (_event, guest) => {
+    hardenWebview(guest);
   });
 
   trackWindowState(mainWindow);
@@ -511,10 +527,9 @@ function isNyxMitmCert(req) {
   }
 }
 
-async function launchBrowser() {
-  const PARTITION = 'persist:nyx-browser';
-  const ses = session.fromPartition(PARTITION);
+const BROWSER_PARTITION = 'persist:nyx-browser';
 
+function configureBrowserSession(ses) {
   ses.setCertificateVerifyProc((req, callback) => {
     if (isNyxMitmCert(req)) {
       callback(0);
@@ -531,10 +546,29 @@ async function launchBrowser() {
     callback(permission === 'fullscreen');
   });
   ses.setPermissionCheckHandler((_wc, permission) => permission === 'fullscreen');
+}
 
-  // Check if proxy capture is active
-  let useProxy = false;
-  let tlsMitm = true; // TLS MITM forced (CA trusted) — decrypt HTTPS
+function applyBrowserProxy(ses, state) {
+  if (!state || !state.capture) {
+    return ses.setProxy({ proxyRules: 'direct://' }).catch((err) => {
+      console.error('Failed to set direct proxy:', err);
+    });
+  }
+  // When TLS MITM is active (CA trusted) route both http+https through the
+  // proxy so HTTPS is decrypted. When the CA is NOT in the trust store we
+  // must NOT force TLS MITM: route only http through the proxy and let https
+  // go direct — otherwise every HTTPS page throws a cert alert.
+  const rules = state.tlsMitm !== false
+    ? `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`
+    : `http=127.0.0.1:${proxyPort}`;
+  return ses.setProxy({ proxyRules: rules, proxyBypassRules: '<local>' }).catch((err) => {
+    console.error('Failed to set proxy:', err);
+  });
+}
+
+async function readProxyState() {
+  let capture = false;
+  let tlsMitm = true;
   try {
     const resp = await new Promise((resolve, reject) => {
       const req = http.get(`http://127.0.0.1:${apiPort}/api/proxy/capture`, { timeout: 3000 }, (res) => {
@@ -547,38 +581,27 @@ async function launchBrowser() {
       req.on('error', reject);
       req.setTimeout(3000, () => { req.destroy(); reject(new Error('Timeout')); });
     });
-    useProxy = resp.capture_active === true;
+    capture = resp.capture_active === true;
     tlsMitm = resp.tls_mitm !== false;
   } catch (err) {
     console.error('Failed to check proxy capture status:', err);
   }
-  // Read by the renderer so the toolbar reports the real state instead of a
-  // hard-coded "PROXIED" badge.
-  browserProxyState = { capture: useProxy, tlsMitm, proxyPort };
+  return { capture, tlsMitm, proxyPort };
+}
 
-  if (useProxy) {
-    try {
-      // When TLS MITM is active (CA trusted) route both http+https through the
-      // proxy so HTTPS is decrypted. When the CA is NOT in the trust store we
-      // must NOT force TLS MITM: route only http through the proxy and let
-      // https go direct — otherwise every HTTPS page throws a cert alert.
-      const rules = tlsMitm
-        ? `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`
-        : `http=127.0.0.1:${proxyPort}`;
-      await ses.setProxy({
-        proxyRules: rules,
-        proxyBypassRules: '<local>',
-      });
-    } catch (err) {
-      console.error('Failed to set proxy:', err);
-    }
-  } else {
-    try {
-      await ses.setProxy({ proxyRules: 'direct://' });
-    } catch (err) {
-      console.error('Failed to set direct proxy:', err);
-    }
-  }
+function hardenWebview(webContents) {
+  webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  webContents.on('will-navigate', (event, url) => {
+    if (!/^https?:\/\//i.test(url) && url !== 'about:blank') event.preventDefault();
+  });
+}
+
+async function launchBrowser() {
+  const ses = session.fromPartition(BROWSER_PARTITION);
+  configureBrowserSession(ses);
+  const proxyState = await readProxyState();
+  browserProxyState = proxyState;
+  await applyBrowserProxy(ses, proxyState);
 
   const browserWin = new BrowserWindow({
     width: 1280, height: 800,
@@ -639,6 +662,8 @@ function toggleProxyCapture(active) {
   });
   req.write(postData);
   req.end();
+  browserProxyState = { ...browserProxyState, capture: !!active, proxyPort };
+  applyBrowserProxy(session.fromPartition(BROWSER_PARTITION), browserProxyState);
 }
 
 function downloadCA() {
@@ -674,6 +699,13 @@ app.whenReady().then(async () => {
   // Start it only after the backend has written session.token; the webhook
   // needs that token in token-enforcing builds.
   await startCollaborator();
+
+  // Configure the browser partition before the Workbench <webview> or the
+  // standalone browser window can attach to it.
+  const browserSession = session.fromPartition(BROWSER_PARTITION);
+  configureBrowserSession(browserSession);
+  browserProxyState = await readProxyState();
+  await applyBrowserProxy(browserSession, browserProxyState);
 
   createMainWindow();
 

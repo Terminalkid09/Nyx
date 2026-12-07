@@ -79,7 +79,7 @@ export function ProxyLog() {
         },
       })
       setSendingToRepeater(null)
-      navigate(`/repeater?tab=${res.data.id}`)
+      navigate(`/workbench?tool=repeater&tab=${res.data.id}`)
     } catch (err) {
       setSendingToRepeater(null)
       console.error('[sendToRepeater] Failed:', err)
@@ -323,7 +323,7 @@ export function ProxyLog() {
                     setOpenMenuId(null)
                     const body = menuReq.request_body ? `\r\n${menuReq.request_body}` : ''
                     setFuzzerTarget(menuReq.id, `${menuReq.method} ${menuReq.path} HTTP/1.1\r\nHost: ${menuReq.host}\r\n${body}`)
-                    navigate('/fuzzer')
+                    navigate('/workbench?tool=intruder')
                   }}
                 >
                   Send to Fuzzer

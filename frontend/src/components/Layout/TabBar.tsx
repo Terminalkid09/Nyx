@@ -1,81 +1,142 @@
-import { NavLink } from 'react-router-dom'
-import { useRef, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { X } from 'lucide-react'
 
-const tabs = [
-  { to: '/dashboard', label: 'Dashboard' },
-  { to: '/proxy', label: 'Proxy' },
-  { to: '/mitm', label: 'MITM' },
-  { to: '/repeater', label: 'Repeater' },
-  { to: '/scanner', label: 'Scanner' },
-  { to: '/scanner/active', label: 'Active Scan' },
-  { to: '/scanner/custom', label: 'Custom' },
-  { to: '/fuzzer', label: 'Fuzzer' },
-  { to: '/crawler', label: 'Crawler' },
-  { to: '/decoder', label: 'Decoder' },
-  { to: '/match-replace', label: 'M&R' },
-  { to: '/api-inspector', label: 'API' },
-  { to: '/sequencer', label: 'Sequencer' },
-  { to: '/reporter', label: 'Reporter' },
-  { to: '/interceptor', label: 'Interceptor' },
-  { to: '/comparer', label: 'Comparer' },
-  { to: '/search', label: 'Search' },
-  { to: '/auth', label: 'Auth' },
-  { to: '/websocket', label: 'WebSocket' },
-  { to: '/session', label: 'Session' },
-  { to: '/projects', label: 'Projects' },
-  { to: '/scan-jobs', label: 'Scan Jobs' },
-  { to: '/automation', label: 'AutoScan' },
-  { to: '/auto-exploit', label: 'Auto Exploit' },
-  { to: '/triage', label: 'Triage' },
-  { to: '/ws-messages', label: 'WS MSG' },
-  { to: '/automations', label: 'Automations' },
-  { to: '/scan-policies', label: 'Policies' },
-  { to: '/auth-scan', label: 'Auth Scan' },
-  { to: '/live-audit', label: 'Live Audit' },
-  { to: '/content-discovery', label: 'Discovery' },
-  { to: '/clickbandit', label: 'Clickbandit' },
-  { to: '/scope', label: 'Scope' },
-  { to: '/organizer', label: 'Organizer' },
-  { to: '/inspector', label: 'Inspector' },
-  { to: '/proxy-config', label: 'Proxy Config' },
-]
+// Only a few pinned workspaces plus the routes the operator actually opened.
+// The old bar rendered all 36 destinations at once and duplicated the sidebar.
+const PINNED = ['/workbench', '/scanner', '/reporter', '/settings']
+const MAX_RECENT = 6
+
+const LABELS: Record<string, string> = {
+  '/workbench': 'Workbench',
+  '/dashboard': 'Dashboard',
+  '/scanner': 'Findings',
+  '/scanner/custom': 'Custom Checks',
+  '/sitemap': 'Site Map',
+  '/network': 'Network',
+  '/mitm': 'MITM',
+  '/interceptor': 'Interceptor',
+  '/match-replace': 'M&R Rules',
+  '/reporter': 'Reports',
+  '/triage': 'Triage',
+  '/settings': 'Settings',
+  '/scope': 'Scope',
+  '/roe': 'RoE',
+  '/crawler': 'Crawler',
+  '/content-discovery': 'Discovery',
+  '/scan-jobs': 'Scan Jobs',
+  '/live-audit': 'Live Audit',
+  '/recommendations': 'Recommendations',
+  '/projects': 'Projects',
+  '/organizer': 'Organizer',
+  '/compliance': 'Compliance',
+  '/metrics': 'Metrics',
+  '/websocket': 'WebSockets',
+}
+
+function loadRecent(): string[] {
+  try {
+    const raw = sessionStorage.getItem('nyx-workspace-tabs')
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 export function TabBar() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const [recent, setRecent] = useState<string[]>(loadRecent)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const path = location.pathname
+    if (!path || path === '/') return
+    setRecent((current) => {
+      if (PINNED.includes(path)) return current
+      const next = [path, ...current.filter((item) => item !== path)].slice(0, MAX_RECENT)
+      try {
+        sessionStorage.setItem('nyx-workspace-tabs', JSON.stringify(next))
+      } catch {
+        // Private mode or a locked-down webview: tabs just do not persist.
+      }
+      return next
+    })
+  }, [location.pathname])
 
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      el.scrollLeft += e.deltaY
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      el.scrollLeft += event.deltaY
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
+  const close = (path: string) => {
+    setRecent((current) => {
+      const next = current.filter((item) => item !== path)
+      try {
+        sessionStorage.setItem('nyx-workspace-tabs', JSON.stringify(next))
+      } catch {
+        // Ignore storage failures; the in-memory list is still correct.
+      }
+      return next
+    })
+    if (location.pathname === path) navigate('/workbench')
+  }
+
+  const tabs = [...PINNED, ...recent]
+
   return (
-    <nav
-      ref={scrollRef}
-      className="flex items-center h-9 bg-gray-900 border-b border-gray-800 px-2 gap-0 overflow-x-auto overflow-y-hidden scrollbar-hide"
-      style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-    >
-      {tabs.map(({ to, label }) => (
-        <NavLink
-          key={to}
-          to={to}
-          end={to === '/scanner'}
-          className={({ isActive }) =>
-            `px-3 py-1.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-              isActive
-                ? 'border-purple-500 text-purple-400'
-                : 'border-transparent text-gray-400 hover:text-gray-200'
-            }`
-          }
-        >
-          {label}
-        </NavLink>
-      ))}
-    </nav>
+    <div className="flex items-center bg-gray-900 border-b border-gray-800">
+      <nav
+        ref={scrollRef}
+        className="flex items-stretch h-9 px-2 gap-0 overflow-x-auto overflow-y-hidden scrollbar-hide flex-1"
+        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+        aria-label="Open workspaces"
+      >
+        {tabs.map((path) => {
+          const isActive = location.pathname === path
+          const isPinned = PINNED.includes(path)
+          return (
+            <div
+              key={path}
+              className={`group flex items-center border-b-2 shrink-0 ${
+                isActive ? 'border-purple-500 bg-gray-800/50' : 'border-transparent'
+              }`}
+            >
+              <button
+                className={`px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  isActive ? 'text-purple-300' : 'text-gray-400 hover:text-gray-200'
+                }`}
+                onClick={() => navigate(path)}
+              >
+                {LABELS[path] || path}
+              </button>
+              {!isPinned && (
+                <button
+                  className="mr-1 p-0.5 rounded text-gray-600 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-gray-700/50"
+                  onClick={() => close(path)}
+                  aria-label={`Close ${LABELS[path] || path}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          )
+        })}
+      </nav>
+      <button
+        className="px-2 py-1 text-[11px] text-gray-500 hover:text-gray-300 border-l border-gray-800"
+        onClick={() => navigate('/workbench')}
+        title="Open the workbench"
+      >
+        Workbench
+      </button>
+    </div>
   )
 }

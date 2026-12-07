@@ -13,6 +13,60 @@ from modules.scanner.base_check import CheckResult
 
 
 @pytest.mark.asyncio
+async def test_duplicate_finding_is_not_persisted_twice():
+    bus = EventBus()
+    sid = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(Session(id=sid, name=f"finding-dedupe-{sid}"))
+        await db.commit()
+
+    event = {
+        "session_id": str(sid),
+        "url": "https://target.test/search?q=1",
+        "method": "GET",
+    }
+    result = CheckResult(
+        triggered=True,
+        severity="high",
+        title="Reflected XSS",
+        description="q is reflected",
+        cwe="CWE-79",
+        param="q",
+    )
+    try:
+        await persist_results(bus, [result], event, "active_xss", source="active")
+        await persist_results(bus, [result], event, "active_xss", source="active")
+
+        async with AsyncSessionLocal() as db:
+            rows = (await db.execute(
+                Finding.__table__.select().where(Finding.session_id == sid)
+            )).all()
+            assert len(rows) == 1
+            assert rows[0].dedupe_key.startswith("active_xss|CWE-79|q|")
+
+        # A different parameter is a different finding and must still land.
+        other = CheckResult(
+            triggered=True,
+            severity="high",
+            title="Reflected XSS",
+            description="name is reflected",
+            cwe="CWE-79",
+            param="name",
+        )
+        await persist_results(bus, [other], event, "active_xss", source="active")
+        async with AsyncSessionLocal() as db:
+            count = len((await db.execute(
+                Finding.__table__.select().where(Finding.session_id == sid)
+            )).all())
+            assert count == 2
+    finally:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(Finding).where(Finding.session_id == sid))
+            await db.execute(delete(Session).where(Session.id == sid))
+            await db.commit()
+
+
+@pytest.mark.asyncio
 async def test_event_published_after_commit():
     bus = EventBus()
     seen: dict = {}

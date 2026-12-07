@@ -1,118 +1,124 @@
 {
-    "name":  "nyx-desktop",
-    "version":  "2.0.0",
-    "description":  "Nyx — Security Testing Suite",
+    "name": "nyx-desktop",
+    "version": "2.0.0",
+    "description": "Nyx — Security Testing Suite",
     "homepage": "https://github.com/Terminalkid09/Nyx",
-    "main":  "main.js",
-    "scripts":  {
-                    "start":  "electron .",
-                    "pack":  "electron-builder --dir",
-                    "dist":  "electron-builder",
-                    "dist:win":  "electron-builder --win",
-                    "dist:mac":  "electron-builder --mac",
-                    "dist:linux":  "electron-builder --linux",
-                    "build:collab":  "cd ../collaborator \u0026\u0026 go build -ldflags=\"-s -w\" -o ../dist/nyx-collaborator.exe .",
-                    "build:backend":  "cd .. \u0026\u0026 pyinstaller --noconfirm desktop/nyx-backend.spec \u0026\u0026 cd desktop \u0026\u0026 npm run build:collab"
-                },
-"build":  {
-                  "appId":  "com.nyx.desktop",
-                  "productName":  "Nyx",
-                  "directories":  {
-                                  "output":  "dist",
-                                  "buildResources":  "."
-                              },
-                  "asar":  true,
-                  "compression":  "maximum",
-                  "npmRebuild":  false,
-                  "files":  [
-                              "main.js",
-                              "preload.js",
-                              "browser.html",
-                              "browser-renderer.js",
-                              "browser-preload.js",
-                              "icon.*",
-                              "package.json",
-                              "node_modules/**/*",
-                              "!**/*.map",
-                              "!**/test/**",
-                              "!**/tests/**",
-                              "!**/.cache/**"
-                          ],
-                  "extraResources":  [
-                                         {
-                                             "from":  "../dist",
-                                             "to":  "backend",
-                                             "filter":  [
-                                                            "nyx-backend*",
-                                                            "nyx-collaborator*"
-                                                        ]
-                                         },
-                                         {
-                                             "from":  "../frontend/dist",
-                                             "to":  "frontend",
-                                             "filter":  [
-                                                            "**/*"
-                                                        ]
-                                         }
-                                     ],
-                  "win":  {
-                              "target":  [
-                                             "nsis",
-                                             "msi"
-                                         ],
-                              "icon":  "icon.ico",
-                              "requestedExecutionLevel":  "requireAdministrator"
-                          },
-                  "mac":  {
-                              "target":  [
-                                             "dmg"
-                                         ],
-                              "icon":  "icon.png",
-                              "category":  "public.app-category.developer-tools",
-                              "hardenedRuntime":  true,
-                              "gatekeeperAssess":  false
-                          },
-                  "linux":  {
-                                "target":  [
-                                               "AppImage",
-                                               "deb"
-                                           ],
-                                "icon":  "icon.png",
-                                "category":  "Development"
-                            },    "nsis": {
-      "oneClick": true,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": false,
-      "artifactName": "${productName}-Setup-${version}.${ext}",
-                           "installerIcon":  "icon.ico",
-                           "uninstallerIcon":  "icon.ico",
-                           "createDesktopShortcut":  true,
-                           "createStartMenuShortcut":  true,
-                           "deleteAppDataOnUninstall":  false,
-                           "runAfterFinish":  false,
-                           "differentialPackage":  true
-                       },
-                  "dmg":  {
-                              "title":  "Nyx ${version}",
-                              "icon":  "icon.png"
-                          },
-                  "publish":  [
-                                  {
-                                      "provider":  "github",
-                                      "owner":  "Terminalkid09",
-                                      "repo":  "nyx"
-                                  }
-                              ]
-              },  "author": {
-    "name": "Nyx Developer",
-    "email": "Terminalkid09@users.noreply.github.com"
-  },
-    "license":  "MIT",
-    "devDependencies":  {
-                            "electron":  "^43.1.1",
-                            "electron-builder":  "^26.15.3"
-                        },
-    "dependencies":  {
-                         "electron-updater":  "^6.8.9"
-                     }
+    "main": "main.js",
+    "scripts": {
+        "start": "electron .",
+        "pack": "electron-builder --dir",
+        "dist": "electron-builder",
+        "dist:win": "electron-builder --win",
+        "dist:mac": "electron-builder --mac",
+        "dist:linux": "electron-builder --linux",
+        "build:collab": "cd ../collaborator && go build -ldflags=\"-s -w\" -o ../dist/nyx-collaborator.exe .",
+        "build:backend": "cd .. && pyinstaller --noconfirm desktop/nyx-backend.spec && cd desktop && npm run build:collab",
+        "demo": "node demo/run-demo.mjs",
+        "demo:electron": "node demo/electron-smoke.mjs",
+        "demo:installed": "node demo/installed-smoke.mjs"
+    },
+    "build": {
+        "appId": "com.nyx.desktop",
+        "productName": "Nyx",
+        "directories": {
+            "output": "dist",
+            "buildResources": "."
+        },
+        "asar": true,
+        "compression": "maximum",
+        "npmRebuild": false,
+        "files": [
+            "main.js",
+            "preload.js",
+            "browser.html",
+            "browser-renderer.js",
+            "browser-preload.js",
+            "icon.*",
+            "package.json",
+            "node_modules/**/*",
+            "!**/*.map",
+            "!**/test/**",
+            "!**/tests/**",
+            "!**/.cache/**"
+        ],
+        "extraResources": [
+            {
+                "from": "../dist",
+                "to": "backend",
+                "filter": [
+                    "nyx-backend*",
+                    "nyx-collaborator*"
+                ]
+            },
+            {
+                "from": "../frontend/dist",
+                "to": "frontend",
+                "filter": [
+                    "**/*"
+                ]
+            }
+        ],
+        "win": {
+            "target": [
+                "nsis",
+                "msi"
+            ],
+            "icon": "icon.ico",
+            "requestedExecutionLevel": "requireAdministrator"
+        },
+        "mac": {
+            "target": [
+                "dmg"
+            ],
+            "icon": "icon.png",
+            "category": "public.app-category.developer-tools",
+            "hardenedRuntime": true,
+            "gatekeeperAssess": false
+        },
+        "linux": {
+            "target": [
+                "AppImage",
+                "deb"
+            ],
+            "icon": "icon.png",
+            "category": "Development"
+        },
+        "nsis": {
+            "oneClick": true,
+            "perMachine": false,
+            "allowToChangeInstallationDirectory": false,
+            "artifactName": "${productName}-Setup-${version}.${ext}",
+            "installerIcon": "icon.ico",
+            "uninstallerIcon": "icon.ico",
+            "createDesktopShortcut": true,
+            "createStartMenuShortcut": true,
+            "deleteAppDataOnUninstall": false,
+            "runAfterFinish": false,
+            "differentialPackage": true
+        },
+        "dmg": {
+            "title": "Nyx ${version}",
+            "icon": "icon.png"
+        },
+        "publish": [
+            {
+                "provider": "github",
+                "owner": "Terminalkid09",
+                "repo": "nyx"
+            }
+        ]
+    },
+    "author": {
+        "name": "Nyx Developer",
+        "email": "Terminalkid09@users.noreply.github.com"
+    },
+    "license": "MIT",
+    "devDependencies": {
+        "electron": "^43.1.1",
+        "electron-builder": "^26.15.3",
+        "playwright": "^1.65.2"
+    },
+    "dependencies": {
+        "electron-updater": "^6.8.9"
+    }
 }

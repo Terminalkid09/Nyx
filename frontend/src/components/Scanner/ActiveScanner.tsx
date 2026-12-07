@@ -1,6 +1,12 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
-import { apiClient } from '../../api/client'
+import {
+  cancelScanJob,
+  enqueueActiveScan,
+  fetchActiveScanJob,
+  fetchScanJob,
+  type ScanQueueJob,
+} from '../../api/endpoints/activeScanner'
 import { useProxyStore } from '../../store/useProxyStore'
 import { useSessionStore } from '../../store/useSessionStore'
 import { ProxyRequestPicker } from '../ProxyRequestPicker/ProxyRequestPicker'
@@ -39,6 +45,57 @@ export function ActiveScanner() {
   const [results, setResults] = useState<any[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [queueJob, setQueueJob] = useState<ScanQueueJob | null>(null)
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current)
+      pollRef.current = null
+    }
+  }, [])
+
+  const pollJob = useCallback((id: string) => {
+    stopPolling()
+    pollRef.current = setInterval(async () => {
+      try {
+        const job = await fetchScanJob(id)
+        setQueueJob(job)
+        if (['done', 'cancelled', 'failed'].includes(job.status)) {
+          stopPolling()
+          setLoading(false)
+          setResults(job.results || [])
+          if (job.error) setError(job.error)
+        }
+      } catch (err: any) {
+        stopPolling()
+        setLoading(false)
+        setError(err?.response?.data?.detail || err?.message || 'Could not read the scan queue')
+      }
+    }, 1000)
+  }, [stopPolling])
+
+  useEffect(() => {
+    let mounted = true
+    if (activeSessionId) {
+      fetchActiveScanJob(activeSessionId)
+        .then((job) => {
+          if (!mounted || !job) return
+          setQueueJob(job)
+          if (job.status === 'pending' || job.status === 'running') {
+            setLoading(true)
+            pollJob(job.id)
+          } else if (job.results?.length) {
+            setResults(job.results)
+          }
+        })
+        .catch(() => {})
+    }
+    return () => {
+      mounted = false
+      stopPolling()
+    }
+  }, [activeSessionId, pollJob, stopPolling])
 
   useEffect(() => {
     if (customUrl && !selectedReqId) {
@@ -114,7 +171,7 @@ export function ActiveScanner() {
 
     const params = extractParams(scanUrl)
     try {
-      const { data } = await apiClient.post('/api/active-scanner/run', {
+      const job = await enqueueActiveScan({
         base_request: {
           method: scanMethod,
           url: scanUrl,
@@ -129,14 +186,27 @@ export function ActiveScanner() {
         depth,
         // Without the session id the scan bypasses the session's scope rules
         // and the findings land in the default session.
-        session_id: activeSessionId,
+        session_id: navState.request_session_id || activeSessionId,
         request_id: scanRequestId,
       })
-      setResults(data.results || [])
+      setQueueJob(job)
+      setLoading(true)
+      pollJob(job.id)
     } catch (err: any) {
       setError(err.response?.data?.detail || err.message)
-    } finally {
       setLoading(false)
+    }
+  }
+
+  const cancelScan = async () => {
+    if (!queueJob) return
+    try {
+      const job = await cancelScanJob(queueJob.id)
+      setQueueJob(job)
+      stopPolling()
+      setLoading(false)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
     }
   }
 
@@ -233,13 +303,44 @@ export function ActiveScanner() {
           </select>
         </div>
 
-        <button
-          className="bg-purple-600 hover:bg-purple-700 px-3 py-1 rounded text-xs font-medium disabled:opacity-50"
-          onClick={runScan}
-          disabled={loading || !selectedReqId || selectedChecks.length === 0}
-        >
-          {loading ? 'Scanning...' : 'Run Active Scan'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            className="bg-purple-600 hover:bg-purple-700 px-3 py-1 rounded text-xs font-medium disabled:opacity-50"
+            onClick={runScan}
+            disabled={
+              loading ||
+              selectedChecks.length === 0 ||
+              (useCustomUrl ? !customUrl : !selectedReqId)
+            }
+          >
+            {loading ? 'Scanning...' : 'Queue Active Scan'}
+          </button>
+          {loading && queueJob && (
+            <button
+              className="px-2 py-1 rounded text-xs border border-red-700/50 text-red-300 hover:bg-red-900/20"
+              onClick={cancelScan}
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+
+        {queueJob && (queueJob.status === 'pending' || queueJob.status === 'running') && (
+          <div className="space-y-1" role="status" aria-live="polite">
+            <div className="flex items-center justify-between text-[11px] text-gray-400">
+              <span>
+                Scan queue · {queueJob.status} · {queueJob.completed_tasks}/{queueJob.total_tasks} checks
+              </span>
+              <span>{queueJob.progress}%</span>
+            </div>
+            <div className="h-1.5 bg-gray-800 rounded overflow-hidden">
+              <div
+                className="h-full bg-purple-500 transition-all"
+                style={{ width: `${Math.max(2, queueJob.progress)}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {error && <div className="text-red-400 text-xs">{error}</div>}
 
@@ -251,7 +352,19 @@ export function ActiveScanner() {
           <div className="space-y-2">
             {results.map((r, i) => (
               <div key={i} className="bg-gray-900 border border-gray-800 rounded p-3">
-                <div className="text-xs font-bold text-orange-400">{r.title}</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-orange-400">{r.title}</span>
+                  {r.severity && (
+                    <span className="text-[10px] uppercase text-amber-300">{r.severity}</span>
+                  )}
+                  {r.cwe && <span className="text-[10px] font-mono text-gray-500">{r.cwe}</span>}
+                  {r.cvss_score != null && (
+                    <span className="text-[10px] font-mono text-gray-500">CVSS {r.cvss_score}</span>
+                  )}
+                  {r.param && (
+                    <span className="text-[10px] font-mono text-purple-400">param: {r.param}</span>
+                  )}
+                </div>
                 <div className="text-xs text-gray-400 mt-1">{r.description}</div>
                 {r.evidence && (
                   <pre className="text-xs text-gray-500 mt-1 bg-gray-950 p-2 rounded">{r.evidence}</pre>

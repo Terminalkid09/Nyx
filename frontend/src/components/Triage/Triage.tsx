@@ -187,15 +187,15 @@ export function Triage() {
                     {TRIAGE_STATUS_LABELS[g.triage_status]}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
-                    <button onClick={() => navigate('/repeater', { state: requestState(g) })}
+                    <button onClick={() => navigate('/workbench?tool=repeater', { state: requestState(g) })}
                       className="p-1.5 rounded text-blue-400 hover:text-blue-300 hover:bg-blue-900/30 transition-colors" title="Send to Repeater">
                       <Repeat size={14} />
                     </button>
-                    <button onClick={() => navigate('/scanner/active', { state: requestState(g) })}
+                    <button onClick={() => navigate('/workbench?tool=scanner', { state: requestState(g) })}
                       className="p-1.5 rounded text-amber-400 hover:text-amber-300 hover:bg-amber-900/30 transition-colors" title="Send to Scanner">
                       <Zap size={14} />
                     </button>
-                    <button onClick={() => navigate('/fuzzer', { state: requestState(g) })}
+                    <button onClick={() => navigate('/workbench?tool=intruder', { state: requestState(g) })}
                       className="p-1.5 rounded text-purple-400 hover:text-purple-300 hover:bg-purple-900/30 transition-colors" title="Send to Fuzzer">
                       <Bug size={14} />
                     </button>

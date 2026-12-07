@@ -15,9 +15,11 @@ Nyx is a local-first web security testing platform.
 1. Browser/client uses Nyx proxy (`PROXY_HOST:PROXY_PORT`, default `0.0.0.0:8080`; **set `PROXY_HOST=127.0.0.1` to bind loopback**; README historically said 127.0.0.1 but code defaults to `0.0.0.0`).
 2. `core.proxy.engine` forwards traffic, emits events, stores requests/responses in `nyx.db`, applies match-replace/interceptor/session-handling/stealth, and captures WebSockets.
 3. Passive scanner analyzes captured traffic without sending probes (`modules.scanner.passive`).
-4. Active scanner sends probes through scope/RoE/stealth gates (`modules.scanner.active.scanner.run_checks`), registers checks via `pkgutil.iter_modules`, runs concurrently with semaphore, applies per-check timeout, dedupes, maps CVSS, persists findings.
-5. Events flow over EventBus to persistence, WebSocket manager, recommender, live audit, automation, auto-report.
-6. API persists sessions/projects/findings/requests; scanner results stored as findings; `GET /api/findings`, `GET /api/scanner`, `GET /api/findings/passive/stats`.
+4. Manual tools use the shared HTTP executor (`core.http.executor.HttpExecutor`): `httpx` by default, optional `curl_cffi` for browser TLS impersonation. It normalizes redirects, cookies, timing, TLS metadata, raw HTTP and error kinds. Workbench, Repeater and record replay call it; every result is saved through `core.workbench.records.save_execution` with `source` and `parent_id`. Release builds install `curl_cffi` through `backend/requirements-stealth.txt`; `install_deps.py` includes it unless `--without-stealth` is passed, and the PyInstaller spec collects its lazy `_wrapper` module explicitly.
+5. Active scans are serialized by a persistent queue (`modules.scanner.queue.ScanQueue`): jobs survive a restart as `pending`, expose progress per check, support cancellation and store at most 200 results per job. `POST /api/active-scanner/queue` enqueues; the synchronous `/run` route remains for integrations.
+6. Active scanner sends probes through scope/RoE/stealth gates (`modules.scanner.active.scanner.run_checks`), registers checks via `pkgutil.iter_modules`, runs concurrently with semaphore, applies per-check timeout, dedupes, maps CVSS, persists findings. Findings carry a persisted `dedupe_key` (module, CWE/title, parameter, URL) so the same issue is not inserted twice across scans.
+7. Events flow over EventBus to persistence, WebSocket manager, recommender, live audit, automation, auto-report.
+8. API persists sessions/projects/findings/requests; scanner results stored as findings; `GET /api/findings`, `GET /api/scanner`, `GET /api/findings/passive/stats`. The workbench API is `/api/workbench` (history, record detail, execute, replay, HAR and sitemap). The legacy `/api/requests` router was removed; no compatibility shim remains.
 
 ## Scope and authorization
 
@@ -25,7 +27,7 @@ Two hard gates before traffic generation:
 
 - **Engagement scope**: session scope rules; unsafe probes fail closed on missing/invalid session (`core.authorization.authorize(require_session=True)`, `core.scope`).
 - **Rules of Engagement (RoE)**: allowed targets, time window, max RPS, no-destructive flags (`core.roe`, `api.routes.roe`). RoE pacing applies per probe.
-- **Stealth**: per-host pacing + jitter, browser headers, backoff (`core.stealth`); Repeater/proxy do not rewrite operator requests.
+- **Stealth**: per-host pacing + jitter, browser headers, backoff (`core.stealth`); Repeater and workbench requests opt in explicitly, Intruder defaults to stealth headers/pacing but exposes a per-attack toggle, and proxy capture never rewrites operator traffic. Browser profiles keep `User-Agent` and `Sec-CH-UA*` client hints consistent; Firefox profiles intentionally send no hints. `POST /api/stealth/preview` shows exactly what the profile would add, and the Settings panel renders it. `curl_cffi` impersonation is installed by default in release builds (`backend/requirements-stealth.txt`).
 
 ## API security
 
@@ -47,9 +49,14 @@ Desktop packaged mode sets `API_REQUIRE_SESSION_TOKEN=1`.
 - **Pipeline**: crawl → content discovery → param extraction → fuzz → active scan (`modules.pipeline.orchestrator`).
 - **Crawler**: Playwright Chromium → system Edge/Chrome → BFS fallback; scope/RoE on every page; forms/sitemap/robots/login macros; `PLAYWRIGHT_BROWSERS_PATH`.
 - **Content discovery**: concurrent wordlist probing, soft-404 filtering, recursion, sensitive files.
-- **Fuzzer**: Sniper/Battering Ram/Cluster Bomb, wordlists, extractors, matchers, stealth.
+- **Fuzzer**: Sniper/Battering Ram/Cluster Bomb, wordlists, extractors, matchers, stealth, durable resume after a restart (completed payloads are skipped).
 - **MITM**: regular/transparent proxies; ARP/DHCP/NDP/DNS spoofing; WiFi AP; CA portal; QUIC blocking; WinDivert on Windows; network capture; PCAP export; gRPC native module optional.
 
 ## Persistence
 
-SQLite `nyx.db` default; PostgreSQL via `DATABASE_URL=postgresql+asyncpg://...`. Alembic migrations. `NYX_HOME` for packaged app. WAL + `busy_timeout=5000`. Optional SQLCipher `NYX_SQLCIPHER_KEY`. Full generated inventory in [MODULES.md](MODULES.md).
+SQLite `nyx.db` default; PostgreSQL via `DATABASE_URL=postgresql+asyncpg://...`. Alembic migrations. `NYX_HOME` for packaged app. WAL + `busy_timeout=5000`. Optional SQLCipher `NYX_SQLCIPHER_KEY`. `Request` is the shared traffic record for proxy and manual tools: `source`, optional soft `parent_id`, raw request/response, timing, redirect chain, `set_cookie`, TLS ALPN/SNI and per-job Intruder options. `Finding.dedupe_key` is indexed with the session for cross-scan deduplication. The history table is virtualized (`@tanstack/react-virtual`) and pages 100/250/500 rows at a time, so 100k+ row sessions do not create 100k DOM nodes. Full generated inventory in [MODULES.md](MODULES.md).
+
+## Packaging and demos
+
+- `desktop/nyx-backend.spec` collects `curl_cffi` submodules and native libraries; the Docker image installs `requirements-stealth.txt`; CI verifies `import curl_cffi` before PyInstaller.
+- `desktop/demo/run-demo.mjs` builds and serves the frontend, then `workbench-demo.mjs` mocks the API at the network layer and captures `workbench-history.png`, `workbench-repeater.png` and `settings-stealth-preview.png`. The release workflow runs it on every `v*` tag and attaches the screenshots to the GitHub release.

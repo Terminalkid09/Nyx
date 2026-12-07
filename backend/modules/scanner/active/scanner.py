@@ -2,6 +2,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlparse
 from core.config import settings
 from core.events.bus import EventBus
@@ -89,6 +90,8 @@ class ActiveScanner:
         checks_filter: list[str] | None = None,
         depth: str | None = None,
         deadline_seconds: float | None = None,
+        progress_callback: Callable[[int, int], Awaitable[None]] | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> list[dict]:
         """Run the selected checks against one request.
 
@@ -187,6 +190,8 @@ class ActiveScanner:
 
         async def run_one(check):
             nonlocal budget_reported
+            if cancel_event is not None and cancel_event.is_set():
+                return check, None
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
                 if self.event_bus and not budget_reported:
@@ -199,6 +204,8 @@ class ActiveScanner:
                 return check, None
 
             async with semaphore:
+                if cancel_event is not None and cancel_event.is_set():
+                    return check, None
                 # Re-check authorization for every check: a long scan can run
                 # past its RoE window, and a profile can be deactivated while
                 # the scan is in flight. The initial gate alone is not enough.
@@ -269,7 +276,17 @@ class ActiveScanner:
         finally:
             reset_payload_budget(token)
 
+        total_checks = max(1, len(checks_to_run))
+        completed_checks = 0
         for check, results in completed:
+            completed_checks += 1
+            if progress_callback is not None:
+                try:
+                    await progress_callback(completed_checks, total_checks)
+                except Exception:
+                    logger.debug("Scan progress callback failed", exc_info=True)
+            if cancel_event is not None and cancel_event.is_set():
+                break
             if not results:
                 continue
 
@@ -303,6 +320,7 @@ class ActiveScanner:
                     "evidence": r.evidence,
                     "remediation": r.remediation,
                     "cwe": r.cwe,
+                    "param": r.param,
                     "cvss_score": getattr(r, "cvss_score", None),
                     "cvss_vector": getattr(r, "cvss_vector", None),
                 })

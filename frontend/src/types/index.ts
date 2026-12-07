@@ -6,9 +6,16 @@ export interface NyxRequest {
   url: string
   host: string
   path: string
+  query?: string | null
+  scheme?: string | null
+  port?: number | null
+  source?: string
+  parent_id?: string | null
   http_version: string
+  response_http_version?: string | null
   request_headers: Record<string, string>
   request_body: string | null
+  raw_request?: string | null
   response_status: number | null
   response_reason: string | null
   response_headers: Record<string, string> | null
@@ -16,6 +23,12 @@ export interface NyxRequest {
   response_content_type: string | null
   response_size_bytes: number | null
   response_time_ms: number | null
+  raw_response?: string | null
+  redirect_chain?: { url: string; status: number | null; location: string | null }[] | null
+  set_cookie?: string[] | null
+  timing?: Record<string, unknown> | null
+  proxy_used?: string | null
+  tls_alpn?: string | null
   is_flagged: boolean
   tags: string[]
   api_type: 'rest' | 'graphql' | 'grpc' | null

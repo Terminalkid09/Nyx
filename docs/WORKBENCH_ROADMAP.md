@@ -1,6 +1,6 @@
 # Nyx Unified Workbench — Roadmap
 
-> Status: proposal, 2026-12-07.
+> Status: W0–W7 first + second pass implemented, 2026-12-07; deeper roadmap items remain proposals.
 > Core branch: `feat/burp-style` (from `origin/dev-web`).
 > Parallel branches: `feat/ui-ux`, `feat/packaging`, `feat/docs`.
 > "Burp-style" is internal shorthand for the interaction model — one workbench, one history, send-to everywhere. We do **not** clone Burp's UI, branding or feature list.
@@ -29,7 +29,7 @@ The goal is to make Nyx feel like **one workbench**:
 7. **Keep Nyx's edge.** MITM, network packets, OAST and compliance are reasons to use Nyx. The workbench must surface them, not hide them behind a generic proxy UI.
 8. **Benchmark, then improve.** We study the interaction model of mature tools, then remove their friction. We do not copy their layout or terminology.
 
-## 3. Current state
+## 3. Baseline (before the workbench slice)
 
 | Area | What exists | Main gap |
 |---|---|---|
@@ -45,6 +45,19 @@ The goal is to make Nyx feel like **one workbench**:
 | Data | SQLite/PostgreSQL, requests, findings, sessions, projects, backup/export, retention | Retention FK bug (#5); no pagination/virtualization budget for 100k+ rows; Postgres test gap |
 | Desktop | Electron 43, PyInstaller backend, electron-builder, NSIS/MSI, auto-update, Go collaborator | Unsigned macOS builds; no Playwright browser shipped; Npcap not bundled/checked; installer/UAC path not exercised in CI |
 | Docs | README, REFERENCE, ARCHITECTURE, PACKAGING, security/test docs | No contributor guide/CLA; no ADRs; roadmap and workbench behavior undocumented |
+
+### 3.1 Delivered foundation (2026-12-07)
+
+| Area | What is now in the tree | Next depth |
+|---|---|---|
+| Shared core | `HttpExecutor` (httpx default, bundled `curl_cffi`), unified `Request` record with `source`/`parent_id`/raw/timing/TLS, `/api/workbench` history/execute/replay/HAR/sitemap, Alembic migrations, virtualized paged history | Raw-bytes request mode, explicit ALPN/client-cert UI, measured 100k-row query benchmark |
+| Shell | One workbench route with internal tools, consolidated sidebar, pinned/recent workspace tabs, `Ctrl/Cmd+K` command palette | Persisted tab layout, full keyboard-only audit |
+| History / Proxy | Source/method/status/search filters, request/response/raw detail, replay, send to Repeater/Scanner/Browser, virtualized 100/250/500-row pages, live proxy records in the same timeline | Multi-select/bulk actions, saved filters, MIME/host facets, packet-view cross-links |
+| Repeater | Per-tab HTTP version/redirect/TLS/cookie/timeout/proxy/impersonation, pause, response diff, duplicate, Content-Length repair, save `.http`, copy as curl, OAST insertion, send-to | Raw/parsed editor sync, named saved requests |
+| Intruder | Per-attack transport/pacing options, pause/resume, durable resume across restart, stop-on-match, stealth toggle, OAST insertion, replay and CSV/JSON export | Per-position payload file UI, detection regression suite |
+| Scanner | Scan-from-history and scan-from-URL handoff, persistent single-worker queue, per-check progress/cancel, cross-scan finding dedupe, parameter/CWE/CVSS metadata | Re-scan/triage actions from the queue, per-job result paging |
+| Browser | Docked `<webview>` on the standalone browser partition, up to 8 tabs, per-tab navigation, DOM/screenshot capture, "show in Proxy", hardened guest | Per-site scope badge, live capture toggle inside the panel, request/response link in history |
+| Stealth | `curl_cffi` bundled in release builds; per-request opt-in in Repeater; Intruder toggle; consistent UA + UA-CH browser profiles; preview endpoint and Settings preview; pacing/backoff shared with `core.stealth` | JA3/JA4 profile matrix, HTTP/2 settings parity, automated fingerprint regression suite |
 
 ## 4. Target model
 
@@ -412,6 +425,17 @@ Optional: split `feat/stealth` from `feat/burp-style` after W0 if the fingerprin
 6. Merge order: W0 foundation → W1 shell → W2 history → W3 Repeater → W4 Intruder → W5 Scanner → W6 browser → W7 stealth. W8/W10/W11 can merge independently if they do not touch the same files.
 7. Do not push directly to `dev-web`. Open PRs from the feature branches; keep `main`/`dev-web` green.
 8. The UI branch lands the shell/navigation first; the core branch then builds workbench pages on those primitives. If the order flips, the core PR must not duplicate the shell.
+
+### Second pass (2026-12-07)
+
+The first workbench slice was extended in place with the gaps that blocked real
+use: browser tabs/DOM/screenshot/show-in-Proxy, OAST in Repeater and Intruder,
+durable Intruder resume, a persistent Scanner queue with progress/cancel and
+finding dedupe, virtualized history, consistent UA-CH profiles with a preview
+API, `curl_cffi` in the packaged backend/Docker/CI, and a Playwright demo whose
+screenshots are attached to every release tag. Legacy routes and the
+`/api/requests` router were removed rather than kept as shims; HAR and sitemap
+exports now live under `/api/workbench`.
 
 ### Current branch state
 

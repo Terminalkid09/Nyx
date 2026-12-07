@@ -116,6 +116,18 @@ async def lifespan(app: FastAPI):
     app.state.event_bus = event_bus
     app.state.proxy_engine = proxy_engine
 
+    # Intruder jobs survive a restart as paused rows; the UI can resume them
+    # from the persisted template, positions and options.
+    from modules.fuzzer.service import FuzzerService
+    fuzzer_service = FuzzerService(event_bus, wordlists_dir=Path(__file__).parent / "wordlists")
+    app.state.fuzzer_service = fuzzer_service
+    try:
+        recovered = await fuzzer_service.recover_jobs()
+        if recovered:
+            logger.info("Recovered %d interrupted Intruder job(s) as paused", recovered)
+    except Exception as e:
+        logger.error("Intruder job recovery failed: %s", e)
+
     from modules.interceptor.engine import InterceptorEngine
     from modules.session_handling.engine import SessionHandlingEngine
     from modules.automation.engine import AutoScanEngine
@@ -144,6 +156,20 @@ async def lifespan(app: FastAPI):
     init_passive_scanner(passive_scanner)
     active_scanner = ActiveScanner(event_bus)
     app.state.active_scanner = active_scanner
+
+    # One sequential queue owns active scans. Pending work survives a backend
+    # restart; per-finding dedupe is enforced when results are persisted.
+    from modules.scanner.queue import ScanQueue
+    scan_queue = ScanQueue(active_scanner)
+    app.state.scan_queue = scan_queue
+    try:
+        recovered_scans = await scan_queue.recover()
+        await scan_queue.start()
+        if recovered_scans:
+            logger.info("Recovered %d interrupted scan job(s)", recovered_scans)
+    except Exception as e:
+        logger.error("Active scan queue startup failed: %s", e)
+
     from api.routes.auth_scan import init_auth_scanner
 
     api_inspector = ApiInspector(event_bus)
@@ -326,6 +352,10 @@ async def lifespan(app: FastAPI):
     # whole backend lifetime, not just until "Stop" is pressed.
     from api.routes.mitm import shutdown_mitm
     await shutdown_mitm()
+    try:
+        await scan_queue.stop()
+    except Exception as e:
+        logger.warning("Active scan queue shutdown failed: %s", e)
     proxy_engine.stop()
     # Dispose the SQLAlchemy async engine pool — without this, repeated
     # restarts accumulate file descriptors until the OS runs out.
@@ -557,7 +587,7 @@ async def traffic_websocket(ws: WebSocket):
 
 
 from api.routes.sessions import router as sessions_router
-from api.routes.requests import router as requests_router
+from api.routes.workbench import router as workbench_router
 from api.routes.repeater import router as repeater_router, service as repeater_service
 from api.routes.scanner import router as scanner_router
 from api.routes.decoder import router as decoder_router
@@ -621,7 +651,7 @@ else:
     FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
 
 app.include_router(sessions_router)
-app.include_router(requests_router)
+app.include_router(workbench_router)
 app.include_router(repeater_router)
 app.include_router(scanner_router)
 app.include_router(decoder_router)

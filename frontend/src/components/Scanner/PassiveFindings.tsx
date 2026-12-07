@@ -114,7 +114,7 @@ export function PassiveFindings() {
         headers: req.request_headers,
         body: req.request_body,
       })
-      navigate('/repeater')
+      navigate('/workbench?tool=repeater')
     } catch {
       // silently fail
     }
@@ -267,7 +267,7 @@ export function PassiveFindings() {
                             if (req) {
                               const body = req.request_body ? `\r\n${req.request_body}` : ''
                               setFuzzerTarget(req.id, `${req.method || 'GET'} ${req.path || f.url} HTTP/1.1\r\nHost: ${req.host || 'localhost'}\r\n${body}`)
-                              navigate('/fuzzer')
+                              navigate('/workbench?tool=intruder')
                             }
                           }}
                         >

@@ -44,6 +44,9 @@ jobs:
           python backend/scripts/install_deps.py --no-dev
           pip install pyinstaller
 
+      - name: Verify optional stealth backend
+        run: python -c "import curl_cffi; print('curl_cffi', curl_cffi.__version__)"
+
       - name: Build backend binary (PyInstaller)
         working-directory: .
         run: pyinstaller --noconfirm desktop/nyx-backend.spec
@@ -160,6 +163,57 @@ jobs:
             ${{ matrix.asset_pattern }}
           # Re-running the release (re-tag) must REPLACE assets, not pile up
           # duplicates -- GitHub renames on same-name conflict otherwise.
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  demo:
+    # Every release tag gets fresh workbench screenshots for the release page
+    # and the README. The demo mocks the API at the network layer, so it does
+    # not need a backend, a database or a live target, and produces the same
+    # screenshots on every run.
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install demo dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Install Chromium for Playwright
+        working-directory: desktop
+        run: npx playwright install --with-deps chromium
+
+      - name: Capture workbench screenshots
+        working-directory: desktop
+        env:
+          NYX_DEMO_SKIP_BUILD: '1'
+        run: npm run demo
+
+      - name: Upload demo screenshots as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-demo-screenshots
+          path: desktop/demo/screenshots/*.png
+          retention-days: 14
+
+      - name: Attach screenshots to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktop/demo/screenshots/*.png
           overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

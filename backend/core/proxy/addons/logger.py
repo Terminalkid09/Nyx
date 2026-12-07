@@ -2,6 +2,8 @@ import time
 import uuid
 import logging
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
 from mitmproxy import http
 
 from core.config import settings
@@ -134,6 +136,7 @@ class LoggerAddon:
             body = body[:self.max_body_size]
             truncated = True
 
+        parsed = urlsplit(flow.request.pretty_url)
         event = {
             "type": "request.captured",
             "request_id": request_id,
@@ -141,10 +144,15 @@ class LoggerAddon:
             "method": flow.request.method,
             "url": flow.request.pretty_url,
             "host": flow.request.pretty_host,
-            "path": flow.request.path,
+            "path": parsed.path or "/",
+            "query": parsed.query or None,
+            "scheme": flow.request.scheme,
+            "port": flow.request.port,
+            "http_version": flow.request.http_version,
             "request_headers": _redact_headers(dict(flow.request.headers)),
             "request_body": body,
             "is_body_truncated": truncated,
+            **_tls_metadata(flow),
         }
         self.engine.emit_event(event)
 
@@ -179,6 +187,7 @@ class LoggerAddon:
             body = body[:self.max_body_size]
             truncated = True
 
+        parsed = urlsplit(flow.request.pretty_url)
         event = {
             "type": "response.received",
             "request_id": request_id,
@@ -191,18 +200,37 @@ class LoggerAddon:
             "size_bytes": len(flow.response.content),
             "response_time_ms": elapsed_ms,
             "is_body_truncated": truncated,
+            "http_version": flow.response.http_version,
             "method": flow.request.method,
             "url": flow.request.pretty_url,
             "host": flow.request.pretty_host,
-            "path": flow.request.path,
+            "path": parsed.path or "/",
+            "query": parsed.query or None,
+            "scheme": flow.request.scheme,
+            "port": flow.request.port,
             "request_headers": _redact_headers(dict(flow.request.headers)),
             "request_body": safe_decode(
                 flow.request.content,
                 flow.request.headers.get("content-type", ""),
             ),
+            **_tls_metadata(flow),
         }
         self.engine.emit_event(event)
 
     def error(self, flow: http.HTTPFlow):
         """A flow that ends without a response must not leak a start-time key."""
         self._request_start_times.pop(id(flow), None)
+
+
+def _tls_metadata(flow: http.HTTPFlow) -> dict:
+    """TLS fields the proxy already knows; missing on plain HTTP or when the
+    connection object is absent in a test double."""
+    conn = getattr(flow, "client_conn", None)
+    if conn is None:
+        return {}
+    return {
+        "tls_version": getattr(conn, "tls_version", None),
+        "tls_cipher": getattr(conn, "cipher", None),
+        "tls_sni": getattr(conn, "sni", None),
+        "tls_alpn": getattr(conn, "alpn", None),
+    }

@@ -1,4 +1,4 @@
-"""Tests for GET /api/requests/sitemap aggregation.
+"""Tests for GET /api/workbench/sitemap aggregation.
 
 The endpoint is called directly with a real AsyncSession (the same hermetic
 SQLite database the API tests use), so the SQL grouping and the Python
@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from api.routes.requests import get_sitemap
+from api.routes.workbench import get_sitemap
 from core.storage.database import AsyncSessionLocal
 from core.storage.models import Request, Session
 

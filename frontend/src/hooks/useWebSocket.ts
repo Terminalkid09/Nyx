@@ -49,7 +49,7 @@ export function useWebSocket() {
     let historyLoaded = false
     const loadHistory = async () => {
       try {
-        const { data } = await apiClient.get('/api/requests', {
+        const { data } = await apiClient.get('/api/workbench/history', {
           params: { session_id: activeSessionId, per_page: 500 }
         })
         if (mounted) {
@@ -81,6 +81,7 @@ export function useWebSocket() {
         addRequest({
           ...e,
           id: e.request_id,
+          source: 'proxy',
           http_version: e.http_version || 'HTTP/1.1',
           timestamp: e.timestamp || new Date().toISOString(),
           is_flagged: false,

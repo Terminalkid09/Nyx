@@ -30,8 +30,60 @@ All notable, user-visible changes to Nyx. Format follows
   instead of marking the job failed. `PLAYWRIGHT_BROWSERS_PATH` can point at a
   bundled browser directory.
 
+### Added
+
+- A unified workbench history now stores proxy, Repeater, Intruder, Scanner and
+  browser traffic as the same record type, with source, parent record, raw
+  HTTP, timing, redirect chain and TLS details. Repeater and Intruder results
+  can be replayed or sent to another tool without rebuilding the request.
+- Repeater supports per-tab HTTP/1.1–HTTP/2 selection, redirect policy, cookie
+  jar, proxy override, timeout, client certificates and TLS impersonation, plus
+  response diff against the previous send, tab duplication, `Content-Length`
+  repair, `.http` export and copy as curl.
+- Intruder attacks accept per-job transport and pacing options, pause/resume and
+  early stop on a grep match; results can be replayed in Repeater or exported as
+  CSV/JSON.
+- The shell has a single workbench navigation, pinned/recent workspace tabs and
+  a `Ctrl/Cmd+K` command palette for routes and workbench tools.
+- The desktop browser is available as a docked, proxy-aware `<webview>` that
+  shares the standalone browser partition and applies the current capture and
+  TLS-MITM state.
+- Optional stealth transport through `curl_cffi` with browser TLS impersonation,
+  installable from `backend/requirements-stealth.txt`. Release builds now include
+  it by default (`install_deps.py`, PyInstaller, Docker, release CI).
+- The docked browser now keeps up to 8 tabs with independent URL/loading state,
+  captures the page DOM and a screenshot, and sends the current URL to
+  Workbench history with the `Browser` source.
+- Repeater and Intruder embed the OAST collaborator panel: generate a token,
+  copy an HTTP/DNS/SSRF/JNDI payload, insert it at the cursor, and watch
+  interactions without leaving the tool.
+- Intruder attacks resume after a backend restart. Completed payloads are
+  skipped, the DB cursor is rebuilt when the in-memory event is gone, and jobs
+  left `running` at boot return to `paused`.
+- Active scans now go through a persistent queue with per-check progress,
+  cancellation, restart recovery and bounded stored results. Findings are
+  deduplicated by module/CWE/parameter/URL across scans.
+- Workbench history is virtualized and supports 100/250/500 rows per page, so a
+  100k-row session renders only the visible window.
+- Stealth profiles now send `Sec-CH-UA`, `Sec-CH-UA-Mobile` and
+  `Sec-CH-UA-Platform` consistent with the chosen Chromium UA (Firefox profiles
+  send none). `POST /api/stealth/preview` and a Settings preview button show the
+  exact headers the profile adds without touching explicit operator headers.
+- The release workflow captures Playwright screenshots of history, Repeater and
+  the stealth preview on every `v*` tag and attaches them to the release.
+
 ### Changed
 
+- `Request` records gained additive fields for query/scheme/port, source and
+  parent link, raw HTTP, timing, redirect chain, cookies and TLS metadata;
+  migrations run automatically on existing SQLite databases.
+- Legacy cleanup: the `/api/requests` router and the standalone `/proxy`,
+  `/repeater`, `/fuzzer` and `/scanner/active` frontend routes are gone. HAR and
+  sitemap export live under `/api/workbench`, and every in-app link points at
+  `/workbench?tool=...`.
+- `backend/scripts/install_deps.py` installs `curl_cffi` by default; pass
+  `--without-stealth` for a minimal httpx-only install. The PyInstaller spec,
+  Docker image and release CI all carry the optional backend.
 - CI now runs on **every branch** (`push.branches=['**']`) and on pull
   requests to any target branch, so a PR can't skip the full backend/frontend/
   desktop gates just because the base is `dev-web`, `dev-network`, a feature

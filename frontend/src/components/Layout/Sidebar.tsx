@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { NavLink } from 'react-router-dom'
-import { LayoutDashboard, Shield, Repeat, Search, Zap, Replace, PauseCircle, GitCompare, FileSearch, Key, Globe, Users, FolderOpen, Play, Activity, Compass, Radio, BookOpen, Search as SearchIcon, Monitor, Wifi, ChevronDown, Bug, Settings2, AlertTriangle, FileText, Webhook, Lightbulb, Network as NetworkIcon, ScrollText, GitBranch, BadgeCheck, FileInput } from 'lucide-react'
+import { LayoutDashboard, Shield, Search, Replace, PauseCircle, GitCompare, FileSearch, Key, Globe, Users, FolderOpen, Play, Activity, Compass, Radio, BookOpen, Search as SearchIcon, Monitor, Wifi, ChevronDown, Bug, Settings2, AlertTriangle, FileText, Webhook, Lightbulb, Network as NetworkIcon, ScrollText, GitBranch, BadgeCheck, FileInput } from 'lucide-react'
 import { apiClient } from '../../api/client'
 import { SessionSwitcher } from './SessionSwitcher'
 
@@ -9,6 +9,7 @@ const navGroups = [
     name: 'GENERAL',
     items: [
       { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, badgeKey: null },
+      { to: '/workbench', label: 'Workbench', icon: Monitor, badgeKey: null },
       { to: '/recommendations', label: 'Recommendations', icon: Lightbulb, badgeKey: 'recommendations' },
       { to: '/projects', label: 'Projects', icon: FolderOpen, badgeKey: null },
       { to: '/organizer', label: 'Organizer', icon: BookOpen, badgeKey: null },
@@ -17,12 +18,10 @@ const navGroups = [
   {
     name: 'TRAFFIC',
     items: [
-      { to: '/proxy', label: 'Proxy', icon: Shield, badgeKey: null },
       { to: '/sitemap', label: 'Site Map', icon: Globe, badgeKey: null },
       { to: '/network', label: 'Network', icon: NetworkIcon, badgeKey: null },
       { to: '/mitm', label: 'MITM', icon: Wifi, badgeKey: null },
       { to: '/interceptor', label: 'Interceptor', icon: PauseCircle, badgeKey: null },
-      { to: '/repeater', label: 'Repeater', icon: Repeat, badgeKey: null },
       { to: '/match-replace', label: 'M&R Rules', icon: Replace, badgeKey: null },
       { to: '/websocket', label: 'WebSockets', icon: Globe, badgeKey: null },
     ]
@@ -30,8 +29,7 @@ const navGroups = [
   {
     name: 'SCANNING & AUTOMATION',
     items: [
-      { to: '/scanner', label: 'Scanner', icon: Search, badgeKey: null },
-      { to: '/fuzzer', label: 'Fuzzer', icon: Zap, badgeKey: null },
+      { to: '/scanner', label: 'Findings', icon: Search, badgeKey: null },
       { to: '/content-discovery', label: 'Discovery', icon: Compass, badgeKey: null },
       { to: '/automation', label: 'AutoScan & Alerts', icon: Activity, badgeKey: null },
       { to: '/live-audit', label: 'Live Audit', icon: Radio, badgeKey: null },

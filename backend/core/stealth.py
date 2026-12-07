@@ -32,14 +32,66 @@ from core.version import VERSION
 
 # Header order is not significant to the target, but a pool of current browser
 # strings is: one fixed UA across an engagement is a single rule to block.
-USER_AGENTS: tuple[str, ...] = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+#
+# A User-Agent without matching User-Agent Client Hints is itself a fingerprint:
+# Chromium always sends Sec-CH-UA* over HTTPS, so the strings, platform and
+# mobile flag below must stay in sync with the UA. Firefox does not send them.
+@dataclass(frozen=True)
+class BrowserProfile:
+    user_agent: str
+    platform: str = ""
+    mobile: bool = False
+    sec_ch_ua: str = ""
+
+
+BROWSER_PROFILES: tuple[BrowserProfile, ...] = (
+    BrowserProfile(
+        user_agent=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        platform="Windows",
+        sec_ch_ua='"Chromium";v="131", "Not_A Brand";v="24", "Google Chrome";v="131"',
+    ),
+    BrowserProfile(
+        user_agent=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+        ),
+        platform="Windows",
+        sec_ch_ua='"Chromium";v="130", "Microsoft Edge";v="130", "Not?A_Brand";v="99"',
+    ),
+    BrowserProfile(
+        user_agent=(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        platform="macOS",
+        sec_ch_ua='"Chromium";v="131", "Not_A Brand";v="24", "Google Chrome";v="131"',
+    ),
+    BrowserProfile(
+        user_agent=(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) "
+            "Gecko/20100101 Firefox/133.0"
+        ),
+    ),
+    BrowserProfile(
+        user_agent=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) "
+            "Gecko/20100101 Firefox/133.0"
+        ),
+    ),
+    BrowserProfile(
+        user_agent=(
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+        ),
+        platform="Linux",
+        sec_ch_ua='"Chromium";v="130", "Not_A Brand";v="24", "Google Chrome";v="130"',
+    ),
 )
+
+USER_AGENTS: tuple[str, ...] = tuple(profile.user_agent for profile in BROWSER_PROFILES)
 
 ACCEPT_LANGUAGES: tuple[str, ...] = (
     "en-US,en;q=0.9",
@@ -149,7 +201,7 @@ class StealthController:
     # ── headers ──────────────────────────────────────────────────────────────
     def user_agent(self) -> str:
         if self._profile.rotate_headers:
-            return self._random.choice(USER_AGENTS)
+            return self._random.choice(BROWSER_PROFILES).user_agent
         return f"Nyx/{VERSION}"
 
     def headers(self, existing: dict | None = None) -> dict:
@@ -157,7 +209,10 @@ class StealthController:
 
         Per-request values always win: a captured request must reach the target
         with the headers the browser actually sent, and an explicit
-        ``User-Agent`` from the operator is respected.
+        ``User-Agent`` from the operator is respected. Client hints are only
+        added together with a UA from Nyx's own profile: attaching Chrome hints
+        to an operator-supplied Firefox UA would be a stronger fingerprint than
+        sending no hints at all.
         """
         merged = dict(existing or {})
         if not self._profile.rotate_headers:
@@ -165,7 +220,15 @@ class StealthController:
 
         present = {str(key).lower() for key in merged}
         if "user-agent" not in present:
-            merged["User-Agent"] = self._random.choice(USER_AGENTS)
+            profile = self._random.choice(BROWSER_PROFILES)
+            merged["User-Agent"] = profile.user_agent
+            if profile.sec_ch_ua:
+                if "sec-ch-ua" not in present:
+                    merged["Sec-CH-UA"] = profile.sec_ch_ua
+                if "sec-ch-ua-mobile" not in present:
+                    merged["Sec-CH-UA-Mobile"] = "?1" if profile.mobile else "?0"
+                if "sec-ch-ua-platform" not in present:
+                    merged["Sec-CH-UA-Platform"] = f'"{profile.platform}"'
         if "accept" not in present:
             merged["Accept"] = ACCEPT
         if "accept-language" not in present:
@@ -245,6 +308,8 @@ class StealthController:
                     }
                     for name, profile in PROFILES.items()
                 },
+                "ua_client_hints": sum(1 for profile in BROWSER_PROFILES if profile.sec_ch_ua),
+                "browser_profiles": len(BROWSER_PROFILES),
                 "stats": {
                     "requests_paced": self._stats.requests_paced,
                     "sleep_seconds": round(self._stats.sleep_seconds, 3),

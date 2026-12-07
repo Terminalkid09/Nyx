@@ -50,6 +50,38 @@ _ADD_COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "findings": [
         ("cvss_vector", "VARCHAR(64)"),
         ("cvss_score", "FLOAT"),
+        ("dedupe_key", "VARCHAR(512)"),
+    ],
+    # Workbench traffic fields. Frozen builds use create_all + this lightweight
+    # path instead of the alembic subprocess, so both must stay in sync.
+    "fuzz_jobs": [
+        ("options", "JSON"),
+    ],
+    "requests": [
+        ("query", "TEXT"),
+        ("scheme", "VARCHAR(8)"),
+        ("port", "INTEGER"),
+        ("source", "VARCHAR(16) NOT NULL DEFAULT 'proxy'"),
+        ("parent_id", "CHAR(32)"),
+        ("raw_request", "TEXT"),
+        ("raw_response", "TEXT"),
+        ("response_http_version", "VARCHAR(8)"),
+        ("tls_alpn", "VARCHAR(32)"),
+        ("tls_sni", "VARCHAR(255)"),
+        ("proxy_used", "VARCHAR(255)"),
+        ("timing", "JSON"),
+        ("redirect_chain", "JSON"),
+        ("set_cookie", "JSON"),
+    ],
+}
+
+_CREATE_INDEX_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "requests": [
+        ("ix_requests_parent_id", "parent_id"),
+        ("ix_requests_source_timestamp", "source, timestamp"),
+    ],
+    "findings": [
+        ("ix_findings_session_dedupe", "session_id, dedupe_key"),
     ],
 }
 
@@ -71,6 +103,12 @@ async def _apply_lightweight_migrations():
                             f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}"
                         )
                         logger.info("Added missing column %s.%s", table, col_name)
+            for table, indexes in _CREATE_INDEX_MIGRATIONS.items():
+                for index_name, columns in indexes:
+                    await conn.exec_driver_sql(
+                        f"CREATE INDEX IF NOT EXISTS {index_name} "
+                        f"ON {table} ({columns})"
+                    )
     except Exception as e:
         logger.warning("Lightweight migration failed: %s", e)
 

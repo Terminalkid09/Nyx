@@ -63,7 +63,7 @@ Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=12
 ```bash
 cd backend && python -m pytest -q && python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
-cd desktop && npm ci
+cd desktop && npm ci && npm run demo   # Playwright screenshots in desktop/demo/screenshots
 ```
 
 CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
@@ -72,6 +72,7 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 
 ## Features
 
+- **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, send-to everywhere, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
 - **Traffic**: intercepting proxy, HTTPS, WebSockets, Site Map, HAR, PCAP, LAN capture, activity monitor.
 - **MITM**: regular/transparent, ARP/DHCP/NDP/DNS spoofing, CA portal, QUIC blocking, WiFi AP, WinDivert. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Scanning**: 210+ passive, ~150 active checks, custom regex, content discovery, Playwright crawler, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
@@ -87,6 +88,7 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 | Doc | Use |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
+| [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |
 | [docs/TESTING.md](docs/TESTING.md) | Track 1/2/3, test targets |
 | [docs/TESTING_MITM.md](docs/TESTING_MITM.md) | MITM simulation + CA on/off |
