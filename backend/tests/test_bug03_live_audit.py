@@ -24,6 +24,17 @@ EXPECTED_STATS = {
 }
 
 
+async def _settle_event_bus(hops: int = 5) -> None:
+    """Let EventBus background handlers run before asserting counters.
+
+    ``publish`` dispatches handlers as tasks and the per-handler timeout adds
+    one scheduling hop on Python < 3.12, where ``asyncio.wait_for`` always
+    wraps its awaitable in a task. A single ``sleep(0)`` was not enough there.
+    """
+    for _ in range(hops):
+        await asyncio.sleep(0)
+
+
 def test_config_only_contains_settings_with_an_effect():
     service = LiveAuditService(EventBus())
     assert set(service.get_config()) == EXPECTED_CONFIG
@@ -55,7 +66,7 @@ async def test_start_counts_traffic_and_findings_without_active_scanning():
         await bus.publish({"type": "response.received", "url": f"http://target.test/{i}"})
     await bus.publish({"type": "finding.created", "source": "passive", "id": "p1"})
     await bus.publish({"type": "finding.created", "source": "active", "id": "a1"})
-    await asyncio.sleep(0)
+    await _settle_event_bus()
 
     stats = service.get_status()["stats"]
     assert stats["requests_analyzed"] == 3
@@ -74,7 +85,7 @@ async def test_verbose_logging_still_works():
     service.update_config({"log_all": True})
     await service.start()
     await bus.publish({"type": "request.captured", "url": "http://target.test/x"})
-    await asyncio.sleep(0)
+    await _settle_event_bus()
 
     status = service.get_status()
     assert status["audit_log_count"] == 1

@@ -138,7 +138,11 @@ class TestLiveAuditCounting:
         await bus.publish({"type": "finding.created", "id": str(uuid.uuid4()),
                            "source": "active", "module": "NoSqlInjectionActiveCheck",
                            "severity": "high", "title": "t3"})
-        await asyncio.sleep(0)
+        # EventBus dispatches handlers as tasks; wait for all of them before
+        # reading the counters (the timeout wrapper adds a scheduling hop on
+        # Python < 3.12).
+        for _ in range(5):
+            await asyncio.sleep(0)
 
         stats = service.get_status()["stats"]
         assert stats["passive_findings"] == 2
