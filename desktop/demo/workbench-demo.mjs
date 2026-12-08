@@ -115,9 +115,6 @@ function json(route, body, status = 200) {
 }
 
 async function installMocks(page) {
-  await page.addInitScript(() => {
-    localStorage.setItem('nyx_onboarding_complete', 'true')
-  })
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     const pathname = url.pathname

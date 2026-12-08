@@ -46,7 +46,6 @@ const Clickbandit = lazyNamed(() => import('./components/Clickbandit'), 'Clickba
 const TargetScope = lazyNamed(() => import('./components/TargetScope'), 'TargetScope')
 const ProxyConfigPage = lazyNamed(() => import('./components/ProxyConfig'), 'ProxyConfigPage')
 const MitmPage = lazyNamed(() => import('./components/Mitm/Mitm'), 'MitmPage')
-const OnboardingWizard = lazy(() => import('./components/OnboardingWizard'))
 const LiveAudit = lazyNamed(() => import('./components/LiveAudit'), 'LiveAudit')
 const AutoExploit = lazyNamed(() => import('./components/AutoExploit/AutoExploit'), 'AutoExploit')
 const Recommendations = lazyNamed(() => import('./components/Recommendations/Recommendations'), 'Recommendations')
@@ -124,7 +123,6 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <OnboardingWizard />
         <CommandPalette />
         <div className="flex h-screen bg-gray-950 text-gray-200 overflow-hidden">
           <Sidebar />

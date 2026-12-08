@@ -8,6 +8,8 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- Tour route changes use in-app SPA navigation where the route has no query string; query-bearing workbench tool routes still perform a real navigation so their selected tool state is restored.
+- Tour holds are short (500 ms), removing long dead pauses from the quick and full recordings.
 - Browser-originated proxy traffic is now stored as `source=browser` instead of `source=proxy`. The shell injects a per-boot token into the browser partition, the logger validates it and strips it before storage, so the Browser filter is reliable without trusting a spoofable client header.
 - Pause capture now stops the manual proxy logger but leaves transparent MITM capture running; resuming a browser tab no longer re-enables capture on every navigation.
 - Match & Replace response scopes now rewrite the response body/headers instead of falling through to the request branch.
@@ -41,6 +43,8 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- A screenshot gallery is now linked from the README and documented in `docs/DEMO.md`.
+- `CONTRIBUTING.md` now describes the workflow, required checks and commit style.
 - Normalized request context for query, form, multipart, JSON, XML, cookie, header and path parameters, plus finding `location`, `param`, `payload`, `confidence`, `evidence_request_id` and `details` fields with an additive Alembic migration.
 - Active scan matrix with baseline, benign control, confirmation and scope/RoE/stealth gates for XSS, SQLi, SSTI, LFI and open redirect families; passive findings now carry the same context metadata.
 - Shared wordlist catalog (`/api/wordlists` and a reusable picker) with category, source/license, SHA-256, line/duplicate counts, line-numbered preview, compose, dedupe and request estimate; Intruder and Content Discovery use it.
@@ -91,6 +95,8 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Changed
 
+- The startup onboarding and dashboard tutorial are removed; the dashboard is the entry point.
+- Workspace tabs now show human labels (for example `WebSocket Messages`) instead of raw routes such as `/ws-messages`.
 - `Request` records gained additive fields for query/scheme/port, source and
   parent link, raw HTTP, timing, redirect chain, cookies and TLS metadata;
   migrations run automatically on existing SQLite databases.

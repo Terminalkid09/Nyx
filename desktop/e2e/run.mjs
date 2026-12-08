@@ -196,6 +196,11 @@ async function main() {
     record('scope and RoE fail closed for out-of-scope and excluded URLs')
 
     // ── UI smoke: every sidebar screen must render, not the error boundary ──
+    // The startup wizard is intentionally absent: the dashboard is the entry
+    // point and docs/DEMO.md explains how to use Nyx.
+    const initialBody = await app.page.locator('body').innerText()
+    assert.ok(!initialBody.includes('Welcome to Nyx'), 'startup onboarding is still present')
+
     for (const [route, expected] of routeSmoke) {
       await gotoRoute(app, route)
       // Pages are lazy-loaded; wait for the screen's own text instead of
@@ -205,7 +210,21 @@ async function main() {
       assert.ok(!text.includes('Something went wrong'), `${route} hit the error boundary`)
       assert.ok(!text.includes('Failed to load Dashboard'), `${route} failed to load`)
       assert.ok(text.includes(expected), `${route} did not show "${expected}"`)
+
+      // Workspace tabs show human labels, never raw paths such as /ws-messages.
+      const workspaceNav = await app.page.getByRole('navigation', { name: 'Open workspaces' }).innerText()
+      for (const [path] of routeSmoke) {
+        const cleanPath = path.split('?')[0]
+        assert.ok(!workspaceNav.includes(cleanPath), `raw workspace path is shown: ${cleanPath}`)
+      }
     }
+    // Open the WebSocket messages route and check that its tab uses the
+    // human label instead of the raw route path.
+    await gotoRoute(app, '/ws-messages')
+    await app.page.getByText('WebSocket Messages', { exact: true }).first().waitFor({ timeout: 20_000 })
+    const workspaceNav = await app.page.getByRole('navigation', { name: 'Open workspaces' }).innerText()
+    assert.ok(workspaceNav.includes('WebSocket Messages'), 'WebSocket tab label is missing')
+    assert.ok(!workspaceNav.includes('/ws-messages'), 'raw workspace path is shown')
     record('all sidebar routes render', `${routeSmoke.length} routes`)
 
     // ── Browser -> proxy -> unified history ────────────────────────────────

@@ -10,6 +10,33 @@ desktop app, a Docker stack and a source checkout. Unless stated otherwise, a
 feature works in all three; features marked **desktop** need the Electron shell
 (proxy/capture bridge, UAC, tray or auto-update).
 
+## At a glance
+
+| Area | What you get | Start here |
+|---|---|---|
+| Capture | Proxy, docked browser, Repeater/Intruder/Scanner in one history | §1, §2 |
+| Control | HTTP and WebSocket interception, Match & Replace, trace evidence | §4, §5 |
+| Testing | Passive + active scanner, Triage, Verifier, Auto Exploit, A/B | §6, §8 |
+| Network | HTTPS MITM, LAN capture, DNS/ARP/NDP spoofing, PCAP | §3 |
+| Operations | Signed RoE, reports, scheduling, desktop tokens, CLI/API | §9–§12 |
+
+## Contents
+
+1. [Workbench and traffic history](#1-workbench-and-traffic-history)
+2. [Proxy and HTTP protocol support](#2-proxy-and-http-protocol-support)
+3. [MITM (LAN interception)](#3-mitm-lan-interception)
+4. [Interceptor](#4-interceptor)
+5. [Match & Replace](#5-match--replace)
+6. [Scanner](#6-scanner)
+7. [Discovery and input tools](#7-discovery-and-input-tools)
+8. [Advanced tools](#8-advanced-tools)
+9. [Automation, reporting and compliance](#9-automation-reporting-and-compliance)
+10. [Desktop, token model and updates](#10-desktop-token-model-and-updates)
+11. [CLI, API and integrations](#11-cli-api-and-integrations)
+12. [Security posture](#12-security-posture)
+13. [Known limits](#13-known-limits)
+14. [Environment variables](#14-environment-variables)
+
 ---
 
 ## 1. Workbench and traffic history

@@ -390,7 +390,6 @@ Every current page/module maps to at least one workstream. Nothing is silently d
 | Embedded browser | W6 | Always proxied, tabs, show-in-proxy, DOM/screenshot |
 | Settings / Proxy Config / Scope / RoE | W1/W2 | Global status and scope, not per-page copies |
 | Dashboard | W1 | Workbench-aware landing page |
-| Onboarding | W1 | Updated for the workbench, not the old page list |
 | gRPC / native parser | W2 | Reuses the shared detail view; parsing stays native |
 | QUIC/HTTP3 blocking | W6 | Policy visible next to the intercepted traffic, with its detectability stated |
 | CSRF PoC / Param discovery | W5/W9 | Context actions on selected records/findings |

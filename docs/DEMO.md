@@ -63,9 +63,34 @@ The output is:
   `11-roe.png`, including `04b-intruder-results.png`,
   `08b-websocket-edited.png` and `08c-websocket-edited-evidence.png`)
 
-The tour is intentionally slow: captions stay on screen long enough to read, and
-each screenshot is taken while the relevant panel is in a useful state. It is a
-recording, not a replacement for the test suite.
+Route changes are in-app transitions where the route has no query string; query-bearing workbench tool routes still perform a real navigation so their selected tool state is restored. Every hold is 500 ms, so the recording stays readable without long dead pauses. Each screenshot is taken while the relevant panel is in a useful state. It is a recording, not a replacement for the test suite.
+
+## Screenshot gallery
+
+| File | What it shows |
+|---|---|
+| `00-dashboard.png` | Dashboard after real local traffic |
+| `01-history.png` | Workbench history with unified proxy/browser/Repeater records |
+| `02-browser.png` | Docked browser with the page loaded through the proxy |
+| `03-repeater-local.png` | Repeater response for a local target request |
+| `03b-repeater-testfire.png` | Repeater response for `testfire.net` when reachable |
+| `04-intruder-setup.png` | Intruder template and run options |
+| `04b-intruder-results.png` | Intruder baseline and result rows |
+| `05-interceptor-paused.png` | HTTP request paused in the Interceptor |
+| `05b-interceptor-forwarded.png` | Forwarded edited request reaching the target |
+| `06-match-replace.png` | Match & Replace rewrite in flight |
+| `07-scanner-setup.png` | Active Scanner setup for SQLi/XSS checks |
+| `07b-findings.png` | Triage findings with evidence |
+| `08-websocket-messages.png` | Captured WebSocket text and binary messages |
+| `08b-websocket-edited.png` | WebSocket frame paused, replaced and forwarded |
+| `08c-websocket-edited-evidence.png` | Persisted edited WebSocket frame |
+| `09-verifier.png` | Exploit Verifier |
+| `09b-auto-exploit.png` | Auto Exploit probes |
+| `09c-ab-test.png` | A/B Test authorization diff |
+| `09d-import.png` | Import API endpoint inventory |
+| `10-mitm.png` | MITM tools and controls |
+| `10b-network.png` | Network and passive capture |
+| `11-roe.png` | Rules of Engagement |
 
 ## Real E2E suite
 
@@ -97,6 +122,22 @@ app with `API_REQUIRE_SESSION_TOKEN=1` and random API/proxy ports, and asserts
 The external testfire check can fail on a machine with no network; the suite
 then reports it as skipped rather than silently passing it. All other checks are
 local and deterministic.
+
+## CI-generated screenshots and videos
+
+The tours are not only local scripts:
+
+- **Every push/PR:** `.github/workflows/ci.yml` job `desktop-e2e` runs the real
+  21-check E2E suite and the quick tour on `windows-latest`, then uploads the
+  screenshots and `nyx-quick.webm` as the `nyx-e2e-windows` artifact.
+- **Every `v*` tag:** `.github/workflows/release.yml` job `demo-real` records
+  both the quick and full tours from the real app and attaches the videos and
+  screenshots to the GitHub release. The older mocked `demo` job remains as a
+  fast, deterministic fallback.
+
+The files committed under `docs/assets/demo/` are snapshots of a local run used
+by Markdown previews and the README. CI artifacts are the current evidence for
+a given commit; they are not auto-committed back to the branch.
 
 ## Other demos
 

@@ -32,6 +32,32 @@ const LABELS: Record<string, string> = {
   '/compliance': 'Compliance',
   '/metrics': 'Metrics',
   '/websocket': 'WebSockets',
+  '/ws-messages': 'WebSocket Messages',
+  '/decoder': 'Decoder',
+  '/sequencer': 'Sequencer',
+  '/comparer': 'Comparer',
+  '/auto-exploit': 'Auto Exploit',
+  '/verifier': 'Exploit Verifier',
+  '/ab-test': 'A/B Test',
+  '/import': 'Import API',
+  '/attack-path': 'Attack Path',
+  '/auth': 'Auth Tester',
+  '/auth-scan': 'Auth Scan',
+  '/session': 'Session Handling',
+  '/scan-policies': 'Scan Policies',
+  '/automations': 'Automations',
+  '/inspector': 'Inspector',
+  '/search': 'Search',
+  '/proxy-config': 'Proxy Config',
+  '/scan/new': 'New Scan',
+  '/api-inspector': 'API Inspector',
+}
+
+/** Never show a raw route path in the workspace bar. */
+function tabLabel(path: string): string {
+  if (LABELS[path]) return LABELS[path]
+  const last = path.split('/').filter(Boolean).pop() || 'Workspace'
+  return last.replace(/-/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase())
 }
 
 function loadRecent(): string[] {
@@ -115,13 +141,13 @@ export function TabBar() {
                 }`}
                 onClick={() => navigate(path)}
               >
-                {LABELS[path] || path}
+                {tabLabel(path)}
               </button>
               {!isPinned && (
                 <button
                   className="mr-1 p-0.5 rounded text-gray-600 opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-gray-700/50"
                   onClick={() => close(path)}
-                  aria-label={`Close ${LABELS[path] || path}`}
+                  aria-label={`Close ${tabLabel(path)}`}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -130,13 +156,6 @@ export function TabBar() {
           )
         })}
       </nav>
-      <button
-        className="px-2 py-1 text-[11px] text-gray-500 hover:text-gray-300 border-l border-gray-800"
-        onClick={() => navigate('/workbench')}
-        title="Open the workbench"
-      >
-        Workbench
-      </button>
     </div>
   )
 }

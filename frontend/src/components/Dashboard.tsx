@@ -8,14 +8,12 @@ import {
 import {
   Shield, Activity, Globe, Plus, Play, AlertTriangle,
   Download, RefreshCw, Zap, Webhook,
-  TrendingUp, Target, Bug, Server, ExternalLink, HelpCircle,
+  TrendingUp, Target, Bug, Server, ExternalLink,
   Lightbulb, ChevronRight, X,
 } from 'lucide-react'
 import { apiClient } from '../api/client'
-import { readLocal, writeLocal } from '../utils/storage'
 import { useSessionStore } from '../store/useSessionStore'
 import { UnifiedProgress } from './UnifiedProgress'
-import { OnboardingTutorial } from './OnboardingTutorial'
 
 interface DashboardStats {
   total_findings: number
@@ -95,9 +93,6 @@ export function Dashboard() {
   const [recs, setRecs] = useState<Recommendation[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [showTutorial, setShowTutorial] = useState(() => {
-    return readLocal('nyx_tutorial_dismissed') !== 'true'
-  })
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const loadData = () => {
@@ -213,17 +208,6 @@ export function Dashboard() {
           )}
         </div>
         <div className="flex items-center gap-4">
-          <button 
-            onClick={() => {
-              const newState = !showTutorial
-              setShowTutorial(newState)
-              writeLocal('nyx_tutorial_dismissed', (!newState).toString())
-            }}
-            className="flex items-center gap-1 text-[10px] text-purple-400 hover:text-purple-300 transition-colors"
-          >
-            <HelpCircle size={12} />
-            {showTutorial ? 'Hide Tutorial' : 'Show Tutorial'}
-          </button>
           <div className="flex items-center gap-2">
             <span className="text-[10px] text-gray-600">Auto-refresh 8s</span>
             <button onClick={loadData} className="p-1 text-gray-500 hover:text-gray-300">
@@ -235,11 +219,6 @@ export function Dashboard() {
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {error && <div className="text-xs text-red-400 bg-red-400/10 rounded p-2">{error}</div>}
-
-        {showTutorial && <OnboardingTutorial onClose={() => {
-          setShowTutorial(false)
-          writeLocal('nyx_tutorial_dismissed', 'true')
-        }} />}
 
         {/* Quick Actions */}
         <div className="bg-gray-900/60 border border-gray-700/50 rounded-lg p-3 overflow-x-auto">

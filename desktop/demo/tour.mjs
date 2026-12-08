@@ -37,7 +37,7 @@ const videoPath = path.join(
   quick ? 'nyx-quick.webm' : 'nyx-tour.webm',
 )
 
-const hold = (app, ms) => app.page.waitForTimeout(ms)
+const hold = (app) => app.page.waitForTimeout(500)
 
 async function caption(app, title, detail) {
   await app.page.evaluate(
@@ -69,12 +69,12 @@ async function shot(app, name) {
   return screenshot(app.page, path.join(outputDir, `${name}.png`))
 }
 
-async function screen(app, route, expected, title, detail, ms = 8_000, name = null) {
+async function screen(app, route, expected, title, detail, name = null) {
   await gotoRoute(app, route)
   await app.page.getByText(expected, { exact: false }).first().waitFor({ timeout: 30_000 })
   await caption(app, title, detail)
   if (name) await shot(app, name)
-  await hold(app, ms)
+  await hold(app)
 }
 
 async function webviewEval(app, script) {
@@ -146,11 +146,9 @@ async function main() {
       name: 'Tour testfire external', targets: ['testfire.net'], exclusions: [], max_rps: 2,
     }).catch(() => null)
     // ── 00 · Opening ───────────────────────────────────────────────────────
-    const hideTutorial = app.page.getByText('Hide Tutorial', { exact: true })
-    if (await hideTutorial.isVisible().catch(() => false)) await hideTutorial.click()
     await caption(app, '00 · Welcome', 'Nyx 2.0 — one workbench for capture, testing and evidence')
     await shot(app, '00-dashboard')
-    await hold(app, quick ? 3_000 : 12_000)
+    await hold(app)
 
     // Capture a few real local requests first. They feed History, Repeater and
     // Intruder with the same records an operator would see.
@@ -166,18 +164,18 @@ async function main() {
     // ── 01 · Workbench history ─────────────────────────────────────────────
     await gotoRoute(app, '/workbench?tool=history')
     await app.page.getByText('Traffic history').waitFor({ timeout: 30_000 })
-    await app.page.getByText('/product', { exact: false }).first().waitFor({ timeout: 20_000 })
+    await app.page.locator('button[data-index="0"]').first().waitFor({ timeout: 20_000 })
     await app.page.locator('button[data-index="0"]').first().click()
     await app.page.getByText('Headers', { exact: true }).first().waitFor({ timeout: 10_000 }).catch(() => {})
     await caption(app, '01 · Workbench', 'One history for browser, proxy, Repeater, Intruder and Scanner traffic')
     await shot(app, '01-history')
-    await hold(app, quick ? 3_000 : 17_000)
+    await hold(app)
 
     // ── 02 · Docked browser ────────────────────────────────────────────────
     await openBrowser(app, `${target.target}/`)
     await caption(app, '02 · Docked browser', 'The page is loaded through the Nyx proxy — badge PROXIED, source=browser')
     await shot(app, '02-browser')
-    await hold(app, quick ? 3_000 : 15_000)
+    await hold(app)
 
     // ── 03 · Repeater ──────────────────────────────────────────────────────
     await gotoRoute(app, '/workbench?tool=repeater')
@@ -193,7 +191,7 @@ async function main() {
     })
     await caption(app, '03 · Repeater', 'Edit and resend a real request; status, headers, body and timing come back')
     await shot(app, '03-repeater-local')
-    await hold(app, quick ? 3_000 : 17_000)
+    await hold(app)
 
     // Real external URL. Kept after the local request so the video still has a
     // complete Repeater segment if the network is unavailable.
@@ -207,11 +205,11 @@ async function main() {
       await app.page.getByText('200', { exact: true }).first().waitFor({ timeout: 40_000 })
       await caption(app, '03b · Real target', 'https://testfire.net — a real external target, not a mock')
       await shot(app, '03b-repeater-testfire')
-      await hold(app, quick ? 2_000 : 17_000)
+      await hold(app)
     } catch (error) {
       await caption(app, '03b · External target', 'testfire.net was unreachable in this run; local target still shown')
       await shot(app, '03b-external-unavailable')
-      await hold(app, 3_000)
+      await hold(app)
     }
 
     // ── 04 · Intruder ──────────────────────────────────────────────────────
@@ -227,14 +225,14 @@ async function main() {
       await app.page.getByText('§payload§', { exact: false }).first().waitFor({ timeout: 10_000 })
       await caption(app, '04 · Intruder', 'Sniper / battering ram / pitchfork / cluster bomb, with grep and extractors')
       await shot(app, '04-intruder-setup')
-      await hold(app, 8_000)
+      await hold(app)
       await waitFor(async () => app.page.getByRole('button', { name: 'Start Fuzz', exact: true }).isEnabled(), 15_000, 200, 'intruder start')
       await app.page.getByRole('button', { name: 'Start Fuzz', exact: true }).click()
       await app.page.getByText('done', { exact: true }).first().waitFor({ timeout: 90_000 })
       await app.page.getByText('baseline:', { exact: false }).first().scrollIntoViewIfNeeded()
       await caption(app, '04b · Intruder results', 'One row per payload: status, length, time, anomalies and grep matches')
       await shot(app, '04b-intruder-results')
-      await hold(app, 16_000)
+      await hold(app)
     }
 
     // ── 05 · Interceptor ───────────────────────────────────────────────────
@@ -255,14 +253,14 @@ async function main() {
     await app.page.getByText('/slow', { exact: false }).first().waitFor({ timeout: 15_000 })
     await caption(app, '05 · Interceptor', 'A live request is paused; edit URL, method, headers or body before forward')
     await shot(app, '05-interceptor-paused')
-    await hold(app, 12_000)
+    await hold(app)
     await app.api('POST', `/api/interceptor/forward/${paused.id}`, {
       url: `${target.target}/echo?edited=by-interceptor`,
     })
     await pendingSlow
     await caption(app, '05b · Forwarded', 'The edited request reached the target; the pause is visible in the history')
     await shot(app, '05b-interceptor-forwarded')
-    await hold(app, 14_000)
+    await hold(app)
     if ((await app.api('GET', '/api/interceptor/status')).enabled) {
       await app.api('POST', '/api/interceptor/toggle')
     }
@@ -287,7 +285,7 @@ async function main() {
     await app.page.getByText('Tour rewrite', { exact: false }).first().waitFor({ timeout: 20_000 })
     await caption(app, '06 · Match & Replace', 'Rewrite in flight, with a persistent before/after trace for evidence')
     await shot(app, '06-match-replace')
-    await hold(app, quick ? 3_000 : 16_000)
+    await hold(app)
 
     // ── 07 · Scanner and findings ──────────────────────────────────────────
     const sqli = await app.api('POST', '/api/active-scanner/run', {
@@ -305,13 +303,13 @@ async function main() {
     await app.page.getByPlaceholder('https://example.com/page?param=value').fill(`${target.target}/product?id=1`)
     await caption(app, '07 · Active scanner', 'Query checks plus the multi-location matrix; SQLi and XSS confirmed on the lab')
     await shot(app, '07-scanner-setup')
-    await hold(app, 12_000)
+    await hold(app)
     await gotoRoute(app, '/triage')
     await app.page.getByText('Smart Triage', { exact: true }).first().waitFor({ timeout: 20_000 })
     await app.page.getByText('SQL Injection detected', { exact: false }).first().waitFor({ timeout: 20_000 }).catch(() => {})
     await caption(app, '07b · Findings', 'Findings are persisted with CWE, CVSS, evidence and a retest path')
     await shot(app, '07b-findings')
-    await hold(app, quick ? 3_000 : 16_000)
+    await hold(app)
 
     // ── 08 · WebSocket ─────────────────────────────────────────────────────
     if (!quick) {
@@ -331,7 +329,7 @@ async function main() {
       await app.page.getByText('echo:', { exact: false }).first().waitFor({ timeout: 20_000 }).catch(() => {})
       await caption(app, '08 · WebSocket', 'Text and binary frames are captured; the viewer is read-only evidence')
       await shot(app, '08-websocket-messages')
-      await hold(app, 14_000)
+      await hold(app)
 
       await app.api('PUT', '/api/interceptor/websocket', { enabled: true, url_pattern: '/ws/echo' })
       await openBrowser(app, `${target.target}/ws`)
@@ -348,7 +346,7 @@ async function main() {
       await waitFor(async () => (await webviewEval(app, "document.getElementById('log').textContent"))?.includes('websocket-edited-by-tour'), 15_000, 200, 'ws edit echo')
       await caption(app, '08b · WebSocket interception', 'A real frame was paused, replaced and forwarded; the socket stayed open')
       await shot(app, '08b-websocket-edited')
-      await hold(app, 11_000)
+      await hold(app)
       await app.api('PUT', '/api/interceptor/websocket', { enabled: false, url_pattern: '' })
       await gotoRoute(app, '/ws-messages')
       await app.page.getByText('websocket-edited-by-tour', { exact: false }).first().waitFor({ timeout: 15_000 }).catch(() => {})
@@ -356,7 +354,7 @@ async function main() {
       await app.page.getByText('websocket-edited-by-tour', { exact: true }).first().waitFor({ timeout: 5_000 }).catch(() => {})
       await caption(app, '08c · Edited frame captured', 'The replacement is persisted with the rest of the frame evidence')
       await shot(app, '08c-websocket-edited-evidence')
-      await hold(app, 8_000)
+      await hold(app)
     }
 
     // ── 09 · Advanced tools ────────────────────────────────────────────────
@@ -371,7 +369,7 @@ async function main() {
         await app.page.getByText(expected, { exact: false }).first().waitFor({ timeout: 20_000 })
         await caption(app, title, 'Advanced tools answer a specific question; they are opt-in, not part of the basic scan')
         await shot(app, name)
-        await hold(app, 7_000)
+        await hold(app)
       }
     }
 
@@ -379,24 +377,24 @@ async function main() {
     await screen(
       app, '/mitm', 'MITM', '10 · MITM',
       'ARP / DHCP / NDP / DNS / WiFi AP with rollback; QUIC is dropped to force interceptable TCP',
-      quick ? 4_000 : 15_000, '10-mitm',
+      '10-mitm',
     )
     await screen(
       app, '/network', 'Network', '10b · Network',
       'Passive capture, streams, DNS and QUIC summaries, PCAP export',
-      quick ? 3_000 : 12_000, '10b-network',
+      '10b-network',
     )
     await screen(
       app, '/roe', 'Rules of Engagement', '11 · Rules of Engagement',
       'Signed targets, exclusions, time window and max RPS; every active probe is checked',
-      quick ? 3_000 : 7_000, '11-roe',
+      '11-roe',
     )
 
     await caption(app, '12 · Evidence', 'Every request, finding and rewrite stays local in SQLite and can be exported')
-    await hold(app, quick ? 3_000 : 12_000)
+    await hold(app)
     await gotoRoute(app, '/dashboard')
     await caption(app, 'Nyx 2.0', 'Authorized testing only — scope and RoE are enforced before every probe')
-    await hold(app, quick ? 2_000 : 12_000)
+    await hold(app)
   } finally {
     if (externalRoe) await app.api('DELETE', `/api/roe/${externalRoe.id}`).catch(() => {})
     if (matchRule) await app.api('DELETE', `/api/match-replace/${matchRule.id}`).catch(() => {})

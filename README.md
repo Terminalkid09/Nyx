@@ -76,7 +76,7 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 
 ![Workbench history](docs/assets/demo/tour/01-history.png)
 
-[▶ Quick tour (~1 min)](docs/assets/demo/nyx-quick.webm) · [▶ Full tour (~6–7 min)](docs/assets/demo/nyx-tour.webm) · [all tour screenshots](docs/assets/demo/tour/) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
+[▶ Quick tour (~1 min)](docs/assets/demo/nyx-quick.webm) · [▶ Full tour (~6–7 min)](docs/assets/demo/nyx-tour.webm) · [all tour screenshots](docs/DEMO.md#screenshot-gallery) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
 
 Both tours run the real Electron shell, backend and proxy. The quick cut shows capture, Repeater and testfire.net; the full tour adds Intruder, HTTP/WebSocket interception, Match & Replace, SQLi/XSS, Triage, Verifier, Auto Exploit, A/B, Import API, MITM, Network and RoE. The older deterministic/browser-only demos and the installed CDP smoke remain in [docs/DEMO.md](docs/DEMO.md).
 
@@ -116,6 +116,7 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 | [docs/NYX_USER_GUIDE.md](docs/NYX_USER_GUIDE.md) | per-tab guide |
 | [docs/NYX_TEST_MATRIX.md](docs/NYX_TEST_MATRIX.md) | API coverage matrix |
 | [docs/FEATURES.md](docs/FEATURES.md) | every feature, how it works, and its limits |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | how to contribute |
 | [CHANGELOG.md](CHANGELOG.md) | user-visible changes |
 
 ---

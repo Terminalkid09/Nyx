@@ -196,7 +196,18 @@ export async function configureEngagement(api, target) {
 
 export async function gotoRoute(app, route) {
   const { page, base } = app
-  await page.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' })
+  if (route.includes('?')) {
+    // Query-bearing routes need a real navigation so the selected tool and
+    // its state are restored from the URL.
+    await page.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' })
+  } else {
+    // Simple routes are SPA navigations: push the new history entry and let
+    // React Router react without a full page reload.
+    await page.evaluate((route) => {
+      window.history.pushState({}, '', route)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }, route)
+  }
   await page.locator('body').waitFor({ timeout: 30_000 })
   return page
 }

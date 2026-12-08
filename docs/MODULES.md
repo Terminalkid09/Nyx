@@ -595,8 +595,6 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/Mitm/TargetPackets.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Mitm/TrafficDiagnosticsPanel.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Network/Network.tsx` | source file; see architecture/API contract |
-| `frontend/src/components/OnboardingTutorial.tsx` | source file; see architecture/API contract |
-| `frontend/src/components/OnboardingWizard.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Organizer.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/PipelineConfig.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/ProjectManager/ProjectManager.tsx` | source file; see architecture/API contract |

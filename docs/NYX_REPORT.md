@@ -112,7 +112,6 @@ nyx/
 | Target Scope | Done | ~100 | URL inclusion/exclusion rules |
 | Upstream Proxy | Done | ~150 | Proxy config with global cache + test connection |
 | Dashboard | Done | ~300 | Stats, quick actions, active pipelines, findings |
-| Onboarding | Done | ~200 | 7-step wizard (localStorage-backed) |
 | Unified Progress | Done | ~100 | Multi-step progress bar with color segments |
 | Reporter | MVP | ~150 | HTML/JSON report generation |
 
@@ -139,7 +138,6 @@ nyx/
 | TargetScope | Done | Include/exclude URL rule management |
 | ProxyConfig | Done | Proxy CRUD with test connection |
 | PipelineConfig | Done | 6-step config, progress display |
-| OnboardingWizard | Done | 7-step modal overlay tour |
 | AuthTester/ScanJobs | Done | Authentication testing, job management |
 | GlobalSearch | Done | Cross-module search |
 | WebSocketViewer | Done | WS message stream display |
@@ -269,7 +267,6 @@ python -m pytest tests/ -v
 2. **Alembic via subprocess** — `init_db()` calls `alembic upgrade head` with `PYTHONPATH=/app`
 3. **Global proxy config hub** — `core/proxy_utils.py` centralizes httpx/playwright proxy configuration
 4. **Fire-and-forget events** — EventBus uses `asyncio.create_task` with task tracking set
-5. **Onboarding in localStorage** — no backend needed, flag `nyx_onboarding_complete`
 6. **Dashboard as landing page** — replaces `/` redirect to `/proxy`
 
 ---
