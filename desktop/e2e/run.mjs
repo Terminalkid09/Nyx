@@ -322,7 +322,7 @@ async function main() {
     const handoffRow = app.page.locator('button[data-index="0"]').first()
     await handoffRow.waitFor({ timeout: 20_000 })
     await handoffRow.click()
-    await app.page.getByText(handoff.url, { exact: true }).waitFor({ timeout: 10_000 })
+    await app.page.getByText(handoff.url, { exact: true }).first().waitFor({ state: 'attached', timeout: 10_000 })
     await app.page.getByLabel('Send request to another tool').click()
     await app.page.getByRole('menuitem', { name: 'Exploit Verifier' }).click()
     const verifierUrl = app.page.getByPlaceholder('https://target.test/api/items?id=1')
