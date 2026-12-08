@@ -614,6 +614,7 @@ from api.routes.projects import router as projects_router
 from api.routes.scan_jobs import router as scan_jobs_router
 from api.routes.automation import router as automation_router
 from api.routes.content_discovery import router as content_discovery_router
+from api.routes.wordlists import router as wordlists_router
 from api.routes.organizer import router as organizer_router
 from api.routes.inspector import router as inspector_router
 from api.routes.clickbandit import router as clickbandit_router
@@ -678,6 +679,7 @@ app.include_router(projects_router)
 app.include_router(scan_jobs_router)
 app.include_router(automation_router)
 app.include_router(content_discovery_router)
+app.include_router(wordlists_router)
 app.include_router(organizer_router)
 app.include_router(inspector_router)
 app.include_router(clickbandit_router)

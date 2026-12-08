@@ -3,6 +3,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from urllib.parse import urlparse
 from core.config import settings
 from core.events.bus import EventBus
@@ -10,6 +11,9 @@ from core.stealth import stealth
 from core.storage.finding_events import persist_results
 from modules.scanner.fingerprint import fingerprint_server, select_checks_for_target
 from modules.scanner.cvss_mapper import get_cvss_for_cwe
+from modules.scanner.context import RequestContext
+from modules.scanner.finding_metadata import derive_finding_metadata
+from modules.scanner.active.matrix import MatrixScanner
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +44,13 @@ def remember_finding(result, seen: set) -> bool:
     """
     cwe = str(getattr(result, "cwe", None) or "")
     param = str(getattr(result, "param", None) or "")
-    if cwe:
+    # A parameter name is not unique across locations: ``id`` in the query and
+    # ``id`` in a JSON body are different findings. Query keeps the historical
+    # key so existing scans do not start duplicating themselves.
+    location = str(getattr(result, "location", None) or "")
+    if location and location != "query":
+        key = ("cwe", cwe, location, param) if cwe else ("title", str(getattr(result, "title", None) or ""), location, param)
+    elif cwe:
         key = ("cwe", cwe, param)
     else:
         key = ("title", str(getattr(result, "title", None) or ""), param)
@@ -143,9 +153,36 @@ class ActiveScanner:
         # Depth-based budget: the profile caps BOTH how many parameters a check
         # sees and how many payloads it sends per parameter.
         max_payloads = depth_profile.max_payloads_per_param
-        params_for_scan = target_params
-        if len(target_params) > max_payloads:
-            params_for_scan = target_params[:max_payloads]
+        # The legacy checks only know how to build a query string. Give them
+        # the query parameters (and only those) so a form field is not turned
+        # into a meaningless ?field= probe. The matrix below owns every other
+        # location.
+        try:
+            # The captured event and the normalized request are not the same
+            # thing: tests and older callers pass a partial event (session id
+            # only) plus a complete base_request. Merge with base_request last
+            # so its URL/query/method always win, then parse once.
+            context_source = {**(event or {}), **base_request}
+            request_context = RequestContext.from_event(context_source)
+            selected_refs = request_context.filter(target_params)
+        except Exception:
+            logger.debug("Could not parse request context", exc_info=True)
+            request_context = None
+            selected_refs = []
+        query_params = [ref.name for ref in selected_refs if ref.location == "query"]
+        if not query_params and request_context is not None:
+            query_params = request_context.query_names()
+        # Legacy checks build a query string themselves. If the caller passed
+        # target parameters but the URL has no query (e.g. an explicit scan of
+        # /sqli?id=), keep the old behaviour instead of silently scanning
+        # nothing. When the parameters are in a non-query location, the matrix
+        # below owns them and this fallback must not turn a form field into a
+        # meaningless query probe.
+        if not query_params and target_params:
+            non_query_refs = [ref for ref in selected_refs if ref.location != "query"]
+            if not non_query_refs:
+                query_params = list(target_params)
+        params_for_scan = query_params[:max_payloads]
 
         # Scope is a hard barrier, not a UI filter: resolve the session that
         # produced this request and refuse to probe URLs it did not authorize.
@@ -276,6 +313,39 @@ class ActiveScanner:
         finally:
             reset_payload_budget(token)
 
+        # Multi-location matrix. It runs after the legacy checks so it can use
+        # the same budget and dedupe pass, but it owns a separate client and
+        # only tests locations the legacy checks cannot express.
+        if settings.SCAN_MATRIX_ENABLED and request_context is not None:
+            async def matrix_guard(url: str) -> bool:
+                if settings.SCAN_ENFORCE_SCOPE:
+                    from core.authorization import authorize
+                    allowed, kind, detail = await authorize(raw_session_id, url)
+                    if not allowed:
+                        logger.info("Matrix probe refused (%s: %s)", kind, detail)
+                        return False
+                try:
+                    from core.roe import pace
+                    await pace(url)
+                except Exception:
+                    logger.debug("RoE pacing lookup failed", exc_info=True)
+                await stealth.pace(url)
+                return True
+
+            matrix = MatrixScanner(
+                guard=matrix_guard,
+                max_targets=settings.SCAN_MATRIX_MAX_TARGETS,
+                max_payloads=min(max_payloads, settings.SCAN_MATRIX_MAX_PAYLOADS),
+            )
+            non_query = {"form", "json", "xml", "multipart", "cookie", "header", "path"}
+            matrix_results = await matrix.run(
+                {**base_request, "session_id": str(session_id) if session_id else None},
+                checks_filter=checks_filter,
+                locations=non_query,
+            )
+            if matrix_results:
+                completed.append((SimpleNamespace(name="active_matrix"), matrix_results))
+
         total_checks = max(1, len(checks_to_run))
         completed_checks = 0
         for check, results in completed:
@@ -295,6 +365,10 @@ class ActiveScanner:
             for r in results:
                 if not r.triggered:
                     continue
+                # Enrich legacy results before dedupe/persist: the check may
+                # have written the parameter in its evidence but never set the
+                # structured field. Matrix results already carry everything.
+                derive_finding_metadata(r, event or base_request, default_location="query")
                 if not remember_finding(r, seen_findings):
                     continue
                 cvss_info = get_cvss_for_cwe(r.cwe) if r.cwe else None
@@ -321,6 +395,10 @@ class ActiveScanner:
                     "remediation": r.remediation,
                     "cwe": r.cwe,
                     "param": r.param,
+                    "location": r.location,
+                    "payload": r.payload,
+                    "confidence": r.confidence,
+                    "metadata": r.metadata,
                     "cvss_score": getattr(r, "cvss_score", None),
                     "cvss_vector": getattr(r, "cvss_vector", None),
                 })

@@ -383,11 +383,28 @@ export function ActiveScanner() {
                   {r.cvss_score != null && (
                     <span className="text-[10px] font-mono text-gray-500">CVSS {r.cvss_score}</span>
                   )}
+                  {r.location && (
+                    <span className="text-[10px] font-mono text-sky-300">location: {r.location}</span>
+                  )}
                   {r.param && (
                     <span className="text-[10px] font-mono text-purple-400">param: {r.param}</span>
                   )}
+                  {r.confidence && (
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded ${
+                      r.confidence === 'confirmed'
+                        ? 'bg-emerald-900/30 text-emerald-300'
+                        : 'bg-amber-900/30 text-amber-300'
+                    }`}>
+                      {r.confidence}
+                    </span>
+                  )}
                 </div>
                 <div className="text-xs text-gray-400 mt-1">{r.description}</div>
+                {r.payload && (
+                  <div className="text-[10px] font-mono text-gray-400 mt-1 break-all">
+                    payload: {r.payload}
+                  </div>
+                )}
                 {r.evidence && (
                   <pre className="text-xs text-gray-500 mt-1 bg-gray-950 p-2 rounded">{r.evidence}</pre>
                 )}

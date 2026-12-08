@@ -274,6 +274,11 @@ class FuzzerService:
                 (Path(__file__).parent / "wordlists").resolve(),
             ]
             try:
+                from modules.wordlists.catalog import custom_root
+                allowed_roots.append(custom_root().resolve())
+            except Exception:
+                pass
+            try:
                 resolved = p.resolve()
             except OSError:
                 return []
@@ -319,6 +324,21 @@ class FuzzerService:
                     abs_path = str(f.resolve())
                     if abs_path not in files:
                         files.append(abs_path)
+
+        # Custom catalog lists live in NYX_HOME in a packaged build, not next
+        # to the extracted bundled lists. They are still valid absolute paths
+        # for a job, so expose them through the same legacy endpoint.
+        try:
+            from modules.wordlists.catalog import custom_root
+            custom = custom_root()
+            if custom.exists():
+                for f in sorted(custom.iterdir()):
+                    if f.is_file() and f.suffix == ".txt":
+                        abs_path = str(f.resolve())
+                        if abs_path not in files:
+                            files.append(abs_path)
+        except Exception:
+            pass
 
         return files
 

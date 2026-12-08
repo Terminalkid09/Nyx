@@ -96,7 +96,7 @@
         </mxCell>
 
 
-        <mxCell id="next" value="Next depth (dashed): tag browser-originated proxy flows with source=browser; preserve raw bytes and header order through the editor; show the scope decision next to the saved record." style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#94a3b8;dashed=1;fontSize=11;fontColor=#475569;align=left;spacingLeft=10;" vertex="1" parent="1">
+        <mxCell id="next" value="Shipped: browser-originated proxy flows are tagged source=browser by a per-boot token injected into the browser partition (stripped before storage); the editor preserves raw bytes and header order; the scope decision is shown next to the saved record." style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#94a3b8;dashed=1;fontSize=11;fontColor=#475569;align=left;spacingLeft=10;" vertex="1" parent="1">
           <mxGeometry x="40" y="710" width="1320" height="60" as="geometry" />
         </mxCell>
       </root>

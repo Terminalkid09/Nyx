@@ -6,6 +6,12 @@ const http = require('http');
 const net = require('net');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
+
+// Per-boot provenance secret for the integrated browser partition. The backend
+// validates it, tags the record source=browser and strips the header before
+// forwarding, so a page cannot spoof its own source.
+const browserProxyToken = crypto.randomBytes(24).toString('hex');
 
 // Ports are chosen before the backend starts, because a busy 8000/8080 is the
 // normal case on a developer machine (dev servers, another tool) and the app
@@ -180,6 +186,7 @@ function startBackend() {
     // leaving it at the 8000 default would break them as soon as the shell
     // picks another port.
     COLLABORATOR_URL: `http://127.0.0.1:${apiPort}`,
+    BROWSER_PROXY_TOKEN: browserProxyToken,
   };
   if (app.isPackaged && fs.existsSync(frontendDist)) {
     env.NYX_FRONTEND_DIST = frontendDist;
@@ -531,7 +538,33 @@ function isNyxMitmCert(req) {
 
 const BROWSER_PARTITION = 'persist:nyx-browser';
 
+let browserRequestHookInstalled = false;
+
 function configureBrowserSession(ses) {
+  if (!browserRequestHookInstalled) {
+    browserRequestHookInstalled = true;
+    // webRequest applies to every request in this partition, including
+    // subresources and fetch/XHR. The proxy validates and removes the header.
+    ses.webRequest.onBeforeSendHeaders(
+      { urls: ['http://*/*', 'https://*/*'] },
+      (details, callback) => {
+        // Only mark requests that will actually traverse the Nyx proxy. When
+        // capture is paused the session is switched to direct://, and when TLS
+        // MITM is off HTTPS goes direct too; in both cases a proxy-only secret
+        // would otherwise be sent to the target. Always remove a page-supplied
+        // header so a page cannot smuggle its own provenance marker.
+        const state = browserProxyState || {};
+        const proxied = !!state.capture &&
+          (!details.url.startsWith('https:') || state.tlsMitm !== false);
+        if (proxied) {
+          details.requestHeaders['X-Nyx-Browser-Token'] = browserProxyToken;
+        } else {
+          delete details.requestHeaders['X-Nyx-Browser-Token'];
+        }
+        callback({ requestHeaders: details.requestHeaders });
+      },
+    );
+  }
   ses.setCertificateVerifyProc((req, callback) => {
     if (isNyxMitmCert(req)) {
       callback(0);
@@ -722,9 +755,12 @@ async function toggleProxyCapture(active) {
   return publishBrowserProxyState({ capture: result?.capture_active !== false && !!active });
 }
 
-async function ensureProxyCapture() {
+async function ensureProxyCapture(force = true) {
   const current = await readProxyState();
-  if (!current.capture) {
+  // Opening the browser is an explicit request to capture. Navigating inside
+  // an already-open browser must NOT silently undo the operator's "Pause
+  // capture": callers pass force=false for navigation.
+  if (force && !current.capture) {
     const result = await setCaptureOnBackend(true);
     current.capture = result?.capture_active !== false;
   }
@@ -779,7 +815,7 @@ app.whenReady().then(async () => {
 ipcMain.on('launch-browser', launchBrowser);
 ipcMain.on('download-ca', downloadCA);
 ipcMain.handle('set-proxy-capture', (_event, active) => toggleProxyCapture(active));
-ipcMain.handle('ensure-proxy-capture', () => ensureProxyCapture());
+ipcMain.handle('ensure-proxy-capture', (_event, force = true) => ensureProxyCapture(force !== false));
 
 // The backend persists its API key to nyx.secret under NYX_HOME on first
 // boot. Expose it to the renderer so API calls can carry X-API-Key (needed

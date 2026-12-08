@@ -1,23 +1,43 @@
-# Next phases: deeper scans, wordlists, crawler and interceptor
+# Delivered depth: scans, wordlists, crawler and interceptor
 
-> Status: proposal, 2026-12-07. The workbench foundation (one record, one
-> executor, one history) is in place. This document is about depth, not a new
-> module count. Sizes are relative (S/M/L), not calendar estimates.
+> Status: **implemented**, 2026-12-08. The workbench foundation (one record, one
+> executor, one history) is in place and the phases below shipped. This document
+> is kept as the design record and the acceptance checklist, not as a roadmap of
+> unbuilt work. Sizes are relative (S/M/L), not calendar estimates.
+
+## What shipped in this pass
+
+- Normalized `RequestContext` for query, form, multipart, JSON, XML, cookie,
+  header, path and GraphQL-style bodies, plus first-class finding metadata.
+- Active matrix with baseline, benign control and confirmation; passive findings
+  enriched with location/parameter/confidence.
+- Shared wordlist catalog API and picker used by Intruder, Content Discovery and
+  Scanner payload selection.
+- Crawler canonical URLs, durable checkpoints, SPA/network endpoint inventory,
+  Site Map review and selected-branch scan handoff.
+- Interceptor request/response editing, diff, forward-all/drop-all and TTL;
+  Match & Replace preview, per-request trace and response rewrite.
+- Reliable `source=browser` tagging through a per-boot token, with the token
+  stripped before storage; Pause capture now stops the manual proxy logger but
+  leaves transparent MITM capture running.
+- A real browser demo that records a WebM and asserts `source=browser`.
+
+The remaining limits are listed at the end of this document.
 
 ## 0. What is already there
 
 | Area | Current foundation | The gap that blocks depth |
 |---|---|---|
-| Passive scan | 200+ checks registered in `modules/scanner/passive/scanner.py`, per-check timeout, bounded duplicate cache, CVSS mapping, persistent findings | Checks receive a loose `event` dict. A finding has module/CWE/title/evidence text, but no first-class `location`, `parameter`, `payload` or `confidence`. Adding checks mostly adds duplicate-looking results |
-| Active scan | `run_checks` + registry, scope/RoE/stealth gates, persistent queue, per-check budget, `param` on `CheckResult`, cross-scan dedupe | Most checks parse `parse_qsl(parsed.query)` themselves. Form, JSON, XML, multipart, cookie, header and path parameters are inconsistent or absent. No baseline/control/confirmation model |
-| Wordlists | Content Discovery: metadata (`path`, `name`, `size_bytes`, `lines`), upload with size/line caps, dedupe, preview. Fuzzer: separate path-based `expand_wordlist` and its own list | No shared catalog: category, description, source/license, hash, encoding, tags, preview with line numbers, composed lists, estimated request count, or one selection reused by Intruder/Discovery/Scanner |
-| Crawler | Playwright Chromium → system Edge/Chrome → plain BFS fallback; per-URL scope/RoE; robots/sitemap; forms; login macro; headers; form autofill | No durable crawl resume, no SPA/network-call inventory, no canonical URL dedupe or per-host rate budget, no "review sitemap, then scan selected branches" handoff |
-| Interceptor | `InterceptorEngine` pauses request/response flows, applies method/URL/header/body edits on forward, drops, TTL expiry, persistence, rules with scope/match type/regex | Queue is not a first-class workbench view; response editing, forward-all, TTL controls, match/replace diff/trace and a clear rule audit are missing |
-| Match & Replace | `MatchReplaceEngine`, ordered rules, request/response scope, regex or literal, enable/disable, rule refresh | No "what changed" trace, no preview/diff before saving, no per-request audit link from history |
-| Browser/capture | Docked browser with persisted tabs, capture badge, token-aware capture endpoint, loopback proxy | Browser-originated proxy flows are still stored with `source=proxy`, so the Browser filter is not a reliable source facet; the proxy capture toggle does not stop the logger |
+| Passive scan | 200+ checks, per-check timeout, bounded duplicate cache, CVSS mapping, persistent findings; findings now carry location/parameter/payload/confidence/evidence id/details | Remaining limit: not every legacy check knows its parameter yet; checks without context stay query-only until migrated |
+| Active scan | `run_checks` + registry, scope/RoE/stealth gates, persistent queue, normalized parameter matrix across query/form/multipart/JSON/XML/cookie/header/path, baseline + control + confirmation, cross-scan dedupe | Remaining limit: legacy checks still declare query locations; the matrix driver is used by the new families (XSS/SQLi/SSTI/LFI/open redirect) and migrates the rest in waves |
+| Wordlists | Shared `/api/wordlists` catalog used by Intruder and Content Discovery: category, description, source/license, SHA-256, line count, duplicate count, preview with line numbers, compose and request estimate; custom upload with limits | Remaining limit: a sidecar manifest for every bundled list and a multi-select picker in Scanner are follow-ups; current metadata falls back to filename categories when no manifest entry exists |
+| Crawler | Playwright Chromium → Edge/Chrome → BFS fallback; per-URL scope/RoE; robots/sitemap; forms; login macro; canonical URLs; durable checkpoints/resume; SPA/network endpoint inventory; Site Map review + selected-branch scan handoff | Remaining limit: no distributed crawl; per-host rate budget is bounded but not a full scheduler; destructive form actions stay opt-in |
+| Interceptor | `InterceptorEngine` pauses request/response flows, edits method/URL/status/headers/body, diff against original, forward, forward-all, drop, drop-all, TTL expiry, persistence, matched-rule reason | Remaining limit: WebSocket interception is still a follow-up; TTL is enforced by the engine but not shown as a per-item countdown in every view |
+| Match & Replace | Ordered rules, request/response scope, regex or literal, enable/disable, rule refresh; preview before saving, per-request before/after trace, response body/header/status rewrite | Remaining limit: trace is in-memory and bounded to the last 100 applications; it is diagnostic, not a permanent audit table |
+| Browser/capture | Docked browser with persisted tabs, capture badge, token-aware capture endpoint, loopback proxy; browser-originated flows tagged `source=browser` by a per-boot token stripped before storage; Pause capture stops the manual proxy logger while transparent MITM keeps running | Remaining limit: the token is per boot, not per tab; a user who extracts it from the browser partition could spoof the facet, but cannot bypass auth or scope |
 
-The last row is a known consistency gap, not a reason to redo the workbench.
-It is tracked in Phase 7.
+The last row was the consistency gap that made the Browser filter unreliable;
+the token fix shipped. Phase 7 keeps the regression test.
 
 ## 1. Design rules for every phase
 
@@ -368,13 +388,11 @@ is the operator workflow:
 
 **Size: S/M. Depends on: Phases 1–6 for the final demo; can start now.**
 
-- Fix the remaining browser/capture inconsistency: tag browser-originated proxy
-  flows as `source=browser` without trusting a spoofable client header (for
-  example a dedicated proxy listener/token or a shell-injected, proxy-stripped
-  marker). Until then, document that the Browser filter is not a reliable source
-  facet.
-- Make the proxy capture toggle actually control logger capture, not just the
-  UI badge.
+- Browser/capture consistency is fixed: the shell injects the per-boot token,
+  the logger validates it, and stores `source=browser` without trusting an
+  arbitrary client header.
+- Pause capture controls the manual proxy logger; transparent MITM flows keep
+  running by design.
 - Persist workbench filters, selection, scroll position, split sizes and the
   active tool per session; keep the browser tabs and panel-mount behavior that
   already works.
@@ -416,7 +434,22 @@ will keep growing query-only checks that Phase 1 then has to migrate.
 | Out-of-scope outbound requests | 0; blocked attempts counted |
 | Workbench tool switch | Browser URL, tabs, filters and selection preserved |
 
-## 11. Non-goals and risks
+## 11. What remains after this pass
+
+These are explicit follow-ups, not hidden gaps:
+
+- Migrate the remaining legacy active checks from query-only parsing to the
+  shared matrix driver; the new families already use it.
+- Persist the Match & Replace trace if it must survive a proxy restart; today it
+  is a bounded in-memory diagnostic (last 100 applications).
+- Add a full multi-select picker inside Scanner; Intruder and Discovery already
+  share the catalog and preview.
+- WebSocket interception, a per-tab browser provenance token, and a packaged
+  installer E2E (UAC → CA → LAN → scan) remain release-checklist items.
+- Issues #6/#7 (packet retention and wider protocol coverage) stay with their
+  assigned owner and are not part of this section.
+
+## 12. Non-goals and risks
 
 - **No check-count race.** Adding 50 regex checks without fixtures is worse than
   fixing the 20 checks that already exist.

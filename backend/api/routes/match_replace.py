@@ -58,9 +58,17 @@ class TestInput(BaseModel):
     input_text: str
 
 
+class PreviewInput(BaseModel):
+    match_pattern: str
+    replacement: str = ""
+    is_regex: bool = False
+    input_text: str
+
+
 class TestResult(BaseModel):
     replaced_text: str
     match_count: int
+    error: str | None = None
 
 
 import logging
@@ -172,6 +180,25 @@ async def reorder_rules(
         await db.refresh(rule)
     _refresh_match_replace(request)
     return updated
+
+
+@router.get("/trace")
+async def rule_trace(request: Request):
+    """Recent rule applications with before/after values."""
+    engine = getattr(request.app.state, "match_replace_engine", None)
+    if engine is None:
+        return {"items": []}
+    return {"items": engine.trace_snapshot()}
+
+
+@router.post("/preview", response_model=TestResult)
+async def preview_rule(body: PreviewInput):
+    from modules.match_replace.engine import MatchReplaceEngine
+
+    result = MatchReplaceEngine.preview(
+        body.match_pattern, body.replacement, body.is_regex, body.input_text
+    )
+    return TestResult(**result)
 
 
 @router.put("/{rule_id}/test", response_model=TestResult)

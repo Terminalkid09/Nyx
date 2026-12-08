@@ -1,9 +1,9 @@
 # Demo and screenshots
 
-There are four demos, from cheapest to most real. Use the first one for
-documentation and release screenshots, the second for the browser/proxy
-regression, the third for the source Electron shell, and the fourth for an
-installed build.
+There are four demos, from cheapest to most real. The first produces
+deterministic screenshots; the browser demo produces a **real video recording**
+of the running app, a screenshot and hard assertions. The third covers the
+source Electron shell and the fourth an installed build.
 
 All commands run from `desktop/`.
 
@@ -60,15 +60,25 @@ This is the regression demo for the issues found in the installed app. It:
    target is present with `response_status: 200`;
 6. switches to History and back to Browser, then asserts the `<webview>` still
    has the same URL;
-7. writes `demo/screenshots/browser-local-target.png` and prints one JSON line.
+7. asserts the captured record is tagged `source=browser` (not `proxy`), writes
+   `demo/screenshots/browser-local-target.png`, and records
+   `demo/screenshots/browser-demo.webm` with Playwright while the flow runs;
+8. prints one JSON line.
 
 Expected output:
 
 ```json
-[browser-demo] {"target":"http://127.0.0.1:.../","captured":{"method":"GET","status":200,"source":"proxy"},"survivedToolSwitch":true,"screenshot":"...browser-local-target.png"}
+[browser-demo] {"target":"http://127.0.0.1:.../","captured":{"method":"GET","status":200,"source":"browser"},"survivedToolSwitch":true,"screenshot":"...browser-local-target.png","video":"...browser-demo.webm"}
 ```
 
-![Local browser traffic captured through the proxy](assets/demo/browser-local-target.png)
+[![Local browser traffic captured through the proxy](assets/demo/browser-local-target.png)](assets/demo/browser-demo.webm)
+
+▶ [Watch the real browser demo video (WebM, 1280×720)](assets/demo/browser-demo.webm)
+
+The video is captured by Playwright from the real Electron window: it shows the
+local target loading in the docked browser, the `PROXIED` badge, the switch to
+History and back. It is not a mocked screen recording. Set `NYX_NO_VIDEO=1` to
+skip recording or `NYX_BROWSER_VIDEO` to change the output path.
 
 The badge in the bottom-right of the browser panel must read `PROXIED`, not
 `DIRECT`. This is the check that would have caught the original bug: the page
@@ -110,12 +120,14 @@ Override `NYX_CDP_URL` or `NYX_INSTALLED_SCREENSHOT` if needed. This smoke test
 does not prove that the installer, CA trust, LAN capture or UAC path works on a
 clean VM; those remain release-checklist items.
 
-## Release screenshots
+## Release screenshots and video
 
 The release workflow runs the deterministic demo on every `v*` tag and attaches
-the three screenshots to the GitHub release. The copies under
-`docs/assets/demo/` are the stable documentation images; `demo/screenshots/`
-is gitignored and can be regenerated at any time.
+the three screenshots to the GitHub release. The browser demo produces the
+`browser-demo.webm` recording; the copies under `docs/assets/demo/` are the
+stable documentation assets, while `demo/screenshots/` is gitignored and can be
+regenerated at any time. The deterministic screenshots are documentation; the
+browser video is real evidence of the capture path.
 
 ## What the demo does not cover
 
@@ -125,4 +137,6 @@ is gitignored and can be regenerated at any time.
   mode, WebSocket capture or long-running sessions.
 - There is no full installer E2E yet. The installed smoke attaches to a running
   app and checks the UI; it does not drive an install/UAC/CA flow.
+- The recorded video is only as broad as the scripted flow: it does not click
+  every burp-style panel or prove scanner detection quality.
 - The demo is not a substitute for the backend/frontend test suites.

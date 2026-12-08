@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('nyxDesktop', {
   // Returns the state after the backend accepted the toggle, so the caller can
   // keep its badge truthful instead of assuming the request succeeded.
   setProxyCapture: (active) => ipcRenderer.invoke('set-proxy-capture', active),
-  ensureProxyCapture: () => ipcRenderer.invoke('ensure-proxy-capture'),
+  ensureProxyCapture: (force = true) => ipcRenderer.invoke('ensure-proxy-capture', force),
   getProxyState: () => ipcRenderer.invoke('browser-proxy-state'),
   onProxyState: (callback) => {
     const listener = (_event, state) => callback(state);

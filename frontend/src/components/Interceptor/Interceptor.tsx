@@ -10,6 +10,8 @@ import {
   fetchPausedItems,
   forwardItem,
   dropItem,
+  forwardAll,
+  dropAll,
 } from '../../api/endpoints/interceptor'
 import { InterceptorRule, InterceptedItem } from '../../types'
 
@@ -21,6 +23,8 @@ export function Interceptor() {
   const [selectedItem, setSelectedItem] = useState<InterceptedItem | null>(null)
   const [editMethod, setEditMethod] = useState('')
   const [editUrl, setEditUrl] = useState('')
+  const [editStatus, setEditStatus] = useState('')
+  const [showDiff, setShowDiff] = useState(false)
   const [editHeaders, setEditHeaders] = useState('')
   const [editBody, setEditBody] = useState('')
   const [showAddRule, setShowAddRule] = useState(false)
@@ -74,12 +78,17 @@ export function Interceptor() {
   const handleForward = async (item: InterceptedItem) => {
     try {
       const mods: any = {}
-      if (editMethod && selectedItem?.id === item.id) mods.method = editMethod
-      if (editUrl && selectedItem?.id === item.id) mods.url = editUrl
+      const isResponse = item.direction === 'response'
+      if (!isResponse && editMethod && selectedItem?.id === item.id) mods.method = editMethod
+      if (!isResponse && editUrl && selectedItem?.id === item.id) mods.url = editUrl
+      if (isResponse && editStatus && selectedItem?.id === item.id) {
+        const parsed = Number(editStatus)
+        if (Number.isFinite(parsed)) mods.status = parsed
+      }
       if (selectedItem?.id === item.id && editHeaders.trim()) {
         try { mods.headers = JSON.parse(editHeaders) } catch {}
       }
-      if (selectedItem?.id === item.id && editBody) {
+      if (selectedItem?.id === item.id) {
         mods.body = editBody
       }
       await forwardItem(item.id, mods)
@@ -102,13 +111,36 @@ export function Interceptor() {
 
   const selectItem = (item: InterceptedItem) => {
     setSelectedItem(item)
+    setShowDiff(false)
     setEditMethod(item.modified_method || item.method || '')
     setEditUrl(item.modified_url || item.url || '')
-    const baseHeaders = item.modified_headers || item.headers || {}
+    setEditStatus(String(item.modified_status ?? item.status_code ?? ''))
+    const isResponse = item.direction === 'response'
+    const baseHeaders = item.modified_headers || (isResponse ? item.response_headers : item.headers) || {}
     if (Object.keys(baseHeaders).length) setEditHeaders(JSON.stringify(baseHeaders, null, 2))
     else setEditHeaders('')
-    const baseBody = item.modified_body ?? item.body ?? ''
+    const baseBody = item.modified_body ?? (isResponse ? item.response_body : item.body) ?? ''
     setEditBody(baseBody)
+  }
+
+  const handleForwardAll = async () => {
+    try {
+      await forwardAll()
+      setPausedItems([])
+      setSelectedItem(null)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
+
+  const handleDropAll = async () => {
+    try {
+      await dropAll()
+      setPausedItems([])
+      setSelectedItem(null)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
   }
 
   const handleAddRule = async () => {
@@ -192,6 +224,20 @@ export function Interceptor() {
           <span className="text-xs text-gray-500 ml-auto">
             {pausedItems.length} paused
           </span>
+          <button
+            onClick={handleForwardAll}
+            disabled={pausedItems.length === 0}
+            className="px-2 py-1 rounded text-[10px] border border-emerald-700/50 text-emerald-300 hover:bg-emerald-900/20 disabled:opacity-40"
+          >
+            Forward all
+          </button>
+          <button
+            onClick={handleDropAll}
+            disabled={pausedItems.length === 0}
+            className="px-2 py-1 rounded text-[10px] border border-red-700/50 text-red-300 hover:bg-red-900/20 disabled:opacity-40"
+          >
+            Drop all
+          </button>
         </div>
 
         <div>
@@ -275,24 +321,46 @@ export function Interceptor() {
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="text-xs text-gray-500 block mb-1">Method</label>
-                <input
-                  className="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-purple-300"
-                  value={editMethod}
-                  onChange={(e) => setEditMethod(e.target.value)}
-                />
+            {selectedItem.direction === 'response' ? (
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-xs text-gray-500 block mb-1">Status</label>
+                  <input
+                    className="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-green-300"
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                    inputMode="numeric"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="text-xs text-gray-500 block mb-1">URL</label>
+                  <input
+                    className="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-gray-500"
+                    value={selectedItem.url || ''}
+                    readOnly
+                  />
+                </div>
               </div>
-              <div className="col-span-2">
-                <label className="text-xs text-gray-500 block mb-1">URL</label>
-                <input
-                  className="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-gray-300"
-                  value={editUrl}
-                  onChange={(e) => setEditUrl(e.target.value)}
-                />
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-xs text-gray-500 block mb-1">Method</label>
+                  <input
+                    className="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-purple-300"
+                    value={editMethod}
+                    onChange={(e) => setEditMethod(e.target.value)}
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="text-xs text-gray-500 block mb-1">URL</label>
+                  <input
+                    className="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-gray-300"
+                    value={editUrl}
+                    onChange={(e) => setEditUrl(e.target.value)}
+                  />
+                </div>
               </div>
-            </div>
+            )}
             <div>
               <label className="text-xs text-gray-500 block mb-1">Headers (JSON)</label>
               <textarea
@@ -311,7 +379,7 @@ export function Interceptor() {
                 placeholder="Request/response body (empty if none). Automatically prefilled from the intercepted content."
               />
             </div>
-            <div className="flex gap-2">
+            <div className="flex gap-2 items-center">
               <button
                 onClick={() => handleForward(selectedItem)}
                 className="bg-green-600 hover:bg-green-700 px-3 py-1 rounded text-xs font-medium flex items-center gap-1"
@@ -324,7 +392,33 @@ export function Interceptor() {
               >
                 <XCircle size={12} /> Drop
               </button>
+              <button
+                onClick={() => setShowDiff((value) => !value)}
+                className="px-2 py-1 rounded text-xs border border-gray-700 text-gray-300 hover:bg-gray-800"
+              >
+                {showDiff ? 'Hide diff' : 'Show diff'}
+              </button>
             </div>
+            {showDiff && (
+              <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                <div>
+                  <div className="text-gray-500 mb-1">Original</div>
+                  <pre className="bg-gray-950 border border-gray-800 rounded p-2 max-h-40 overflow-auto whitespace-pre-wrap break-all">
+                    {selectedItem.direction === 'response'
+                      ? `HTTP ${selectedItem.status_code ?? ''}\n${JSON.stringify(selectedItem.response_headers || {}, null, 2)}\n\n${selectedItem.response_body || ''}`
+                      : `${selectedItem.method || ''} ${selectedItem.url || ''}\n${JSON.stringify(selectedItem.headers || {}, null, 2)}\n\n${selectedItem.body || ''}`}
+                  </pre>
+                </div>
+                <div>
+                  <div className="text-gray-500 mb-1">Edited</div>
+                  <pre className="bg-gray-950 border border-gray-800 rounded p-2 max-h-40 overflow-auto whitespace-pre-wrap break-all">
+                    {selectedItem.direction === 'response'
+                      ? `HTTP ${editStatus || ''}\n${editHeaders}\n\n${editBody}`
+                      : `${editMethod} ${editUrl}\n${editHeaders}\n\n${editBody}`}
+                  </pre>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -295,27 +295,47 @@ class InterceptorEngine:
     # --- API-facing methods ---
 
     async def forward_item(self, item_id: str, modifications: dict | None = None):
-        """Apply optional modifications to a paused flow and resume it."""
+        """Apply optional modifications to a paused flow and resume it.
+
+        Response items edit ``flow.response``: changing ``flow.request`` for a
+        paused response would forward the original bytes back to the client and
+        silently ignore the operator's edit.
+        """
         with self._lock:
             flow = self._paused_flows.pop(item_id, None)
+            paused_info = self.paused_items.get(item_id) or {}
 
         if not flow:
             raise ValueError("Item not found or already handled")
+        direction = paused_info.get("direction", "request")
 
         if modifications:
-            if "method" in modifications:
-                flow.request.method = modifications["method"]
-            if "url" in modifications:
-                flow.request.url = modifications["url"]
-            if "headers" in modifications and isinstance(modifications["headers"], dict):
-                flow.request.headers.clear()
-                for k, v in modifications["headers"].items():
-                    flow.request.headers[k] = str(v)
-            if "body" in modifications:
-                body_bytes = modifications["body"]
-                if isinstance(body_bytes, str):
-                    body_bytes = body_bytes.encode("utf-8")
-                flow.request.content = body_bytes
+            if direction == "response" and flow.response is not None:
+                if "status" in modifications and modifications["status"] is not None:
+                    flow.response.status_code = int(modifications["status"])
+                if "headers" in modifications and isinstance(modifications["headers"], dict):
+                    flow.response.headers.clear()
+                    for k, v in modifications["headers"].items():
+                        flow.response.headers[k] = str(v)
+                if "body" in modifications:
+                    body_bytes = modifications["body"]
+                    if isinstance(body_bytes, str):
+                        body_bytes = body_bytes.encode("utf-8")
+                    flow.response.content = body_bytes
+            else:
+                if "method" in modifications:
+                    flow.request.method = modifications["method"]
+                if "url" in modifications:
+                    flow.request.url = modifications["url"]
+                if "headers" in modifications and isinstance(modifications["headers"], dict):
+                    flow.request.headers.clear()
+                    for k, v in modifications["headers"].items():
+                        flow.request.headers[k] = str(v)
+                if "body" in modifications:
+                    body_bytes = modifications["body"]
+                    if isinstance(body_bytes, str):
+                        body_bytes = body_bytes.encode("utf-8")
+                    flow.request.content = body_bytes
 
         async with AsyncSessionLocal() as db:
             result = await db.execute(
@@ -326,6 +346,7 @@ class InterceptorEngine:
                 if modifications:
                     item.modified_method = modifications.get("method")
                     item.modified_url = modifications.get("url")
+                    item.modified_status = modifications.get("status")
                     item.modified_headers = modifications.get("headers")
                     item.modified_body = modifications.get("body")
                 item.status = "forwarded"
@@ -371,6 +392,32 @@ class InterceptorEngine:
             "type": "interceptor.item.dropped",
             "item_id": item_id,
         })
+
+    async def forward_all(self, modifications: dict | None = None) -> int:
+        """Forward every paused item; returns how many were released."""
+        with self._lock:
+            ids = list(self._paused_flows.keys())
+        forwarded = 0
+        for item_id in ids:
+            try:
+                await self.forward_item(item_id, modifications)
+                forwarded += 1
+            except ValueError:
+                continue
+        return forwarded
+
+    async def drop_all(self) -> int:
+        """Drop every paused item; returns how many were released."""
+        with self._lock:
+            ids = list(self._paused_flows.keys())
+        dropped = 0
+        for item_id in ids:
+            try:
+                await self.drop_item(item_id)
+                dropped += 1
+            except ValueError:
+                continue
+        return dropped
 
     def pause_intercept(self):
         """Temporarily stop intercepting new flows."""

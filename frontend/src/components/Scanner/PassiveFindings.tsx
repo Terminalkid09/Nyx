@@ -294,6 +294,20 @@ export function PassiveFindings() {
                     )}
                   </div>
                 </div>
+                <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono">
+                  {f.location && <span className="px-1.5 py-0.5 rounded bg-sky-900/30 text-sky-300">location: {f.location}</span>}
+                  {f.param && <span className="px-1.5 py-0.5 rounded bg-purple-900/30 text-purple-300">param: {f.param}</span>}
+                  {f.confidence && (
+                    <span className={`px-1.5 py-0.5 rounded ${
+                      f.confidence === 'confirmed'
+                        ? 'bg-emerald-900/30 text-emerald-300'
+                        : 'bg-amber-900/30 text-amber-300'
+                    }`}>
+                      {f.confidence}
+                    </span>
+                  )}
+                  {f.payload && <span className="px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 truncate max-w-[240px]" title={f.payload}>payload: {f.payload}</span>}
+                </div>
                 <p className="text-xs text-gray-400">{f.description}</p>
                 {f.evidence && (
                   <pre className="mt-2 text-xs text-gray-500 bg-gray-950 p-2 rounded overflow-x-auto">

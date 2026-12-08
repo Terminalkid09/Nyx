@@ -239,6 +239,17 @@ export function BrowserPanel() {
   const desktop = typeof window !== 'undefined' ? (window as any).nyxDesktop : undefined
   const active = tabs.find((tab) => tab.id === activeId) || tabs[0]
 
+  // Opening the Browser tool is an explicit request to capture its traffic.
+  // This runs once per mount; later navigations pass force=false so the user's
+  // Pause capture choice survives.
+  useEffect(() => {
+    let mounted = true
+    desktop?.ensureProxyCapture?.(true)
+      .then((state: ProxyState) => { if (mounted && state) setProxyState(state) })
+      .catch(() => {})
+    return () => { mounted = false }
+  }, [desktop])
+
   useEffect(() => {
     let mounted = true
     desktop?.getProxyState?.()
@@ -312,10 +323,10 @@ export function BrowserPanel() {
     })
   }, [activeId])
 
-  const ensureCapture = useCallback(async () => {
+  const ensureCapture = useCallback(async (force = false) => {
     if (!desktop?.ensureProxyCapture) return
     try {
-      const state = await desktop.ensureProxyCapture()
+      const state = await desktop.ensureProxyCapture(force)
       if (state) setProxyState(state)
       if (state && state.capture === false) {
         setCaptureError('Proxy capture is still off: this page will load directly.')
@@ -332,7 +343,9 @@ export function BrowserPanel() {
       if (!target) return
       updateTab(active.id, { address: target, url: target === 'about:blank' ? '' : target })
       setCaptureError('')
-      await ensureCapture()
+      // Do not re-enable capture on every navigation: that made the Pause
+      // capture button impossible to keep pressed while browsing.
+      await ensureCapture(false)
       try {
         views.current[active.id]?.loadURL?.(target)
       } catch {

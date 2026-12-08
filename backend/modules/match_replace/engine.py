@@ -1,6 +1,8 @@
 import re
+import time
 import asyncio
 import logging
+from collections import deque
 from mitmproxy import http
 from sqlalchemy import select
 
@@ -17,6 +19,9 @@ class MatchReplaceEngine:
         self.event_bus = event_bus
         self._rules: list[MatchReplaceRule] = []
         self._refresh_task: asyncio.Task | None = None
+        # Bounded audit of what actually changed. Without this a rule can
+        # silently rewrite traffic and the operator has no way to see it.
+        self._traces: deque[dict] = deque(maxlen=100)
 
     def start_refresh_task(self):
         self._refresh_task = asyncio.create_task(self._periodic_refresh())
@@ -63,15 +68,27 @@ class MatchReplaceEngine:
             if not is_request and scope not in ("response", "response_header", "response_body"):
                 continue
             try:
-                self._apply_rule(flow, rule)
+                changes = self._apply_rule(flow, rule)
+                if changes:
+                    self._traces.appendleft({
+                        "ts": time.time(),
+                        "rule_id": str(getattr(rule, "id", "")),
+                        "rule": rule.name,
+                        "scope": rule.scope,
+                        "direction": "request" if is_request else "response",
+                        "method": flow.request.method,
+                        "url": flow.request.pretty_url,
+                        "changes": changes,
+                    })
             except Exception as e:
                 logger.error("Error applying rule %s: %s", rule.name, e)
 
-    def _apply_rule(self, flow: http.HTTPFlow, rule: MatchReplaceRule):
+    def _apply_rule(self, flow: http.HTTPFlow, rule: MatchReplaceRule) -> list[dict]:
         pattern = rule.match_pattern
         replacement = rule.replacement
         if not pattern:
-            return
+            return []
+        changes: list[dict] = []
 
         if rule.is_regex:
             def replacer(text: str) -> str:
@@ -92,6 +109,11 @@ class MatchReplaceEngine:
                 new = replacer(old)
                 if new != old:
                     headers[key] = new
+                    changes.append({
+                        "field": f"header:{key}",
+                        "before": old[:300],
+                        "after": new[:300],
+                    })
 
         if scope in ("request", "request_body"):
             if flow.request.content:
@@ -103,6 +125,7 @@ class MatchReplaceEngine:
                     new_text = replacer(text)
                     if new_text != text:
                         flow.request.content = new_text.encode("utf-8")
+                        changes.append({"field": "body", "before": text[:300], "after": new_text[:300]})
                 except Exception:
                     pass
         elif scope in ("response", "response_body"):
@@ -115,6 +138,7 @@ class MatchReplaceEngine:
                     new_text = replacer(text)
                     if new_text != text:
                         flow.response.content = new_text.encode("utf-8")
+                        changes.append({"field": "body", "before": text[:300], "after": new_text[:300]})
                 except Exception:
                     pass
 
@@ -123,3 +147,23 @@ class MatchReplaceEngine:
             new_url = replacer(url)
             if new_url != url:
                 flow.request.url = new_url
+                changes.append({"field": "url", "before": url[:300], "after": new_url[:300]})
+        return changes
+
+    def trace_snapshot(self) -> list[dict]:
+        return list(self._traces)
+
+    @staticmethod
+    def preview(pattern: str, replacement: str, is_regex: bool, text: str) -> dict:
+        """Apply one rule to a sample without touching live traffic."""
+        if not pattern:
+            return {"replaced_text": text, "match_count": 0, "error": None}
+        try:
+            if is_regex:
+                replaced, count = re.subn(pattern, replacement, text)
+            else:
+                count = text.count(pattern)
+                replaced = text.replace(pattern, replacement)
+            return {"replaced_text": replaced, "match_count": count, "error": None}
+        except re.error as exc:
+            return {"replaced_text": text, "match_count": 0, "error": str(exc)}

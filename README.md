@@ -76,16 +76,19 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 
 ![Workbench history](docs/assets/demo/workbench-history.png)
 
-The demos cover four modes: a deterministic mocked Workbench demo, a real Electron browser demo against a local target with token mode and tool-switch persistence, the source Electron shell, and an installed build over CDP (manual). `cd desktop && npm run demo`, `npm run demo:browser`, and `npm run demo:electron` are documented in [docs/DEMO.md](docs/DEMO.md).
+[▶ Real browser demo video](docs/assets/demo/browser-demo.webm) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
+
+The demos cover four modes: a deterministic mocked Workbench demo, a real Electron browser demo against a local target with token mode and tool-switch persistence (screenshot + WebM recording), the source Electron shell, and an installed build over CDP (manual). `cd desktop && npm run demo`, `npm run demo:browser`, and `npm run demo:electron` are documented in [docs/DEMO.md](docs/DEMO.md).
 
 ---
 
 ## Features
 
-- **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, send-to everywhere, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
+- **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, reliable `source=browser` tagging, send-to everywhere, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
 - **Traffic**: intercepting proxy, HTTPS, WebSockets, Site Map, HAR, PCAP, LAN capture, activity monitor.
 - **MITM**: regular/transparent, ARP/DHCP/NDP/DNS spoofing, CA portal, QUIC blocking, WiFi AP, WinDivert. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-- **Scanning**: 210+ passive, ~150 active checks, custom regex, content discovery, Playwright crawler, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
+- **Scanning**: 210+ passive, ~150 active checks, normalized query/form/JSON/XML/cookie/header/path context, baseline/control confirmation, shared wordlist catalog, crawler resume + Site Map handoff, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
+- **Burp-style control**: interceptor queue with request/response editing, diff, forward-all/drop-all, TTL; Match & Replace preview, trace and response rewrite.
 - **Tools**: Repeater, Fuzzer, Interceptor, Match&Replace, Sequencer, Comparer, Decoder, API inspector, session handling, A/B, auth tester.
 - **Automation**: scheduled scans, webhooks, auto-report, auto-exploit, recommendations, scan policies/templates, OAST collaborator.
 - **Reporting**: JSON/HTML/Markdown, OWASP/PCI-DSS/GDPR/NIS2/ISO, triage, evidence.
@@ -100,7 +103,7 @@ The demos cover four modes: a deterministic mocked Workbench demo, a real Electr
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
 | [docs/DEMO.md](docs/DEMO.md) | demo commands and screenshots, mocked vs real |
 | [docs/DIAGRAMS.md](docs/DIAGRAMS.md) | draw.io sources, rendered diagrams and editing |
-| [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | next phases: scan fields, wordlists, crawler, interceptor |
+| [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | delivered depth, acceptance checklist and remaining limits |
 | [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |
 | [docs/TESTING.md](docs/TESTING.md) | Track 1/2/3, test targets |

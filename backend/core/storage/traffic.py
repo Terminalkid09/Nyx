@@ -14,6 +14,13 @@ from core.storage.models import Request, Session
 from core.config import settings
 
 DEFAULT_SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+KNOWN_CAPTURE_SOURCES = {"proxy", "browser"}
+
+
+def _source(event: dict) -> str:
+    """Capture provenance from the proxy logger; never trust arbitrary values."""
+    source = str(event.get("source") or "proxy").lower()
+    return source if source in KNOWN_CAPTURE_SOURCES else "proxy"
 # Dedicated session for MITM-captured traffic. MITM start stamps the proxy
 # with this fixed ID and the frontend switches the active session to it, so
 # intercepted traffic is always visible in the Proxy tab — independent of
@@ -166,7 +173,7 @@ class TrafficStorageService:
                 db.add(Request(
                     id=request_id,
                     session_id=self._uuid(event.get("session_id"), DEFAULT_SESSION_ID),
-                    source="proxy",
+                    source=_source(event),
                     method=(event.get("method") or "GET")[:16],
                     url=event.get("url") or "",
                     host=(event.get("host") or "")[:512],
@@ -201,7 +208,7 @@ class TrafficStorageService:
                     request = Request(
                         id=request_id,
                         session_id=self._uuid(event.get("session_id"), DEFAULT_SESSION_ID),
-                        source="proxy",
+                        source=_source(event),
                         method=(event.get("method") or "GET")[:16],
                         url=event.get("url") or "",
                         host=(event.get("host") or "")[:512],

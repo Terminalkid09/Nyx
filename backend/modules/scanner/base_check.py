@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -17,6 +17,17 @@ class CheckResult:
     # active scanner used to dedupe on (cwe, title) only and silently dropped
     # every vulnerable parameter after the first.
     param: str | None = None
+    # Where the parameter lives: query | form | json | multipart | xml |
+    # cookie | header | path | graphql. Empty means "unknown/legacy" and keeps
+    # the old dedupe key so existing findings are not duplicated.
+    location: str | None = None
+    # The exact value sent to prove the finding, and how sure we are. Confidence
+    # is one of confirmed | firm | tentative.
+    payload: str | None = None
+    confidence: str | None = None
+    evidence_request_id: str | None = None
+    # Check-specific context (JSON pointer, header name, baseline status, ...).
+    metadata: dict = field(default_factory=dict)
 
 
 # A scan-level budget for payload-driven checks. The scanner sets this before

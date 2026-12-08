@@ -22,6 +22,7 @@ const desktopDir = path.resolve(here, '..')
 const repoRoot = path.resolve(desktopDir, '..')
 const venvScripts = path.join(repoRoot, '.venv315', 'Scripts')
 const output = process.env.NYX_BROWSER_SCREENSHOT || path.join(here, 'screenshots', 'browser-local-target.png')
+const videoOutput = process.env.NYX_BROWSER_VIDEO || path.join(here, 'screenshots', 'browser-demo.webm')
 
 function freePort(start = 8247) {
   return new Promise((resolve, reject) => {
@@ -67,12 +68,20 @@ async function main() {
     API_REQUIRE_SESSION_TOKEN: '1',
   }
 
+  await fs.mkdir(path.dirname(videoOutput), { recursive: true })
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${userData}`],
     cwd: desktopDir,
     env,
     timeout: 120_000,
+    // A real recording of the real run, not a mock: Playwright captures the
+    // Electron page while the smoke drives the docked browser and the proxy.
+    recordVideo: process.env.NYX_NO_VIDEO === '1' ? undefined : {
+      dir: path.join(userData, 'video'),
+      size: { width: 1280, height: 720 },
+    },
   })
+  let pageVideo = null
   try {
     let page = null
     await waitFor(() => {
@@ -85,6 +94,7 @@ async function main() {
       return false
     }, 120_000, 500)
     if (!page) throw new Error('Nyx main window did not load')
+    pageVideo = page.video()
 
     await page.getByText('Dashboard', { exact: true }).first().waitFor({ timeout: 120_000 })
     const skip = page.getByText('Skip Tour')
@@ -129,6 +139,9 @@ async function main() {
       return captured?.response_status === 200
     }, 20_000)
 
+    if (captured.source !== 'browser') {
+      throw new Error(`Browser traffic was tagged source=${captured.source}, expected source=browser`)
+    }
     await page.screenshot({ path: output })
 
     await page.getByRole('button', { name: 'History', exact: true }).click()
@@ -153,9 +166,17 @@ async function main() {
       },
       survivedToolSwitch: true,
       screenshot: output,
+      video: pageVideo ? videoOutput : null,
     })}`)
   } finally {
     await app.close()
+    if (pageVideo) {
+      try {
+        await pageVideo.saveAs(videoOutput)
+      } catch (error) {
+        console.warn('[browser-demo] video save failed:', error.message)
+      }
+    }
     await new Promise((resolve) => targetServer.close(resolve))
     await fs.rm(userData, { recursive: true, force: true }).catch(() => {})
   }

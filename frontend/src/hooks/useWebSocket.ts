@@ -81,7 +81,9 @@ export function useWebSocket() {
         addRequest({
           ...e,
           id: e.request_id,
-          source: 'proxy',
+          // Live events must keep the provenance the backend decided. Hard-coding
+          // 'proxy' made browser rows look like proxy rows until a reload.
+          source: e.source || 'proxy',
           http_version: e.http_version || 'HTTP/1.1',
           timestamp: e.timestamp || new Date().toISOString(),
           is_flagged: false,

@@ -71,15 +71,18 @@ SQLite `nyx.db` default; PostgreSQL via `DATABASE_URL=postgresql+asyncpg://...`.
 - Local console windows are not flashed. Backend and helper subprocesses use
   hidden process helpers on Windows; the Electron shell also launches child
   processes with `windowsHide: true`.
-- Known consistency gap: browser-originated proxy flows are currently stored
-  with `source=proxy`, so the Browser filter is not yet a reliable source
-  facet. Fixing this without a spoofable client header is part of
-  [NEXT_PHASES.md](NEXT_PHASES.md).
+- Browser provenance: the shell installs `X-Nyx-Browser-Token` on webRequests
+  that actually traverse the proxy (never on paused/direct traffic). The
+  logger compares it in constant time with the per-boot secret, tags the record
+  `source=browser`, and strips the header before storage or forwarding. A page
+  cannot spoof the facet because it does not know the secret.
+- Pause capture stops the manual proxy logger; transparent MITM flows keep
+  running because they are target-device traffic, not the docked browser.
 
 ## Packaging and demos
 
 - `desktop/nyx-backend.spec` collects `curl_cffi` submodules and native libraries; the Docker image installs `requirements-stealth.txt`; CI verifies `import curl_cffi` before PyInstaller.
 - `desktop/demo/run-demo.mjs` builds and serves the frontend, then `workbench-demo.mjs` mocks the API at the network layer and captures `workbench-history.png`, `workbench-repeater.png` and `settings-stealth-preview.png`. The release workflow runs it on every `v*` tag and attaches the screenshots to the GitHub release.
-- `desktop/demo/browser-smoke.mjs` (npm run demo:browser) launches the real Electron shell in token mode, browses a local target, verifies the request appears in the unified history, and checks that the webview survives a Workbench tool switch. It is documented in [DEMO.md](DEMO.md).
+- `desktop/demo/browser-smoke.mjs` (npm run demo:browser) launches the real Electron shell in token mode, browses a local target, asserts the record is `source=browser`, records `browser-demo.webm`, and checks that the webview survives a Workbench tool switch. It is documented in [DEMO.md](DEMO.md).
 - `desktop/demo/electron-smoke.mjs` (npm run demo:electron) launches the source Electron shell and captures a shell screenshot without a backend.
-- Diagram sources and rendered PNG/SVG are documented in [DIAGRAMS.md](DIAGRAMS.md); the phase plan is in [NEXT_PHASES.md](NEXT_PHASES.md).
+- Diagram sources and rendered PNG/SVG are embedded in [DIAGRAMS.md](DIAGRAMS.md); the delivered acceptance record is in [NEXT_PHASES.md](NEXT_PHASES.md).

@@ -49,6 +49,7 @@ class RuleResponse(BaseModel):
 class ForwardModifications(BaseModel):
     method: str | None = None
     url: str | None = None
+    status: int | None = None
     headers: dict | None = None
     body: str | None = None
 
@@ -156,3 +157,15 @@ async def drop_item(item_id: str, request: Request):
     except ValueError as e:
         raise HTTPException(404, detail=str(e))
     return {"status": "dropped"}
+
+
+@router.post("/forward-all")
+async def forward_all(request: Request):
+    engine = _get_engine(request)
+    return {"forwarded": await engine.forward_all()}
+
+
+@router.post("/drop-all")
+async def drop_all(request: Request):
+    engine = _get_engine(request)
+    return {"dropped": await engine.drop_all()}

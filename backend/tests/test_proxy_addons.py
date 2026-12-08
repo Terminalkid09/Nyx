@@ -1,10 +1,51 @@
-"""Unit tests for the TLS-failure tracker addon."""
+"""Unit tests for proxy addons."""
 from types import SimpleNamespace
 
 import pytest
 
 from core.proxy.addons.logger import LoggerAddon
 from core.proxy.addons.tls_fail import TlsFailTracker
+from core.storage.traffic import _source
+
+
+def _request_flow(headers=None, proxy_mode="regular", content=b""):
+    request = SimpleNamespace(
+        method="GET",
+        pretty_host="example.com",
+        pretty_url="http://example.com/a?x=1",
+        path="/a?x=1",
+        port=80,
+        scheme="http",
+        http_version="HTTP/1.1",
+        headers=dict(headers or {}),
+        content=content,
+    )
+    return SimpleNamespace(
+        request=request,
+        response=None,
+        metadata={},
+        client_conn=SimpleNamespace(
+            peername=("127.0.0.1", 40000),
+            proxy_mode=SimpleNamespace(type_name=proxy_mode),
+        ),
+    )
+
+
+def _engine(capture_active=True):
+    events = []
+
+    def emit(event):
+        events.append(event)
+
+    engine = SimpleNamespace(
+        port=8080,
+        host="127.0.0.1",
+        current_session_id="00000000-0000-0000-0000-000000000001",
+        capture_active=capture_active,
+        emit_event=emit,
+    )
+    engine.events = events
+    return engine
 
 
 def _flow(client_ip="192.168.1.163", host="example.com"):
@@ -31,6 +72,52 @@ class TestLoggerSelfTraffic:
         external = SimpleNamespace(request=SimpleNamespace(pretty_host="example.com", port=8080))
         assert addon._is_self_traffic(loop) is True
         assert addon._is_self_traffic(external) is False
+
+
+class TestCaptureSource:
+    def test_browser_token_marks_source_and_is_removed(self, monkeypatch):
+        from core.proxy.addons import logger as logger_mod
+
+        monkeypatch.setattr(logger_mod.settings, "BROWSER_PROXY_TOKEN", "s3cret")
+        engine = _engine()
+        flow = _request_flow(headers={"X-Nyx-Browser-Token": "s3cret", "Host": "example.com"})
+
+        LoggerAddon(engine).request(flow)
+
+        assert engine.events[0]["source"] == "browser"
+        assert "X-Nyx-Browser-Token" not in engine.events[0]["request_headers"]
+        assert "x-nyx-browser-token" not in {k.lower() for k in flow.request.headers}
+        assert flow.metadata["nyx_source"] == "browser"
+
+    def test_wrong_or_missing_token_is_plain_proxy(self, monkeypatch):
+        from core.proxy.addons import logger as logger_mod
+
+        monkeypatch.setattr(logger_mod.settings, "BROWSER_PROXY_TOKEN", "s3cret")
+        for headers in ({"X-Nyx-Browser-Token": "guess"}, {}):
+            engine = _engine()
+            LoggerAddon(engine).request(_request_flow(headers=headers))
+            assert engine.events[0]["source"] == "proxy"
+
+    def test_paused_manual_capture_is_not_logged(self, monkeypatch):
+        from core.proxy.addons import logger as logger_mod
+
+        monkeypatch.setattr(logger_mod.settings, "BROWSER_PROXY_TOKEN", "")
+        engine = _engine(capture_active=False)
+        LoggerAddon(engine).request(_request_flow(proxy_mode="regular"))
+        assert engine.events == []
+
+    def test_paused_capture_keeps_transparent_mitm(self, monkeypatch):
+        from core.proxy.addons import logger as logger_mod
+
+        monkeypatch.setattr(logger_mod.settings, "BROWSER_PROXY_TOKEN", "")
+        engine = _engine(capture_active=False)
+        LoggerAddon(engine).request(_request_flow(proxy_mode="transparent"))
+        assert len(engine.events) == 1
+
+    def test_storage_source_whitelist(self):
+        assert _source({"source": "browser"}) == "browser"
+        assert _source({"source": "repeater"}) == "proxy"
+        assert _source({}) == "proxy"
 
 
 class TestTlsFailTracker:

@@ -9,7 +9,7 @@ re-export, and commit all three.
 |---|---|---|
 | System architecture | Which processes exist, how the Electron shell talks to the backend, where traffic and data live | [`diagrams/system-architecture.drawio`](diagrams/system-architecture.drawio) |
 | Request lifecycle | How one HTTP request is captured or replayed, and how it becomes a history row | [`diagrams/request-lifecycle.drawio`](diagrams/request-lifecycle.drawio) |
-| Scan pipeline | Where the current scan foundation ends and where wordlists, the next passive/active depth, and the interceptor fit | [`diagrams/scan-pipeline.drawio`](diagrams/scan-pipeline.drawio) |
+| Scan pipeline | Normalized request context, passive/active confirmation, shared wordlists, crawler handoff and the interceptor rule queue | [`diagrams/scan-pipeline.drawio`](diagrams/scan-pipeline.drawio) |
 
 ## 1. System architecture
 
@@ -59,25 +59,27 @@ The browser path has two additional details that are easy to miss:
   first navigation. The renderer also shows a `PROXIED` / `DIRECT` badge so the
   operator can see which path was actually used.
 
-## 3. Scan pipeline and next depth
+## 3. Scan pipeline and operator control
 
 ![Scan pipeline](diagrams/scan-pipeline.png)
 
-This is the only diagram that mixes current code with proposed work. The
-legend at the bottom is deliberate:
+This diagram is the whole burp-style loop as it exists today:
 
-- **Solid blue/amber** = the current foundation: normalizer, passive checks,
-  persistent `ScanQueue`, `HttpExecutor`, target.
-- **Teal** = the wordlist catalog work planned in
-  [`NEXT_PHASES.md`](NEXT_PHASES.md) (shared metadata, preview, dedupe).
-- **Pink** = interceptor / Match & Replace depth: a paused queue with edit,
-  forward, drop, TTL and an auditable rule trace.
+- **Blue** = the single normalized `RequestContext`: query, form, multipart,
+  JSON, XML, cookie, header and path parameters. Passive and active checks read
+  this instead of each parsing the request their own way.
+- **Solid amber** = the persistent `ScanQueue`, baseline/control/confirmation
+  matrix, `HttpExecutor`, scope/RoE/stealth gate and target.
+- **Teal** = the shared wordlist catalog: bundled + custom lists, categories,
+  preview with line numbers, source/license, SHA-256, dedupe and request
+  estimate. The same catalog feeds Intruder, Content Discovery and Scanner.
+- **Pink** = the interceptor queue and Match & Replace: request/response edit,
+  forward, forward-all, drop-all, TTL, rule preview and an auditable trace.
 
-The "More fields per finding" box is the main gap: the scan result currently
-stores module, CWE, title, evidence text and CVSS, but not a first-class
-`parameter` / `location` / `confidence`. The plan adds those before adding more
-checks; otherwise a bigger check count produces more duplicate findings, not
-better findings.
+The finding boxes show the fields added to make the new depth useful:
+`location`, `param`, `payload`, `confidence`, `evidence_request_id` and
+`details`. Without them, a larger check matrix produces duplicate-looking
+findings instead of evidence an operator can act on.
 
 ## Editing and exporting
 
@@ -97,6 +99,14 @@ On Windows the CLI export used for this repository is:
 Repeat for `request-lifecycle` and `scan-pipeline`. The PNG is exported at 2x
 so it stays readable when GitHub scales it; the SVG is the version to use in
 slides or the docs site.
+
+## Where the diagrams are published
+
+The PNGs are embedded directly in this document; the same images are linked
+from the [README](../README.md). The `.drawio` files are the editable source,
+and the `.svg` files are committed for slides and the docs site. They are part
+of the repository, not external attachments: a docs build does not need
+draw.io or network access to render them.
 
 Keep the diagrams true to the code:
 

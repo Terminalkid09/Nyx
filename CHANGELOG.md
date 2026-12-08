@@ -8,6 +8,9 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- Browser-originated proxy traffic is now stored as `source=browser` instead of `source=proxy`. The shell injects a per-boot token into the browser partition, the logger validates it and strips it before storage, so the Browser filter is reliable without trusting a spoofable client header.
+- Pause capture now stops the manual proxy logger but leaves transparent MITM capture running; resuming a browser tab no longer re-enables capture on every navigation.
+- Match & Replace response scopes now rewrite the response body/headers instead of falling through to the request branch.
 - The installed desktop shell no longer flashes a PowerShell window after the UAC prompt. Backend and helper subprocesses use hidden Windows process helpers, and the Electron shell launches child processes with `windowsHide: true`.
 - Updated the DHCP subnet-mask and secrets-permission tests to patch the new hidden process helpers instead of `subprocess`.
 - The collaborator no longer exits when its HTTP, DNS or API port is taken. Each
@@ -33,10 +36,17 @@ All notable, user-visible changes to Nyx. Format follows
   bundled browser directory.
 - The docked browser now uses the explicit proxy for loopback targets, sends the per-boot `X-Nyx-Token`, enables capture before the first navigation, and shows the `PROXIED` / `DIRECT` badge.
 - Browser tabs and Workbench tool state survive switching tools; the other workbench panels stay mounted.
+- The browser demo captures a WebM of the real Electron flow and saves it under `docs/assets/demo/`.
 - The proxy logger now records local targets on ports other than the proxy listener and no longer drops the proxy's own listener.
 
 ### Added
 
+- Normalized request context for query, form, multipart, JSON, XML, cookie, header and path parameters, plus finding `location`, `param`, `payload`, `confidence`, `evidence_request_id` and `details` fields with an additive Alembic migration.
+- Active scan matrix with baseline, benign control, confirmation and scope/RoE/stealth gates for XSS, SQLi, SSTI, LFI and open redirect families; passive findings now carry the same context metadata.
+- Shared wordlist catalog (`/api/wordlists` and a reusable picker) with category, source/license, SHA-256, line/duplicate counts, line-numbered preview, compose, dedupe and request estimate; Intruder and Content Discovery use it.
+- Crawler canonical URLs, durable checkpoints/resume, SPA/network endpoint inventory, Site Map review with selected-branch scan handoff, and a Resume control.
+- Interceptor response editing with status/headers/body, original-vs-edited diff, forward-all/drop-all and a matched-rule reason; Match & Replace preview before saving and a before/after rule trace.
+- Added the real browser demo recording (`browser-demo.webm`) and asserted `source=browser`; the demo now fails instead of silently accepting the old proxy tag.
 - Added the real browser demo (`npm run demo:browser`): it starts a local target, launches the source Electron shell in token mode, verifies that the browser request is captured into unified history, and checks that the webview survives a History → Browser tool switch.
 - Added draw.io diagram sources and rendered SVG/PNG under `docs/diagrams/`, with `docs/DIAGRAMS.md`, `docs/DEMO.md` and the next-phase plan `docs/NEXT_PHASES.md`.
 - A unified workbench history now stores proxy, Repeater, Intruder, Scanner and

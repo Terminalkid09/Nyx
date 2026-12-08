@@ -47,10 +47,19 @@ async def _enable_wal():
 
 
 _ADD_COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "intercepted_items": [
+        ("modified_status", "INTEGER"),
+    ],
     "findings": [
         ("cvss_vector", "VARCHAR(64)"),
         ("cvss_score", "FLOAT"),
         ("dedupe_key", "VARCHAR(512)"),
+        ("location", "VARCHAR(24)"),
+        ("param", "VARCHAR(255)"),
+        ("payload", "TEXT"),
+        ("confidence", "VARCHAR(16)"),
+        ("evidence_request_id", "CHAR(32)"),
+        ("details", "JSON"),
     ],
     # Workbench traffic fields. Frozen builds use create_all + this lightweight
     # path instead of the alembic subprocess, so both must stay in sync.
@@ -82,6 +91,7 @@ _CREATE_INDEX_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     ],
     "findings": [
         ("ix_findings_session_dedupe", "session_id, dedupe_key"),
+        ("ix_findings_session_location", "session_id, location"),
     ],
 }
 

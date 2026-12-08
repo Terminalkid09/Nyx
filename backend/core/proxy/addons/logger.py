@@ -1,3 +1,4 @@
+import hmac
 import time
 import uuid
 import logging
@@ -49,6 +50,49 @@ _SENSITIVE_HEADERS = {
     "proxy-authorization", "x-auth-token", "x-csrf-token",
     "x-xsrf-token", "session", "x-session-id",
 }
+
+# Injected by the Electron browser partition only. Never forwarded upstream and
+# never stored: it is a provenance marker, not application data.
+BROWSER_SOURCE_HEADER = "x-nyx-browser-token"
+
+
+def _proxy_mode_name(flow: http.HTTPFlow) -> str:
+    """Return mitmproxy's listener mode for this connection (best effort)."""
+    conn = getattr(flow, "client_conn", None)
+    mode = getattr(conn, "proxy_mode", None)
+    name = getattr(mode, "type_name", None) or getattr(mode, "name", None)
+    return str(name or mode or "").lower()
+
+
+def _is_transparent_flow(flow: http.HTTPFlow) -> bool:
+    """True when the flow arrived through the transparent listener.
+
+    The manual capture toggle must not silence ARP/DHCP/NDP MITM traffic:
+    that traffic is the whole point of the network tool and is not produced by
+    the browser's explicit proxy.
+    """
+    return _proxy_mode_name(flow) in ("transparent", "transparent_udp")
+
+
+def _header_value(headers, name: str):
+    """Case-insensitive lookup that also works with a plain dict in tests."""
+    value = headers.get(name)
+    if value is not None:
+        return value
+    lowered = name.lower()
+    for key in list(headers.keys()):
+        if str(key).lower() == lowered:
+            return headers[key]
+    return None
+
+
+def _header_remove(headers, name: str) -> None:
+    """Remove a header regardless of the mapping's case sensitivity."""
+    headers.pop(name, None)
+    lowered = name.lower()
+    for key in list(headers.keys()):
+        if str(key).lower() == lowered:
+            headers.pop(key, None)
 
 
 def _redact_headers(headers: dict) -> dict:
@@ -112,12 +156,25 @@ class LoggerAddon:
             return
         if self._is_noise(flow):
             return
-        # NOTE: We intentionally do NOT gate on capture_active here.
-        # During transparent MITM (ARP/DHCP/NDP spoofing), the browser-based
-        # capture toggle is irrelevant — target traffic flows through the proxy
-        # at the OS level and MUST be logged for the MITM to be useful.
-        # The toggle only affects the UI's "Pause capture" button for manual
-        # proxy mode; transparent mode always captures.
+        # "Pause capture" means the explicit proxy/browser path stops writing
+        # history. Transparent MITM target traffic keeps flowing: the operator
+        # paused the browser capture button, not the engagement's interception.
+        if not getattr(self.engine, "capture_active", True) and not _is_transparent_flow(flow):
+            return
+
+        # Provenance: the shell injects a per-boot secret into the browser
+        # partition. Only a matching value marks the flow as browser traffic;
+        # the header is removed before the request is stored or forwarded so
+        # the target and the evidence never see it. A page cannot forge this
+        # because it does not know the secret.
+        token = getattr(settings, "BROWSER_PROXY_TOKEN", "") or ""
+        marker = _header_value(flow.request.headers, BROWSER_SOURCE_HEADER)
+        is_browser = bool(token and marker and hmac.compare_digest(str(marker), token))
+        if marker is not None:
+            _header_remove(flow.request.headers, BROWSER_SOURCE_HEADER)
+        source = "browser" if is_browser else "proxy"
+        flow.metadata["nyx_source"] = source
+
         self._request_start_times[id(flow)] = time.monotonic()
         # Bound memory if responses/errors are missed: drop stale keys.
         if len(self._request_start_times) > 10_000:
@@ -146,6 +203,7 @@ class LoggerAddon:
             "type": "request.captured",
             "request_id": request_id,
             "session_id": self.engine.current_session_id,
+            "source": source,
             "method": flow.request.method,
             "url": flow.request.pretty_url,
             "host": flow.request.pretty_host,
@@ -171,6 +229,7 @@ class LoggerAddon:
         if not raw_id:
             return
         request_id = uuid.UUID(raw_id)
+        source = flow.metadata.get("nyx_source", "proxy")
 
         # Prometheus metrics
         from core.metrics import registry as _metrics
@@ -197,6 +256,7 @@ class LoggerAddon:
             "type": "response.received",
             "request_id": request_id,
             "session_id": flow.metadata.get("nyx_session_id"),
+            "source": source,
             "status": flow.response.status_code,
             "reason": flow.response.reason,
             "headers": _redact_headers(dict(flow.response.headers)),

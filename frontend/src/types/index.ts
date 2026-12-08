@@ -54,6 +54,11 @@ export interface NyxFinding {
   cvss_vector?: string | null
   url?: string
   param?: string
+  location?: string | null
+  payload?: string | null
+  confidence?: string | null
+  evidence_request_id?: string | null
+  details?: Record<string, unknown> | null
 }
 
 export interface NyxSession {
@@ -97,6 +102,7 @@ export interface InterceptedItem {
   response_body: string | null
   modified_method: string | null
   modified_url: string | null
+  modified_status: number | null
   modified_headers: Record<string, string> | null
   modified_body: string | null
   action: string | null

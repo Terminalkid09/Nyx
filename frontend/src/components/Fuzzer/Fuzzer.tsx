@@ -17,6 +17,7 @@ import {
   type FuzzOptions,
 } from '../../api/endpoints/fuzzer'
 import { FuzzResults } from './FuzzResults'
+import { WordlistSelect } from '../Wordlists/WordlistSelect'
 import { OastPanel } from '../Workbench/OastPanel'
 import { highlightTemplate } from '../../utils/highlightTemplate'
 
@@ -654,25 +655,11 @@ export function Fuzzer() {
                   <tr key={pos.name} className="border-b border-gray-800/50">
                     <td className="py-1.5 pr-2 text-purple-400 font-mono">§{pos.name}§</td>
                     <td className="py-1.5 px-2">
-                      <div className="space-y-1">
-                        <select
-                          className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-0.5 text-xs text-gray-200"
-                          value={pos.wordlist_path}
-                          onChange={(e) => updatePosition(idx, 'wordlist_path', e.target.value)}
-                        >
-                          {wordlists.length === 0 && <option value="">No built-in wordlists found</option>}
-                          {wordlists.map((wl) => (
-                            // wl is an absolute path; show only the basename for readability
-                            <option key={wl} value={wl}>{wl.split(/[\\\\/]/).pop()}</option>
-                          ))}
-                        </select>
-                        <input
-                          className="w-full bg-gray-800 border border-gray-600 rounded px-1 py-0.5 text-xs text-gray-400 placeholder:text-gray-600"
-                          placeholder="Or paste absolute path: C:\\wordlists\\my.txt"
-                          value={wordlists.includes(pos.wordlist_path) ? '' : pos.wordlist_path}
-                          onChange={(e) => e.target.value && updatePosition(idx, 'wordlist_path', e.target.value)}
-                        />
-                      </div>
+                      <WordlistSelect
+                        value={pos.wordlist_path}
+                        onChange={(path) => updatePosition(idx, 'wordlist_path', path)}
+                        compact
+                      />
                     </td>
                     <td className="py-1.5 px-2">
                       <select

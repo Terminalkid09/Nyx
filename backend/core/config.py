@@ -90,9 +90,20 @@ class Settings(BaseSettings):
     # Independent checks run concurrently (network-bound), bounded so a scan
     # does not flood the target. Results are still deduplicated in order.
     SCAN_MAX_CONCURRENCY: int = 4
+    # Multi-location matrix: form, JSON, XML, multipart, cookie, header and
+    # path probes run alongside the legacy query checks. It creates extra
+    # requests, so the target and payload caps are explicit.
+    SCAN_MATRIX_ENABLED: bool = True
+    SCAN_MATRIX_MAX_TARGETS: int = 16
+    SCAN_MATRIX_MAX_PAYLOADS: int = 4
     # Domains the proxy logger drops as noise (health checks, OCSP, ...).
     # Empty list means "use the built-in defaults".
     PROXY_NOISE_DOMAINS: str = ""
+    # Per-boot secret injected by the desktop shell into requests made by the
+    # integrated browser partition. The proxy validates it, marks the record
+    # ``source=browser`` and removes the header before forwarding. Empty means
+    # browser traffic cannot be distinguished from a manual proxy client.
+    BROWSER_PROXY_TOKEN: str = ""
 
     # When False (or when the Nyx CA is NOT installed in the local OS trust
     # store), the proxy stops forcing TLS MITM: HTTPS flows are tunnelled

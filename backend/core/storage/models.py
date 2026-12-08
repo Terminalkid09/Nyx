@@ -132,6 +132,17 @@ class Finding(Base):
     evidence: Mapped[str | None] = mapped_column(Text)
     remediation: Mapped[str | None] = mapped_column(Text)
     cwe: Mapped[str | None] = mapped_column(String(32))
+    # First-class finding context. Without these a result says "XSS" but not
+    # which input proved it, so two different locations collapse into one and
+    # triage cannot replay the evidence. ``details`` holds check-specific data
+    # (JSON pointer, header name, probe/baseline status) without adding a
+    # sparse column for every check.
+    location: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    param: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    evidence_request_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Cross-scan identity: module + weakness + parameter + URL. Unlike the
     # in-run set, this survives a restart and stops the same finding from being
     # stored again by every queued scan of the same endpoint.
@@ -157,6 +168,7 @@ class Finding(Base):
     __table_args__ = (
         Index("ix_findings_session_severity", "session_id", "severity"),
         Index("ix_findings_session_dedupe", "session_id", "dedupe_key"),
+        Index("ix_findings_session_location", "session_id", "location"),
     )
 
 
@@ -307,6 +319,7 @@ class InterceptedItem(Base):
     status: Mapped[str] = mapped_column(String(16), default="paused")
     modified_method: Mapped[str | None] = mapped_column(String(16))
     modified_url: Mapped[str | None] = mapped_column(Text)
+    modified_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     modified_headers: Mapped[dict | None] = mapped_column(JSON)
     modified_body: Mapped[str | None] = mapped_column(Text)
     action: Mapped[str | None] = mapped_column(String(16))
