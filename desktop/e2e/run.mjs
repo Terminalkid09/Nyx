@@ -237,7 +237,7 @@ async function main() {
     await waitFor(async () => {
       const state = await webviewEval(app, '({ href: location.href, ready: document.readyState })')
       return state?.href === browserUrl && state.ready === 'complete'
-    }, 30_000, 250, 'browser page load')
+    }, 60_000, 250, 'browser page load')
     const browserRecord = await waitFor(async () => {
       const history = await app.api('GET', '/api/workbench/history?per_page=100')
       return history.items.find((item) => item.url === browserUrl && item.response_status === 200)

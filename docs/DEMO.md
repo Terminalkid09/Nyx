@@ -63,7 +63,7 @@ The output is:
   `11-roe.png`, including `04b-intruder-results.png`,
   `08b-websocket-edited.png` and `08c-websocket-edited-evidence.png`)
 
-Route changes are in-app transitions where the route has no query string; query-bearing workbench tool routes still perform a real navigation so their selected tool state is restored. Every hold is 500 ms, so the recording stays readable without long dead pauses. Each screenshot is taken while the relevant panel is in a useful state. It is a recording, not a replacement for the test suite.
+Route changes are in-app transitions where the route has no query string; query-bearing workbench tool routes still perform a real navigation so their selected tool state is restored. Hold durations are tuned per segment; the quick cut is about one minute and the full cut about six to eight minutes. Each screenshot is taken while the relevant panel is in a useful state. It is a recording, not a replacement for the test suite.
 
 ## Screenshot gallery
 

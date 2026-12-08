@@ -48,6 +48,7 @@ export function HandoffMenu({ seed, compact = false, align = 'right', className 
       {open && (
         <div
           role="menu"
+          tabIndex={-1}
           className={`absolute z-50 mt-1 w-44 rounded border border-gray-700 bg-gray-800 py-1 shadow-xl ${align === 'right' ? 'right-0' : 'left-0'}`}
           onClick={(event) => event.stopPropagation()}
         >
