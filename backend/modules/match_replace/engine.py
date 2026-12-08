@@ -1,14 +1,18 @@
 import re
 import time
+import uuid
 import asyncio
 import logging
 from collections import deque
-from mitmproxy import http
-from sqlalchemy import select
+from datetime import datetime, timedelta, timezone
 
+from mitmproxy import http
+from sqlalchemy import delete, select
+
+from core.config import settings
 from core.events.bus import EventBus
 from core.storage.database import AsyncSessionLocal
-from core.storage.models import MatchReplaceRule
+from core.storage.models import MatchReplaceRule, MatchReplaceTrace
 from core.utils.text import is_text_content
 
 logger = logging.getLogger(__name__)
@@ -19,9 +23,16 @@ class MatchReplaceEngine:
         self.event_bus = event_bus
         self._rules: list[MatchReplaceRule] = []
         self._refresh_task: asyncio.Task | None = None
-        # Bounded audit of what actually changed. Without this a rule can
-        # silently rewrite traffic and the operator has no way to see it.
+        # Bounded in-memory mirror of what actually changed. The durable copy
+        # lives in ``match_replace_traces``; this deque keeps the panel useful
+        # during the first milliseconds and in unit tests that do not run a DB.
         self._traces: deque[dict] = deque(maxlen=100)
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._persist_failures = 0
+
+    def attach_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Remember the FastAPI loop so addon hooks can write asynchronously."""
+        self._loop = loop
 
     def start_refresh_task(self):
         self._refresh_task = asyncio.create_task(self._periodic_refresh())
@@ -70,7 +81,7 @@ class MatchReplaceEngine:
             try:
                 changes = self._apply_rule(flow, rule)
                 if changes:
-                    self._traces.appendleft({
+                    entry = {
                         "ts": time.time(),
                         "rule_id": str(getattr(rule, "id", "")),
                         "rule": rule.name,
@@ -79,9 +90,105 @@ class MatchReplaceEngine:
                         "method": flow.request.method,
                         "url": flow.request.pretty_url,
                         "changes": changes,
-                    })
+                    }
+                    self._traces.appendleft(entry)
+                    self._schedule_persist(entry, flow)
             except Exception as e:
                 logger.error("Error applying rule %s: %s", rule.name, e)
+
+    def _schedule_persist(self, entry: dict, flow: http.HTTPFlow) -> None:
+        """Write the trace from the mitmproxy thread onto the FastAPI loop."""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        session_id = flow.metadata.get("nyx_session_id")
+        try:
+            asyncio.run_coroutine_threadsafe(
+                self._persist_trace(entry, session_id), loop
+            )
+        except RuntimeError:
+            # The loop is shutting down: the in-memory trace is still valid for
+            # the current request, and losing an audit row during shutdown is
+            # better than blocking the proxy hook.
+            logger.debug("Could not schedule Match & Replace trace persistence")
+
+    async def _persist_trace(self, entry: dict, session_id: str | None = None) -> None:
+        try:
+            parsed_session = None
+            if session_id:
+                try:
+                    parsed_session = uuid.UUID(str(session_id))
+                except (TypeError, ValueError):
+                    parsed_session = None
+            parsed_rule = None
+            raw_rule_id = entry.get("rule_id")
+            if raw_rule_id:
+                try:
+                    parsed_rule = uuid.UUID(str(raw_rule_id))
+                except (TypeError, ValueError):
+                    parsed_rule = None
+
+            row = MatchReplaceTrace(
+                session_id=parsed_session,
+                rule_id=parsed_rule,
+                rule_name=str(entry.get("rule") or ""),
+                scope=str(entry.get("scope") or ""),
+                direction=str(entry.get("direction") or "request"),
+                method=str(entry.get("method") or ""),
+                url=str(entry.get("url") or ""),
+                changes=list(entry.get("changes") or []),
+                created_at=datetime.fromtimestamp(float(entry.get("ts") or time.time()), tz=timezone.utc),
+            )
+            async with AsyncSessionLocal() as db:
+                db.add(row)
+                await db.commit()
+                await self.prune_traces(db)
+            self._persist_failures = 0
+        except Exception as exc:  # noqa: BLE001 — audit must not break traffic
+            self._persist_failures += 1
+            logger.warning("Could not persist Match & Replace trace: %s", exc)
+
+    async def prune_now(self) -> int:
+        """Apply the configured limits at startup, not only on the next write."""
+        async with AsyncSessionLocal() as db:
+            return await self.prune_traces(db)
+
+    @staticmethod
+    async def prune_traces(db) -> int:
+        """Delete expired rows and keep only the newest N. Returns rows removed."""
+        from sqlalchemy import func
+
+        removed = 0
+        retention = int(settings.MATCH_REPLACE_TRACE_RETENTION_DAYS or 0)
+        if retention > 0:
+            cutoff = datetime.now(timezone.utc) - timedelta(days=retention)
+            result = await db.execute(
+                delete(MatchReplaceTrace).where(MatchReplaceTrace.created_at < cutoff)
+            )
+            removed += int(result.rowcount or 0)
+
+        limit = int(settings.MATCH_REPLACE_TRACE_LIMIT or 0)
+        if limit > 0:
+            total = (
+                await db.execute(select(func.count()).select_from(MatchReplaceTrace))
+            ).scalar_one()
+            excess = int(total) - limit
+            if excess > 0:
+                ids = (
+                    await db.execute(
+                        select(MatchReplaceTrace.id)
+                        .order_by(MatchReplaceTrace.created_at.asc())
+                        .limit(excess)
+                    )
+                ).scalars().all()
+                if ids:
+                    result = await db.execute(
+                        delete(MatchReplaceTrace).where(MatchReplaceTrace.id.in_(ids))
+                    )
+                    removed += int(result.rowcount or 0)
+        if removed:
+            await db.commit()
+        return removed
 
     def _apply_rule(self, flow: http.HTTPFlow, rule: MatchReplaceRule) -> list[dict]:
         pattern = rule.match_pattern

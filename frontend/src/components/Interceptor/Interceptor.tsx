@@ -12,11 +12,16 @@ import {
   dropItem,
   forwardAll,
   dropAll,
+  fetchWebSocketIntercept,
+  setWebSocketIntercept,
 } from '../../api/endpoints/interceptor'
 import { InterceptorRule, InterceptedItem } from '../../types'
 
 export function Interceptor() {
   const [enabled, setEnabled] = useState(false)
+  const [wsEnabled, setWsEnabled] = useState(false)
+  const [wsPattern, setWsPattern] = useState('')
+  const [wsPatternDraft, setWsPatternDraft] = useState('')
   const [pausedItems, setPausedItems] = useState<InterceptedItem[]>([])
   const [rules, setRules] = useState<InterceptorRule[]>([])
   const [loading, setLoading] = useState(true)
@@ -49,10 +54,14 @@ export function Interceptor() {
       fetchInterceptorStatus(),
       fetchPausedItems(),
       fetchInterceptorRules(),
-    ]).then(([status, items, fetchedRules]) => {
+      fetchWebSocketIntercept(),
+    ]).then(([status, items, fetchedRules, ws]) => {
       setEnabled(status.enabled)
       setPausedItems(items)
       setRules(fetchedRules)
+      setWsEnabled(ws.enabled)
+      setWsPattern(ws.url_pattern || '')
+      setWsPatternDraft((current) => current || ws.url_pattern || '')
       setLoading(false)
     }).catch((err: any) => {
       setError(err.response?.data?.detail || err.message)
@@ -75,9 +84,27 @@ export function Interceptor() {
     }
   }
 
+  const applyWebSocketSettings = async (nextEnabled: boolean, pattern: string) => {
+    try {
+      const updated = await setWebSocketIntercept(nextEnabled, pattern)
+      setWsEnabled(updated.enabled)
+      setWsPattern(updated.url_pattern || '')
+      setWsPatternDraft(updated.url_pattern || '')
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
+
   const handleForward = async (item: InterceptedItem) => {
     try {
       const mods: any = {}
+      if (item.kind === 'websocket') {
+        if (selectedItem?.id === item.id) mods.body = editBody
+        await forwardItem(item.id, mods)
+        setPausedItems((prev) => prev.filter((i) => i.id !== item.id))
+        if (selectedItem?.id === item.id) setSelectedItem(null)
+        return
+      }
       const isResponse = item.direction === 'response'
       if (!isResponse && editMethod && selectedItem?.id === item.id) mods.method = editMethod
       if (!isResponse && editUrl && selectedItem?.id === item.id) mods.url = editUrl
@@ -204,7 +231,7 @@ export function Interceptor() {
       <div className="flex-1 overflow-auto p-4 space-y-4">
         {error && <div className="text-xs text-red-400 bg-red-400/10 rounded p-2">{error}</div>}
 
-        <div className="flex items-center gap-3 bg-gray-900 border border-gray-800 rounded p-3">
+        <div className="flex flex-wrap items-center gap-3 bg-gray-900 border border-gray-800 rounded p-3">
           <span className="text-xs text-gray-300">Intercept</span>
           <button
             onClick={handleToggleInterceptor}
@@ -240,6 +267,43 @@ export function Interceptor() {
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-3 bg-gray-900 border border-gray-800 rounded p-3">
+          <span className="text-xs text-gray-300">WebSocket frames</span>
+          <button
+            onClick={() => applyWebSocketSettings(!wsEnabled, wsPattern)}
+            className={`relative w-10 h-5 rounded-full transition-colors overflow-hidden ${
+              wsEnabled ? 'bg-cyan-600' : 'bg-gray-700'
+            }`}
+            aria-label="Intercept WebSocket frames"
+            aria-pressed={wsEnabled}
+          >
+            <span
+              className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
+                wsEnabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+          <span className={`text-xs font-medium ${wsEnabled ? 'text-cyan-300' : 'text-gray-500'}`}>
+            {wsEnabled ? 'Pausing frames' : 'Passthrough'}
+          </span>
+          <input
+            className="flex-1 min-w-48 bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-gray-300"
+            value={wsPatternDraft}
+            onChange={(e) => setWsPatternDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') applyWebSocketSettings(wsEnabled, wsPatternDraft)
+            }}
+            placeholder="URL regex (empty = every WebSocket)"
+            aria-label="WebSocket URL pattern"
+          />
+          <button
+            onClick={() => applyWebSocketSettings(wsEnabled, wsPatternDraft)}
+            className="px-2 py-1 rounded text-[10px] border border-cyan-700/50 text-cyan-300 hover:bg-cyan-900/20"
+          >
+            Apply pattern
+          </button>
+        </div>
+
         <div>
           <div className="text-xs font-medium text-gray-400 mb-1 flex items-center gap-2">
             <PlayCircle size={14} />
@@ -272,7 +336,11 @@ export function Interceptor() {
                     >
                       <td className="px-3 py-2">
                         <span className={`text-xs font-medium ${
-                          item.direction === 'request' ? 'text-blue-400' : 'text-green-400'
+                          item.kind === 'websocket'
+                            ? 'text-cyan-300'
+                            : item.direction === 'request'
+                              ? 'text-blue-400'
+                              : 'text-green-400'
                         }`}>
                           {item.direction}
                         </span>
@@ -321,7 +389,26 @@ export function Interceptor() {
                 </span>
               )}
             </div>
-            {selectedItem.direction === 'response' ? (
+            {selectedItem.kind === 'websocket' ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-4 gap-2">
+                  <div className="col-span-3">
+                    <label className="text-xs text-gray-500 block mb-1">URL</label>
+                    <input
+                      className="w-full bg-gray-950 border border-gray-800 rounded px-2 py-1 text-xs font-mono text-gray-500"
+                      value={selectedItem.url || ''}
+                      readOnly
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-500 block mb-1">Frame</label>
+                    <div className="text-xs font-mono text-cyan-300 py-1">
+                      {selectedItem.is_binary ? 'binary/hex' : 'text'} · {selectedItem.payload_size ?? 0} B
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : selectedItem.direction === 'response' ? (
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="text-xs text-gray-500 block mb-1">Status</label>
@@ -361,22 +448,31 @@ export function Interceptor() {
                 </div>
               </div>
             )}
+            {selectedItem.kind !== 'websocket' && (
+              <div>
+                <label className="text-xs text-gray-500 block mb-1">Headers (JSON)</label>
+                <textarea
+                  className="w-full h-28 bg-gray-950 border border-gray-800 rounded p-2 text-xs font-mono text-gray-300 resize-none"
+                  value={editHeaders}
+                  onChange={(e) => setEditHeaders(e.target.value)}
+                  placeholder="{ &quot;Host&quot;: &quot;example.com&quot;, ... }"
+                />
+              </div>
+            )}
             <div>
-              <label className="text-xs text-gray-500 block mb-1">Headers (JSON)</label>
-              <textarea
-                className="w-full h-28 bg-gray-950 border border-gray-800 rounded p-2 text-xs font-mono text-gray-300 resize-none"
-                value={editHeaders}
-                onChange={(e) => setEditHeaders(e.target.value)}
-                placeholder="{ &quot;Host&quot;: &quot;example.com&quot;, ... }"
-              />
-            </div>
-            <div>
-              <label className="text-xs text-gray-500 block mb-1">Body</label>
+              <label className="text-xs text-gray-500 block mb-1">
+                {selectedItem.kind === 'websocket' ? 'Frame payload' : 'Body'}
+                {selectedItem.kind === 'websocket' && selectedItem.is_binary && (
+                  <span className="text-cyan-400"> · hex only</span>
+                )}
+              </label>
               <textarea
                 className="w-full h-28 bg-gray-950 border border-gray-800 rounded p-2 text-xs font-mono text-gray-300 resize-none"
                 value={editBody}
                 onChange={(e) => setEditBody(e.target.value)}
-                placeholder="Request/response body (empty if none). Automatically prefilled from the intercepted content."
+                placeholder={selectedItem.kind === 'websocket'
+                  ? 'Frame content. Binary frames are edited as hexadecimal bytes.'
+                  : 'Request/response body (empty if none). Automatically prefilled from the intercepted content.'}
               />
             </div>
             <div className="flex gap-2 items-center">
@@ -404,17 +500,21 @@ export function Interceptor() {
                 <div>
                   <div className="text-gray-500 mb-1">Original</div>
                   <pre className="bg-gray-950 border border-gray-800 rounded p-2 max-h-40 overflow-auto whitespace-pre-wrap break-all">
-                    {selectedItem.direction === 'response'
-                      ? `HTTP ${selectedItem.status_code ?? ''}\n${JSON.stringify(selectedItem.response_headers || {}, null, 2)}\n\n${selectedItem.response_body || ''}`
-                      : `${selectedItem.method || ''} ${selectedItem.url || ''}\n${JSON.stringify(selectedItem.headers || {}, null, 2)}\n\n${selectedItem.body || ''}`}
+                    {selectedItem.kind === 'websocket'
+                      ? `${selectedItem.direction} ${selectedItem.url || ''}\n\n${selectedItem.payload || ''}`
+                      : selectedItem.direction === 'response'
+                        ? `HTTP ${selectedItem.status_code ?? ''}\n${JSON.stringify(selectedItem.response_headers || {}, null, 2)}\n\n${selectedItem.response_body || ''}`
+                        : `${selectedItem.method || ''} ${selectedItem.url || ''}\n${JSON.stringify(selectedItem.headers || {}, null, 2)}\n\n${selectedItem.body || ''}`}
                   </pre>
                 </div>
                 <div>
                   <div className="text-gray-500 mb-1">Edited</div>
                   <pre className="bg-gray-950 border border-gray-800 rounded p-2 max-h-40 overflow-auto whitespace-pre-wrap break-all">
-                    {selectedItem.direction === 'response'
-                      ? `HTTP ${editStatus || ''}\n${editHeaders}\n\n${editBody}`
-                      : `${editMethod} ${editUrl}\n${editHeaders}\n\n${editBody}`}
+                    {selectedItem.kind === 'websocket'
+                      ? `${selectedItem.direction} ${selectedItem.url || ''}\n\n${editBody}`
+                      : selectedItem.direction === 'response'
+                        ? `HTTP ${editStatus || ''}\n${editHeaders}\n\n${editBody}`
+                        : `${editMethod} ${editUrl}\n${editHeaders}\n\n${editBody}`}
                   </pre>
                 </div>
               </div>

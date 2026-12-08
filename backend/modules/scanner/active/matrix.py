@@ -6,8 +6,8 @@ baseline and a benign control, then mutates one parameter at a time and only
 reports a family when the probe differs from both the baseline and the control.
 
 It intentionally covers the non-query locations (form, JSON, XML, multipart,
-cookie, header, path) so the legacy query checks keep working unchanged and do
-not produce duplicate findings.
+cookie, header, path) so the query checks keep working unchanged and do not
+produce duplicate findings.
 """
 
 from __future__ import annotations

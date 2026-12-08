@@ -17,9 +17,12 @@ def hidden_kwargs() -> dict[str, Any]:
     """Popen keyword arguments that suppress a console window on Windows."""
     if os.name != "nt":
         return {}
+    # Python 3.15 removed the ``windowsHide`` keyword from Popen; passing it
+    # raised TypeError before netsh/taskkill even started, so MITM firewall
+    # setup silently failed. CREATE_NO_WINDOW is the supported way to keep the
+    # console hidden and exists on every Windows build Python supports.
     return {
         "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        "windowsHide": True,
     }
 
 

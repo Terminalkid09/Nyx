@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { AbTest } from '../AbTest/AbTest'
 import { Importer } from '../Importer/Importer'
 
@@ -105,8 +106,26 @@ afterEach(() => {
 })
 
 describe('AbTest', () => {
+  it('prefills the request from a tool handoff', () => {
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/ab-test', state: {
+        url: 'http://127.0.0.1:8099/admin?id=1',
+        method: 'POST',
+        headers: 'Cookie: sid=a',
+        body: 'id=1',
+      } }]}>
+        <AbTest />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByLabelText('Target URL')).toHaveValue('http://127.0.0.1:8099/admin?id=1')
+    expect(screen.getByLabelText('Method')).toHaveValue('POST')
+    expect(screen.getByDisplayValue('Cookie: sid=a')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('id=1')).toBeInTheDocument()
+  })
+
   it('parses the header textareas and shows the differential verdict', async () => {
-    render(<AbTest />)
+    render(<MemoryRouter><AbTest /></MemoryRouter>)
 
     fireEvent.change(screen.getByPlaceholderText('https://target.test/admin/users/1'), {
       target: { value: 'https://target.test/admin/users/1' },

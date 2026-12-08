@@ -86,9 +86,15 @@ export interface InterceptorRule {
 
 export interface InterceptedItem {
   id: string
-  request_id: string
+  request_id?: string
   created_at: string
+  kind?: 'http' | 'websocket'
   direction: string
+  is_binary?: boolean
+  body_encoding?: 'text' | 'hex'
+  payload?: string | null
+  payload_size?: number
+  ws_message_index?: number
   status: string
   method: string | null
   url: string | null

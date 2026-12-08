@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, RefreshCw, Zap, Bug, Repeat, Send, RotateCcw, EyeOff, Eye, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, RefreshCw, RotateCcw, EyeOff, Eye, ShieldCheck } from 'lucide-react'
 import {
   getGroupedFindings,
   getTriageStats,
@@ -13,6 +12,8 @@ import {
   RecentFinding,
 } from '../../api/endpoints/triage'
 import { useSessionStore } from '../../store/useSessionStore'
+import { HandoffMenu } from '../HandoffMenu'
+import type { RequestSeed } from '../../utils/requestHandoff'
 
 const SEV_COLORS: Record<string, string> = {
   critical: 'text-red-400 bg-red-900/30 border-red-800',
@@ -35,7 +36,6 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const
 type View = 'grouped' | 'recent'
 
 export function Triage() {
-  const navigate = useNavigate()
   const { activeSessionId } = useSessionStore()
   const [view, setView] = useState<View>('grouped')
   const [groups, setGroups] = useState<TriageGroup[]>([])
@@ -62,15 +62,16 @@ export function Triage() {
 
   const filtered = severityFilter === 'all' ? groups : groups.filter(g => g.severity === severityFilter)
 
-  const requestState = (g: TriageGroup) => ({
+  const seedFor = (g: TriageGroup): RequestSeed => ({
     url: g.url,
     method: g.method,
-    headers: Object.entries(g.request_headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n'),
+    headers: g.request_headers,
     body: g.request_body || '',
     host: g.host,
     path: g.endpoint,
-    request_id: g.request_id,
-    request_session_id: g.request_session_id,
+    requestId: g.request_id,
+    requestSessionId: g.request_session_id,
+    findingId: g.finding_ids[0],
   })
 
   const applyToGroup = async (g: TriageGroup, body: Parameters<typeof updateFinding>[1]) => {
@@ -187,22 +188,7 @@ export function Triage() {
                     {TRIAGE_STATUS_LABELS[g.triage_status]}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
-                    <button onClick={() => navigate('/workbench?tool=repeater', { state: requestState(g) })}
-                      className="p-1.5 rounded text-blue-400 hover:text-blue-300 hover:bg-blue-900/30 transition-colors" title="Send to Repeater">
-                      <Repeat size={14} />
-                    </button>
-                    <button onClick={() => navigate('/workbench?tool=scanner', { state: requestState(g) })}
-                      className="p-1.5 rounded text-amber-400 hover:text-amber-300 hover:bg-amber-900/30 transition-colors" title="Send to Scanner">
-                      <Zap size={14} />
-                    </button>
-                    <button onClick={() => navigate('/workbench?tool=intruder', { state: requestState(g) })}
-                      className="p-1.5 rounded text-purple-400 hover:text-purple-300 hover:bg-purple-900/30 transition-colors" title="Send to Fuzzer">
-                      <Bug size={14} />
-                    </button>
-                    <button onClick={() => navigate('/sequencer', { state: requestState(g) })}
-                      className="p-1.5 rounded text-green-400 hover:text-green-300 hover:bg-green-900/30 transition-colors" title="Send to Sequencer">
-                      <Send size={14} />
-                    </button>
+                    <HandoffMenu compact seed={seedFor(g)} />
                   </div>
                 </div>
 

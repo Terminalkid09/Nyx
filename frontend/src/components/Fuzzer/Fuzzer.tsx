@@ -477,7 +477,7 @@ export function Fuzzer() {
           <div className="relative">
             <textarea
               ref={textareaRef}
-              className="w-full h-36 bg-gray-900 border border-gray-800 rounded p-2 text-xs font-mono text-transparent caret-gray-200 resize-none absolute inset-0 z-10"
+              className="w-full h-36 bg-transparent border border-gray-800 rounded p-2 text-xs font-mono text-transparent caret-gray-200 resize-none absolute inset-0 z-10"
               value={template}
               onChange={(e) => setFuzzerTarget(selectedReqId, e.target.value)}
               spellCheck={false}

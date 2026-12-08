@@ -26,10 +26,42 @@ class InterceptorEngine:
         self.enabled = False
         self._lock = threading.Lock()
         self._paused_flows: dict[str, http.HTTPFlow] = {}
+        # WebSocket frames have their own pause state. mitmproxy's WS layer
+        # does not wait on HTTPFlow.intercept() for individual frames, so a
+        # paused frame is dropped and re-injected on forward (see
+        # _inject_ws_message). Killing the HTTP flow would tear down the whole
+        # socket instead of releasing one message.
+        self._paused_ws: dict[str, dict] = {}
         self.paused_items: dict[str, dict] = {}
+        self.ws_enabled = False
+        self.ws_url_pattern = ""
         self._mitmproxy_loop: asyncio.AbstractEventLoop | None = None
         self._rules_cache: list[dict] = []
         self._cache_lock = threading.Lock()
+
+    def _ensure_loop(self) -> None:
+        """Capture the running mitmproxy loop without assuming one exists.
+
+        Tests and CLI callers run these hooks synchronously; ``get_event_loop``
+        raises on Python 3.15 when the thread has no loop, which would turn a
+        diagnostic path into a 500. A missing loop only means the API cannot
+        resume asynchronously, so the caller falls back to a direct resume.
+        """
+        if self._mitmproxy_loop is not None:
+            return
+        try:
+            self._mitmproxy_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._mitmproxy_loop = None
+
+    def _resume(self, flow: http.HTTPFlow) -> None:
+        if self._mitmproxy_loop is not None:
+            try:
+                self._mitmproxy_loop.call_soon_threadsafe(flow.resume)
+                return
+            except Exception:
+                pass
+        flow.resume()
 
     # --- mitmproxy addon hooks ---
 
@@ -37,17 +69,107 @@ class InterceptorEngine:
         """mitmproxy hook called on each request — checks interception rules."""
         if not self.enabled:
             return
-        if self._mitmproxy_loop is None:
-            self._mitmproxy_loop = asyncio.get_event_loop()
+        self._ensure_loop()
         self._check_flow(flow, "request")
 
     def response(self, flow: http.HTTPFlow):
         """mitmproxy hook called on each response — checks interception rules."""
         if not self.enabled:
             return
-        if self._mitmproxy_loop is None:
-            self._mitmproxy_loop = asyncio.get_event_loop()
+        self._ensure_loop()
         self._check_flow(flow, "response")
+
+    def websocket_message(self, flow: http.HTTPFlow):
+        """Pause one WebSocket frame for edit/forward/drop.
+
+        mitmproxy runs this hook after the frame has been read and before it is
+        forwarded. Calling ``flow.intercept()`` here holds that frame; the API
+        resumes the flow after applying the operator's edit or calls drop() on
+        the frame.
+        """
+        # WebSocket pausing has its own toggle in the UI. Requiring the HTTP
+        # interceptor to be on as well made the "Pausing frames" switch a no-op
+        # whenever the operator only wanted to inspect WS traffic.
+        if not self.ws_enabled:
+            return
+        if not flow.websocket or not flow.websocket.messages:
+            return
+        self._ensure_loop()
+
+        url = flow.request.pretty_url
+        pattern = (self.ws_url_pattern or "").strip()
+        if pattern:
+            try:
+                if not re.search(pattern, url):
+                    return
+            except re.error:
+                logger.warning("Invalid WebSocket interception pattern: %r", pattern)
+                return
+
+        message = flow.websocket.messages[-1]
+        # An injected replacement (below) must flow through untouched,
+        # otherwise forwarding would immediately pause its own edit again.
+        if getattr(message, "injected", False):
+            return
+
+        item_id = str(uuid.uuid4())
+        is_binary = not message.is_text
+        content = message.content or b""
+        if is_binary:
+            payload = content.hex()
+        else:
+            payload = content.decode("utf-8", errors="replace")
+
+        # mitmproxy relays a WebSocket message immediately after this hook; it
+        # does not wait for HTTPFlow.resume(). Holding the frame therefore means
+        # dropping the original and injecting the (possibly edited) copy when
+        # the operator forwards it.
+        message.drop()
+        snapshot = {
+            "id": item_id,
+            "kind": "websocket",
+            "direction": "ws_sent" if message.from_client else "ws_received",
+            "status": "paused",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "method": "WS",
+            "url": url,
+            "host": flow.request.pretty_host,
+            "path": flow.request.path,
+            "http_version": flow.request.http_version,
+            "headers": {},
+            "body": payload,
+            "payload": payload,
+            "payload_size": len(content),
+            "is_binary": is_binary,
+            "body_encoding": "hex" if is_binary else "text",
+            "ws_message_index": len(flow.websocket.messages) - 1,
+        }
+        timer = None
+        ttl = int(settings.INTERCEPTOR_PAUSE_TTL_SECONDS or 0)
+        if ttl > 0:
+            timer = threading.Timer(ttl, self._expire_ws_item, args=(item_id,))
+            timer.daemon = True
+            timer.start()
+
+        with self._lock:
+            self._paused_ws[item_id] = {
+                "flow": flow,
+                "index": len(flow.websocket.messages) - 1,
+                "timer": timer,
+                "direction": snapshot["direction"],
+                "content": content,
+                "from_client": message.from_client,
+                "is_binary": is_binary,
+            }
+            self.paused_items[item_id] = snapshot
+
+        self._publish_threadsafe({
+            "type": "interceptor.websocket.paused",
+            "item_id": item_id,
+            "direction": snapshot["direction"],
+            "url": url,
+            "is_binary": is_binary,
+        })
 
     # --- core interception logic ---
 
@@ -289,8 +411,35 @@ class InterceptorEngine:
                         self._mitmproxy_loop.call_soon_threadsafe(flow.kill)
                 except Exception:
                     pass
+            # Paused WebSocket frames were already dropped when captured; the
+            # live socket must stay open so later frames keep flowing.
+            for item in self._paused_ws.values():
+                timer = item.get("timer")
+                if timer:
+                    timer.cancel()
             self._paused_flows.clear()
+            self._paused_ws.clear()
             self.paused_items.clear()
+
+    def _publish_threadsafe(self, event: dict) -> None:
+        if not self.event_bus or not self._mitmproxy_loop:
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self.event_bus.publish(event), self._mitmproxy_loop)
+        except Exception:
+            logger.debug("Could not publish interceptor event", exc_info=True)
+
+    def _expire_ws_item(self, item_id: str) -> None:
+        """Forget an unanswered frame after the TTL (it was already dropped)."""
+        with self._lock:
+            item = self._paused_ws.pop(item_id, None)
+            self.paused_items.pop(item_id, None)
+        if not item:
+            return
+        self._publish_threadsafe({
+            "type": "interceptor.websocket.expired",
+            "item_id": item_id,
+        })
 
     # --- API-facing methods ---
 
@@ -301,6 +450,12 @@ class InterceptorEngine:
         paused response would forward the original bytes back to the client and
         silently ignore the operator's edit.
         """
+        with self._lock:
+            ws_item = self._paused_ws.pop(item_id, None)
+        if ws_item is not None:
+            await self._forward_ws_item(item_id, ws_item, modifications)
+            return
+
         with self._lock:
             flow = self._paused_flows.pop(item_id, None)
             paused_info = self.paused_items.get(item_id) or {}
@@ -364,8 +519,105 @@ class InterceptorEngine:
             "item_id": item_id,
         })
 
+    def _inject_ws_message(self, flow, from_client: bool, content: bytes) -> None:
+        """Send a replacement WebSocket message on the live connection.
+
+        Called from the FastAPI thread, so the mitmproxy command is scheduled
+        on the proxy loop. ``inject.websocket`` appends a real message and the
+        WS layer relays it to the destination peer.
+        """
+
+        def deliver() -> None:
+            from mitmproxy import ctx
+
+            if flow.websocket is None or flow.websocket.timestamp_end is not None:
+                raise ValueError("WebSocket is already closed")
+            ctx.master.commands.call("inject.websocket", flow, from_client, content)
+
+        if self._mitmproxy_loop is None:
+            deliver()
+            return
+        done = threading.Event()
+        errors: list[Exception] = []
+
+        def deliver_on_loop() -> None:
+            try:
+                deliver()
+            except Exception as exc:  # noqa: BLE001 — re-raised in the caller
+                errors.append(exc)
+            finally:
+                done.set()
+
+        self._mitmproxy_loop.call_soon_threadsafe(deliver_on_loop)
+        if not done.wait(timeout=10):
+            raise TimeoutError("Timed out injecting WebSocket frame")
+        if errors:
+            raise errors[0]
+
+    async def _forward_ws_item(self, item_id: str, item: dict, modifications: dict | None) -> None:
+        flow = item["flow"]
+        content = item.get("content", b"")
+        try:
+            if modifications and modifications.get("body") is not None:
+                raw = modifications["body"]
+                if item.get("is_binary"):
+                    # The UI edits binary frames as hex; reject malformed input
+                    # instead of forwarding a half-decoded frame.
+                    content = raw if isinstance(raw, bytes) else bytes.fromhex(str(raw).strip())
+                else:
+                    content = raw if isinstance(raw, bytes) else str(raw).encode("utf-8")
+        except ValueError as exc:
+            # Put the item back so the operator can correct the hex.
+            with self._lock:
+                self._paused_ws[item_id] = item
+            raise ValueError(f"Invalid payload: {exc}") from exc
+
+        timer = item.get("timer")
+        if timer:
+            timer.cancel()
+        with self._lock:
+            self.paused_items.pop(item_id, None)
+        try:
+            self._inject_ws_message(flow, item.get("from_client", True), content)
+        except Exception as exc:
+            # Keep the item so the operator can retry while the socket lives.
+            with self._lock:
+                self._paused_ws[item_id] = item
+                self.paused_items[item_id] = self.paused_items.get(item_id) or {
+                    "id": item_id,
+                    "kind": "websocket",
+                    "direction": item.get("direction", "ws_sent"),
+                    "status": "paused",
+                    "url": flow.request.pretty_url,
+                    "body": item.get("content", b"").decode("utf-8", errors="replace"),
+                    "payload": item.get("content", b"").decode("utf-8", errors="replace"),
+                    "is_binary": bool(item.get("is_binary")),
+                    "body_encoding": "hex" if item.get("is_binary") else "text",
+                }
+            raise ValueError(f"Could not forward WebSocket frame: {exc}") from exc
+        self._publish_threadsafe({
+            "type": "interceptor.item.forwarded",
+            "item_id": item_id,
+        })
+
     async def drop_item(self, item_id: str):
         """Kill a paused flow without forwarding it."""
+        with self._lock:
+            ws_item = self._paused_ws.pop(item_id, None)
+        if ws_item is not None:
+            timer = ws_item.get("timer")
+            if timer:
+                timer.cancel()
+            # The original frame was already dropped when the pause started;
+            # discarding the paused item simply withholds the replacement.
+            with self._lock:
+                self.paused_items.pop(item_id, None)
+            self._publish_threadsafe({
+                "type": "interceptor.item.dropped",
+                "item_id": item_id,
+            })
+            return
+
         with self._lock:
             flow = self._paused_flows.pop(item_id, None)
 
@@ -396,7 +648,7 @@ class InterceptorEngine:
     async def forward_all(self, modifications: dict | None = None) -> int:
         """Forward every paused item; returns how many were released."""
         with self._lock:
-            ids = list(self._paused_flows.keys())
+            ids = list(self._paused_flows.keys()) + list(self._paused_ws.keys())
         forwarded = 0
         for item_id in ids:
             try:
@@ -409,7 +661,7 @@ class InterceptorEngine:
     async def drop_all(self) -> int:
         """Drop every paused item; returns how many were released."""
         with self._lock:
-            ids = list(self._paused_flows.keys())
+            ids = list(self._paused_flows.keys()) + list(self._paused_ws.keys())
         dropped = 0
         for item_id in ids:
             try:

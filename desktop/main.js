@@ -617,6 +617,67 @@ function readSessionToken() {
   }
 }
 
+// Per-window API tokens. The boot token stays in the main process; each
+// renderer receives a child token that can use the API but cannot mint or
+// revoke another token, and the child dies when its window closes.
+const windowSessionTokens = new Map();
+const windowTokenRequests = new Map();
+
+function backendJson(method, urlPath, body, token) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : JSON.stringify(body);
+    const req = http.request(
+      `http://127.0.0.1:${apiPort}${urlPath}`,
+      {
+        method,
+        headers: {
+          ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+          ...(token ? { 'X-Nyx-Token': token } : {}),
+        },
+        timeout: 5000,
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => { data += chunk; });
+        res.on('end', () => {
+          if (res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`${method} ${urlPath} returned ${res.statusCode}: ${data.slice(0, 160)}`));
+            return;
+          }
+          try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error('Bad JSON')); }
+        });
+      },
+    );
+    req.on('error', reject);
+    req.setTimeout(5000, () => { req.destroy(); reject(new Error('Timeout')); });
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function mintWindowToken(webContents) {
+  const root = readSessionToken();
+  if (!root) return null;
+  const result = await backendJson('POST', '/api/session-tokens', {}, root);
+  const expiresAt = Date.parse(result.expires_at);
+  const entry = {
+    token: result.token,
+    expiresAt: Number.isFinite(expiresAt) ? expiresAt : Date.now() + 12 * 60 * 60 * 1000,
+  };
+  windowSessionTokens.set(webContents.id, entry);
+  webContents.once('destroyed', () => {
+    const current = windowSessionTokens.get(webContents.id);
+    windowSessionTokens.delete(webContents.id);
+    windowTokenRequests.delete(webContents.id);
+    if (!current?.token) return;
+    const rootNow = readSessionToken();
+    if (!rootNow) return;
+    backendJson('POST', '/api/session-tokens/revoke', { token: current.token }, rootNow)
+      .catch((error) => console.error('[session-token] revoke failed:', error.message));
+  });
+  return entry;
+}
+
 async function readProxyState() {
   let capture = false;
   let tlsMitm = true;
@@ -835,17 +896,39 @@ ipcMain.handle('get-api-key', () => {
   return null;
 });
 
-// SEC-03b: the backend regenerates this token on every boot, so read it from
-// disk instead of caching it here — a stale value after a backend restart
-// would make every request 403.
-ipcMain.handle('get-session-token', () => {
-  try {
-    const tokenPath = path.join(app.getPath('userData'), 'data', 'session.token');
-    if (fs.existsSync(tokenPath)) {
-      const token = fs.readFileSync(tokenPath, 'utf8').trim();
-      if (token.length >= 16) return token;
-    }
-  } catch {}
+// SEC-03b: the backend regenerates the root token on every boot, so read it
+// from disk instead of caching it here. Each window gets a child token; a
+// stale/expired child is re-minted before the renderer can see a 403 loop.
+ipcMain.handle('get-session-token', async (event) => {
+  const webContents = event.sender;
+  if (!webContents || webContents.isDestroyed()) return null;
+  const existing = windowSessionTokens.get(webContents.id);
+  if (existing && existing.expiresAt - Date.now() > 60_000) {
+    return existing.token;
+  }
+
+  if (!windowTokenRequests.has(webContents.id)) {
+    const request = mintWindowToken(webContents)
+      .then((entry) => entry?.token ?? null)
+      .catch((error) => {
+        console.error('[session-token] mint failed:', error.message);
+        return null;
+      })
+      .finally(() => windowTokenRequests.delete(webContents.id));
+    windowTokenRequests.set(webContents.id, request);
+  }
+  const token = await windowTokenRequests.get(webContents.id);
+  if (token) return token;
+  // Source-mode development without the token gate still needs a usable UI.
+  if (!app.isPackaged) {
+    try {
+      const tokenPath = path.join(app.getPath('userData'), 'data', 'session.token');
+      if (fs.existsSync(tokenPath)) {
+        const root = fs.readFileSync(tokenPath, 'utf8').trim();
+        if (root.length >= 16) return root;
+      }
+    } catch {}
+  }
   return null;
 });
 

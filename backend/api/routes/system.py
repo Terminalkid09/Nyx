@@ -35,7 +35,10 @@ def _get_frontend_dist() -> Path:
         return Path(_env)
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).parent.parent / "frontend"
-    return Path(__file__).parent.parent.parent / "frontend" / "dist"
+    # backend/api/routes/system.py -> backend/api/routes -> backend/api ->
+    # backend -> repository root. Three parents pointed at backend/frontend,
+    # which never exists, so the SPA fallback silently served Prometheus text.
+    return Path(__file__).parent.parent.parent.parent / "frontend" / "dist"
 
 
 def _get_ca_base_url(mgr=None) -> str:
@@ -282,7 +285,16 @@ async def version():
 
 
 @router.get("/metrics")
-async def metrics():
+async def metrics(request: Request):
+    # The React app also has a /metrics route. A browser navigation sends
+    # Accept: text/html and must receive the SPA shell; Prometheus (and the
+    # Metrics page itself, which asks for text/plain) still gets the exposition
+    # format. Without this branch the sidebar link rendered raw Prometheus text.
+    accept = request.headers.get("accept", "").lower()
+    if "text/html" in accept:
+        index_path = _get_frontend_dist() / "index.html"
+        if index_path.exists():
+            return FileResponse(str(index_path))
     from core.metrics import registry as _metrics_registry
     return PlainTextResponse(_metrics_registry.render(), media_type="text/plain; version=0.0.4")
 

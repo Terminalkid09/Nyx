@@ -133,6 +133,8 @@ nyx.db-shm
 nyx.db-wal
 
 # Test artifacts
+.live_test/
+desktop/e2e/artifacts/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

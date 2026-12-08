@@ -211,6 +211,34 @@ class MatchReplaceRule(Base):
     order: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class MatchReplaceTrace(Base):
+    """One Match & Replace application, persisted so it survives a restart.
+
+    The trace is evidence: a rule that silently rewrote live traffic must stay
+    auditable after the proxy process exits. Rows are bounded by
+    ``MATCH_REPLACE_TRACE_LIMIT`` and ``MATCH_REPLACE_TRACE_RETENTION_DAYS`` so
+    "permanent" does not mean "unbounded".
+    """
+
+    __tablename__ = "match_replace_traces"
+    __table_args__ = (
+        Index("ix_match_replace_traces_created_at", "created_at"),
+        Index("ix_match_replace_traces_rule_id", "rule_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # Soft reference: deleting a rule must not erase the audit of what it did.
+    rule_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    rule_name: Mapped[str] = mapped_column(String(255), default="")
+    scope: Mapped[str] = mapped_column(String(32), default="")
+    direction: Mapped[str] = mapped_column(String(16), default="request")
+    method: Mapped[str] = mapped_column(String(16), default="")
+    url: Mapped[str] = mapped_column(Text, default="")
+    changes: Mapped[dict] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class FuzzJob(Base):
     __tablename__ = "fuzz_jobs"
 

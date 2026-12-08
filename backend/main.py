@@ -201,6 +201,13 @@ async def lifespan(app: FastAPI):
     app.state.pipeline_service = pipeline_service
 
     loop = asyncio.get_event_loop()
+    # The Match & Replace addon runs on the mitmproxy thread; give it the
+    # FastAPI loop so each applied change can be written to the durable trace.
+    match_replace_engine.attach_loop(loop)
+    try:
+        await match_replace_engine.prune_now()
+    except Exception as e:
+        logger.warning("Match & Replace trace pruning failed: %s", e)
     proxy_engine.current_session_id = str(DEFAULT_SESSION_ID)
     ok, msg = proxy_engine.start(fastapi_loop=loop)
     if not ok:
@@ -703,14 +710,32 @@ app.include_router(compliance_router)
 app.include_router(network_router)
 
 from api.routes.backup import router as backup_router
+from api.routes.session_tokens import router as session_tokens_router
 app.include_router(backup_router)
+app.include_router(session_tokens_router)
 
 init_mitm(proxy_engine)
 init_proxy(proxy_engine)
 
 
+class SPAStaticFiles(StaticFiles):
+    """Static mount with BrowserRouter fallback.
+
+    ``createBrowserRouter`` uses real paths (``/workbench?tool=repeater``).
+    Plain ``StaticFiles`` answers those with its own 404 before FastAPI's
+    exception handler can return index.html, so a reload or a deep link showed
+    "Not Found". Serve the shell for unknown non-API paths instead.
+    """
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 404:
+            return await super().get_response("index.html", scope)
+        return response
+
+
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
 
 if __name__ == "__main__":
     import uvicorn

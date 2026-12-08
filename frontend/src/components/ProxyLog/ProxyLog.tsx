@@ -12,6 +12,8 @@ import { RequestDetail } from './RequestDetail'
 import { useFuzzerStore } from '../../store/useFuzzerStore'
 import { useAutoExploitStore } from '../../store/useAutoExploitStore'
 import { useSessionStore } from '../../store/useSessionStore'
+import { HandoffMenu } from '../HandoffMenu'
+import type { RequestSeed } from '../../utils/requestHandoff'
 
 const STATUS_COLOR: Record<number, string> = {
   2: 'text-green-400',
@@ -305,7 +307,7 @@ export function ProxyLog() {
                   zIndex: 9999,
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-40 bg-gray-800 border border-gray-700 rounded shadow-xl flex flex-col py-1 text-xs"
+                className="w-48 bg-gray-800 border border-gray-700 rounded shadow-xl flex flex-col py-1 text-xs"
               >
                 <button
                   className="text-left px-3 py-1.5 hover:bg-gray-700 text-gray-200 flex items-center justify-between"
@@ -344,6 +346,23 @@ export function ProxyLog() {
                 >
                   Send to Auto-Exploit
                 </button>
+                <div className="mt-1 border-t border-gray-700 px-2 pb-1 pt-1">
+                  <HandoffMenu
+                    align="left"
+                    className="[&>button]:w-full"
+                    seed={{
+                      method: menuReq.method,
+                      url: menuReq.url,
+                      headers: menuReq.request_headers,
+                      body: menuReq.request_body || '',
+                      host: menuReq.host,
+                      path: menuReq.path,
+                      requestId: menuReq.id,
+                      requestSessionId: menuReq.session_id,
+                      parentId: menuReq.id,
+                    } satisfies RequestSeed}
+                  />
+                </div>
               </div>
             )
           })(),

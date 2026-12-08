@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import time
 import uuid
@@ -218,6 +219,107 @@ class LoggerAddon:
             **_tls_metadata(flow),
         }
         self.engine.emit_event(event)
+
+    def websocket_start(self, flow: http.HTTPFlow) -> None:
+        """Guarantee provenance for the WebSocket upgrade.
+
+        mitmproxy can hand the upgrade to the WebSocket layer without the
+        regular ``request`` hook having populated the metadata (the exact
+        ordering depends on the version). Without an id every frame was
+        silently skipped, so the viewer stayed empty. The request hook still
+        wins when it ran; this is only the fallback.
+        """
+        if not flow.metadata.get("nyx_request_id"):
+            flow.metadata["nyx_request_id"] = str(uuid.uuid4())
+            flow.metadata["nyx_session_id"] = self.engine.current_session_id
+            flow.metadata["nyx_source"] = "browser"
+
+    def websocket_message(self, flow: http.HTTPFlow) -> None:
+        """Persist every WebSocket frame, independently of interception.
+
+        The viewer used to have a REST endpoint but no producer, so it always
+        showed an empty list. Capture happens before the interceptor pauses the
+        frame: dropping it in the UI is an action on captured evidence, not a
+        reason to lose it.
+        """
+        if not flow.websocket or not flow.websocket.messages:
+            return
+        raw_id = flow.metadata.get("nyx_request_id")
+        if not raw_id:
+            return
+        try:
+            request_id = uuid.UUID(str(raw_id))
+        except (TypeError, ValueError):
+            return
+
+        session_id = flow.metadata.get("nyx_session_id") or self.engine.current_session_id
+        message = flow.websocket.messages[-1]
+        content = message.content or b""
+        size = len(content)
+        payload = content[: self.max_body_size]
+        if message.is_text:
+            rendered = safe_decode(payload, "text/plain")
+        else:
+            rendered = payload.hex()
+
+        if self.engine.fastapi_loop is None:
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(
+                self._save_websocket_message(
+                    request_id=request_id,
+                    session_id=session_id,
+                    direction="sent" if message.from_client else "received",
+                    payload=rendered or "",
+                    is_binary=not message.is_text,
+                    payload_size=size,
+                    timestamp=message.timestamp,
+                ),
+                self.engine.fastapi_loop,
+            )
+        except Exception as exc:  # noqa: BLE001 — capture must not break the socket
+            logger.debug("Could not schedule WebSocket message capture: %s", exc)
+
+    async def _save_websocket_message(
+        self,
+        *,
+        request_id: uuid.UUID,
+        session_id: str | None,
+        direction: str,
+        payload: str,
+        is_binary: bool,
+        payload_size: int,
+        timestamp: float,
+    ) -> None:
+        from datetime import datetime, timezone
+
+        from core.storage.database import AsyncSessionLocal
+        from core.storage.models import WebSocketMessage
+
+        parsed_session = None
+        if session_id:
+            try:
+                parsed_session = uuid.UUID(str(session_id))
+            except (TypeError, ValueError):
+                parsed_session = None
+        if parsed_session is None:
+            return
+        try:
+            async with AsyncSessionLocal() as db:
+                db.add(
+                    WebSocketMessage(
+                        session_id=parsed_session,
+                        request_id=request_id,
+                        direction=direction,
+                        timestamp=datetime.fromtimestamp(timestamp, tz=timezone.utc),
+                        payload=payload,
+                        is_binary=is_binary,
+                        payload_size=payload_size,
+                    )
+                )
+                await db.commit()
+        except Exception as exc:  # noqa: BLE001 — a missing parent row is not fatal
+            logger.debug("WebSocket message not stored: %s", exc)
 
     def response(self, flow: http.HTTPFlow):
         if self._is_self_traffic(flow):

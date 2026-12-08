@@ -63,9 +63,9 @@ Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=12
 ```bash
 cd backend && python -m pytest -q && python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
-cd desktop && npm ci && npm run demo   # Playwright screenshots in desktop/demo/screenshots (mocked)
-cd desktop && npm run demo:browser   # real local target + token mode (needs the repo venv)
-cd desktop && npm run demo:electron   # source Electron shell screenshot (needs Electron runtime)
+cd desktop && npm ci && node e2e/run.mjs   # real Electron + backend + proxy + local target
+cd desktop && npm run demo:quick           # ~1 minute real tour (WebM + screenshots)
+cd desktop && npm run demo:tour            # ~6–7 minute full tour
 ```
 
 CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
@@ -74,17 +74,17 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 
 ## Demos
 
-![Workbench history](docs/assets/demo/workbench-history.png)
+![Workbench history](docs/assets/demo/tour/01-history.png)
 
-[▶ Real browser demo video](docs/assets/demo/browser-demo.webm) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
+[▶ Quick tour (~1 min)](docs/assets/demo/nyx-quick.webm) · [▶ Full tour (~6–7 min)](docs/assets/demo/nyx-tour.webm) · [all tour screenshots](docs/assets/demo/tour/) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
 
-The demos cover four modes: a deterministic mocked Workbench demo, a real Electron browser demo against a local target with token mode and tool-switch persistence (screenshot + WebM recording), the source Electron shell, and an installed build over CDP (manual). `cd desktop && npm run demo`, `npm run demo:browser`, and `npm run demo:electron` are documented in [docs/DEMO.md](docs/DEMO.md).
+Both tours run the real Electron shell, backend and proxy. The quick cut shows capture, Repeater and testfire.net; the full tour adds Intruder, HTTP/WebSocket interception, Match & Replace, SQLi/XSS, Triage, Verifier, Auto Exploit, A/B, Import API, MITM, Network and RoE. The older deterministic/browser-only demos and the installed CDP smoke remain in [docs/DEMO.md](docs/DEMO.md).
 
 ---
 
 ## Features
 
-- **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, reliable `source=browser` tagging, send-to everywhere, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
+- **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, reliable `source=browser` tagging, one shared **Send to** menu that carries method/URL/headers/body and request/session IDs into Repeater, Scanner, Intruder, Verifier, A/B Test and Sequencer, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
 - **Traffic**: intercepting proxy, HTTPS, WebSockets, Site Map, HAR, PCAP, LAN capture, activity monitor.
 - **MITM**: regular/transparent, ARP/DHCP/NDP/DNS spoofing, CA portal, QUIC blocking, WiFi AP, WinDivert. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Scanning**: 210+ passive, ~150 active checks, normalized query/form/JSON/XML/cookie/header/path context, baseline/control confirmation, shared wordlist catalog, crawler resume + Site Map handoff, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
@@ -101,7 +101,7 @@ The demos cover four modes: a deterministic mocked Workbench demo, a real Electr
 | Doc | Use |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
-| [docs/DEMO.md](docs/DEMO.md) | demo commands and screenshots, mocked vs real |
+| [docs/DEMO.md](docs/DEMO.md) | quick/full tours, screenshots, real E2E and installer smoke |
 | [docs/DIAGRAMS.md](docs/DIAGRAMS.md) | draw.io sources, rendered diagrams and editing |
 | [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | delivered depth, acceptance checklist and remaining limits |
 | [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
@@ -115,13 +115,13 @@ The demos cover four modes: a deterministic mocked Workbench demo, a real Electr
 | [docs/threat-model.md](docs/threat-model.md) | threat model |
 | [docs/NYX_USER_GUIDE.md](docs/NYX_USER_GUIDE.md) | per-tab guide |
 | [docs/NYX_TEST_MATRIX.md](docs/NYX_TEST_MATRIX.md) | API coverage matrix |
-| [docs/REFERENCE.md](docs/REFERENCE.md) | full original long reference |
+| [docs/FEATURES.md](docs/FEATURES.md) | every feature, how it works, and its limits |
 | [CHANGELOG.md](CHANGELOG.md) | user-visible changes |
 
 ---
 
 ## Environment
 
-`DATABASE_URL`, `NYX_HOME`, `PROXY_HOST`, `PROXY_PORT`, `API_HOST`, `API_PORT`, `MAX_BODY_SIZE_BYTES`, `NYX_SQLCIPHER_KEY`, `API_REQUIRE_SESSION_TOKEN`, `PLAYWRIGHT_BROWSERS_PATH`, `NYX_FRONTEND_DIST`. Full table in `docs/REFERENCE.md`. `API_HOST=127.0.0.1`; `PROXY_HOST=127.0.0.1` recommended.
+`DATABASE_URL`, `NYX_HOME`, `PROXY_HOST`, `PROXY_PORT`, `API_HOST`, `API_PORT`, `MAX_BODY_SIZE_BYTES`, `NYX_SQLCIPHER_KEY`, `API_REQUIRE_SESSION_TOKEN`, `PLAYWRIGHT_BROWSERS_PATH`, `NYX_FRONTEND_DIST`. Full table in `docs/FEATURES.md#14-environment-variables`. `API_HOST=127.0.0.1`; `PROXY_HOST=127.0.0.1` recommended.
 
 MIT.

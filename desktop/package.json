@@ -16,7 +16,10 @@
         "demo": "node demo/run-demo.mjs",
         "demo:electron": "node demo/electron-smoke.mjs",
         "demo:browser": "node demo/browser-smoke.mjs",
-        "demo:installed": "node demo/installed-smoke.mjs"
+        "demo:installed": "node demo/installed-smoke.mjs",
+        "demo:tour": "node demo/tour.mjs",
+        "demo:quick": "node demo/tour.mjs --quick",
+        "e2e": "node e2e/run.mjs"
     },
     "build": {
         "appId": "com.nyx.desktop",

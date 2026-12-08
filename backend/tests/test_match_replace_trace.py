@@ -64,6 +64,56 @@ def test_request_rule_records_trace_and_rewrites():
     assert {change["field"] for change in trace[0]["changes"]} >= {"header:x-old", "body"}
 
 
+def test_trace_is_persisted_and_bounded(monkeypatch):
+    """A trace survives the process, but the configured limits still apply."""
+    import asyncio
+
+    from sqlalchemy import delete, func, select
+
+    from core.config import settings
+    from core.storage.database import AsyncSessionLocal
+    from core.storage.models import MatchReplaceTrace
+
+    monkeypatch.setattr(settings, "MATCH_REPLACE_TRACE_LIMIT", 2)
+    monkeypatch.setattr(settings, "MATCH_REPLACE_TRACE_RETENTION_DAYS", 30)
+
+    async def scenario():
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(MatchReplaceTrace))
+            await db.commit()
+
+        engine = MatchReplaceEngine(event_bus=None)
+        for index in range(3):
+            await engine._persist_trace(
+                {
+                    "ts": 1_800_000_000 + index,
+                    "rule_id": "rule-1",
+                    "rule": "replace old",
+                    "scope": "request",
+                    "direction": "request",
+                    "method": "GET",
+                    "url": f"https://example.test/{index}?q=old",
+                    "changes": [{"field": "body", "before": "old", "after": "new"}],
+                }
+            )
+
+        async with AsyncSessionLocal() as db:
+            count = (
+                await db.execute(select(func.count()).select_from(MatchReplaceTrace))
+            ).scalar_one()
+            rows = (
+                await db.execute(
+                    select(MatchReplaceTrace).order_by(MatchReplaceTrace.created_at)
+                )
+            ).scalars().all()
+        return count, rows
+
+    count, rows = asyncio.run(scenario())
+    assert count == 2
+    assert rows[-1].url.endswith("/2?q=old")
+    assert rows[-1].changes[0]["after"] == "new"
+
+
 def test_response_rule_records_direction_and_preview_reports_errors():
     engine = MatchReplaceEngine(event_bus=None)
     flow = Flow()

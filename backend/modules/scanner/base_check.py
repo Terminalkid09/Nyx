@@ -18,7 +18,7 @@ class CheckResult:
     # every vulnerable parameter after the first.
     param: str | None = None
     # Where the parameter lives: query | form | json | multipart | xml |
-    # cookie | header | path | graphql. Empty means "unknown/legacy" and keeps
+    # cookie | header | path | graphql. Empty means "unknown" and keeps
     # the old dedupe key so existing findings are not duplicated.
     location: str | None = None
     # The exact value sent to prove the finding, and how sure we are. Confidence

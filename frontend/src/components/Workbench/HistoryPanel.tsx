@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Globe, Loader2, Play, RefreshCw, Repeat, ScanSearch, Search } from 'lucide-react'
+import { Globe, Loader2, Play, RefreshCw, Repeat, Search } from 'lucide-react'
 import { useSessionStore } from '../../store/useSessionStore'
 import {
   fetchHistory,
   replayRecord,
   type WorkbenchRecord,
 } from '../../api/endpoints/workbench'
+import { HandoffMenu } from '../HandoffMenu'
+import { repeaterState, scannerState, type RequestSeed } from '../../utils/requestHandoff'
 
 const SOURCES = ['all', 'proxy', 'repeater', 'intruder', 'scanner', 'browser', 'workbench']
 const METHODS = ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']
@@ -135,35 +137,28 @@ export function HistoryPanel() {
     [records, selectedId],
   )
 
+  const seedFor = useCallback((record: WorkbenchRecord): RequestSeed => ({
+    method: record.method,
+    url: record.url,
+    headers: record.request_headers,
+    body: record.request_body || '',
+    requestId: record.id,
+    parentId: record.id,
+    requestSessionId: record.session_id,
+  }), [])
+
   const sendToRepeater = useCallback(
     (record: WorkbenchRecord) => {
-      navigate('/workbench?tool=repeater', {
-        state: {
-          method: record.method,
-          url: record.url,
-          headers: headersText(record.request_headers),
-          body: record.request_body || '',
-          parentId: record.id,
-        },
-      })
+      navigate('/workbench?tool=repeater', { state: repeaterState(seedFor(record)) })
     },
-    [navigate],
+    [navigate, seedFor],
   )
 
   const sendToScanner = useCallback(
     (record: WorkbenchRecord) => {
-      navigate('/workbench?tool=scanner', {
-        state: {
-          request_id: record.id,
-          method: record.method,
-          url: record.url,
-          headers: record.request_headers,
-          body: record.request_body || '',
-          request_session_id: record.session_id,
-        },
-      })
+      navigate('/workbench?tool=scanner', { state: scannerState(seedFor(record)) })
     },
-    [navigate],
+    [navigate, seedFor],
   )
 
   const openInBrowser = useCallback(
@@ -361,8 +356,9 @@ export function HistoryPanel() {
                   onClick={() => sendToScanner(selected)}
                   title="Scan this request with the active scanner"
                 >
-                  <ScanSearch className="w-3 h-3" /> Scan
+                  Scan
                 </button>
+                <HandoffMenu seed={seedFor(selected)} />
                 <button
                   className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-gray-700 text-gray-300 hover:bg-gray-700"
                   onClick={() => openInBrowser(selected)}

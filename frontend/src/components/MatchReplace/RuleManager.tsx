@@ -28,13 +28,23 @@ interface TraceChange {
 }
 
 interface RuleTrace {
+  id?: string
   ts: number
+  created_at?: string | null
+  rule_id?: string | null
   rule: string
   scope: string
   direction: string
   method: string
   url: string
   changes: TraceChange[]
+}
+
+interface TraceResponse {
+  items: RuleTrace[]
+  total?: number
+  limit?: number
+  retention_days?: number
 }
 
 const EMPTY_RULE: Partial<Rule> = {
@@ -65,18 +75,53 @@ export function RuleManager() {
   const [testLoading, setTestLoading] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [trace, setTrace] = useState<RuleTrace[]>([])
+  const [traceTotal, setTraceTotal] = useState(0)
+  const [traceLimits, setTraceLimits] = useState({ limit: 1000, retention_days: 30 })
   const [previewInput, setPreviewInput] = useState('')
   const [previewResult, setPreviewResult] = useState<TestResult | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
 
   const fetchTrace = useCallback(async () => {
     try {
-      const { data } = await apiClient.get<{ items: RuleTrace[] }>('/api/match-replace/trace')
+      const { data } = await apiClient.get<TraceResponse>('/api/match-replace/trace', {
+        params: { limit: 200 },
+      })
       setTrace(data.items || [])
+      setTraceTotal(data.total ?? (data.items || []).length)
+      if (data.limit && data.retention_days !== undefined) {
+        setTraceLimits({ limit: data.limit, retention_days: data.retention_days })
+      }
     } catch {
-      // The trace is diagnostic; a proxy restart can empty it.
+      // The trace is diagnostic; a backend restart can empty it.
     }
   }, [])
+
+  const exportTrace = async () => {
+    try {
+      const response = await apiClient.get('/api/match-replace/trace/export', {
+        responseType: 'blob',
+      })
+      const url = URL.createObjectURL(response.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'nyx-match-replace-trace.json'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
+
+  const clearTrace = async () => {
+    if (!window.confirm('Delete the persisted Match & Replace trace? Export it first if you need the evidence.')) return
+    try {
+      await apiClient.delete('/api/match-replace/trace')
+      setTrace([])
+      setTraceTotal(0)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
 
   const fetchRules = useCallback(async () => {
     setLoading(true)
@@ -339,22 +384,41 @@ export function RuleManager() {
         )}
 
         <div className="bg-gray-900 border border-gray-800 rounded overflow-hidden">
-          <div className="flex items-center justify-between px-3 py-2 border-b border-gray-800">
-            <span className="text-xs text-gray-400">Rule trace (last 100 applications)</span>
-            <button
-              onClick={fetchTrace}
-              className="flex items-center gap-1 text-[10px] text-gray-400 hover:text-gray-200"
-              title="Refresh trace"
-            >
-              <RefreshCw size={11} /> Refresh
-            </button>
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-gray-800">
+            <span className="text-xs text-gray-400">
+              Rule trace · persisted ({traceTotal} saved, max {traceLimits.limit},{' '}
+              {traceLimits.retention_days}d retention)
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                onClick={exportTrace}
+                className="text-[10px] text-cyan-300 hover:text-cyan-200"
+                title="Download the persisted trace as JSON"
+              >
+                Export JSON
+              </button>
+              <button
+                onClick={clearTrace}
+                className="text-[10px] text-red-300 hover:text-red-200"
+                title="Delete the persisted trace"
+              >
+                Clear
+              </button>
+              <button
+                onClick={fetchTrace}
+                className="flex items-center gap-1 text-[10px] text-gray-400 hover:text-gray-200"
+                title="Refresh trace"
+              >
+                <RefreshCw size={11} /> Refresh
+              </button>
+            </div>
           </div>
           <div className="max-h-40 overflow-auto divide-y divide-gray-800">
             {trace.length === 0 && (
               <div className="px-3 py-3 text-xs text-gray-600 italic">No rule has changed a request yet.</div>
             )}
             {trace.map((entry, index) => (
-              <div key={`${entry.ts}-${index}`} className="px-3 py-2 text-[10px] font-mono">
+              <div key={entry.id || `${entry.ts}-${index}`} className="px-3 py-2 text-[10px] font-mono">
                 <div className="text-gray-300">
                   {entry.direction} · {entry.method} {entry.url} · {entry.rule}
                 </div>

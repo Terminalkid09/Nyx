@@ -98,6 +98,77 @@ def _new_session_token() -> str:
 
 SESSION_TOKEN = _new_session_token()
 
+
+class SessionTokenRegistry:
+    """Root boot token plus short-lived child tokens for individual windows.
+
+    The root token can open every API and mint children; a child can use the
+    API but cannot mint or revoke other children. That is the difference from
+    the old model: a compromised renderer no longer holds the process-wide
+    secret, and closing its window makes the token useless.
+    """
+
+    def __init__(self, root: str):
+        self._root = root
+        self._children: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def is_root(self, token: str) -> bool:
+        return bool(token) and hmac.compare_digest(token, self._root)
+
+    def mint(self) -> tuple[str, float]:
+        token = secrets.token_urlsafe(32)
+        expires_at = time.time() + max(60, int(settings.SESSION_TOKEN_TTL_SECONDS))
+        with self._lock:
+            now = time.time()
+            # Expire before evicting: an old entry must never keep a slot.
+            self._children = {
+                value: expiry for value, expiry in self._children.items() if expiry > now
+            }
+            limit = max(1, int(settings.SESSION_TOKEN_MAX_CHILDREN))
+            if len(self._children) >= limit:
+                oldest = min(self._children, key=self._children.get)
+                self._children.pop(oldest, None)
+            self._children[token] = expires_at
+        return token, expires_at
+
+    def validate(self, token: str) -> bool:
+        if self.is_root(token):
+            return True
+        if not token:
+            return False
+        with self._lock:
+            expiry = self._children.get(token)
+            if expiry is None:
+                return False
+            if expiry <= time.time():
+                self._children.pop(token, None)
+                return False
+            return True
+
+    def revoke(self, token: str) -> bool:
+        if self.is_root(token):
+            # Revoking the root would break the shell that owns it.
+            return False
+        with self._lock:
+            return self._children.pop(token, None) is not None
+
+    def clear_children(self) -> None:
+        with self._lock:
+            self._children.clear()
+
+    def child_count(self) -> int:
+        with self._lock:
+            return len(self._children)
+
+
+SESSION_TOKENS = SessionTokenRegistry(SESSION_TOKEN)
+
+
+def validate_session_token(token: str) -> bool:
+    """Accept the boot token or a live per-window child token."""
+    return SESSION_TOKENS.validate(token)
+
 # Endpoints a plain browser must reach without the token: the CA download and
 # removal pages, and the MITM portal a target device is sent to. They are also
 # exempt from the API key for the same reason.
@@ -199,7 +270,7 @@ async def verify_api_key(request: Request, call_next):
             exempt = path in _TOKEN_EXEMPT_PATHS or path.startswith("/api/mitm/portal")
             if not exempt:
                 given_token = request.headers.get("x-nyx-token", "")
-                if not given_token or not hmac.compare_digest(given_token, SESSION_TOKEN):
+                if not validate_session_token(given_token):
                     return JSONResponse(
                         status_code=403,
                         content={"detail": "Missing or invalid X-Nyx-Token"},
@@ -298,4 +369,4 @@ def validate_ws_token(ws: WebSocket) -> bool:
     if not settings.API_REQUIRE_SESSION_TOKEN:
         return True
     given = _ws_token(ws)
-    return bool(given) and hmac.compare_digest(given, SESSION_TOKEN)
+    return bool(given) and validate_session_token(given)

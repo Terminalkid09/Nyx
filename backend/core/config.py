@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     # packaged desktop shell reads that file and hands it to the renderer.
     # Off by default so development and the CLI keep working unchanged.
     API_REQUIRE_SESSION_TOKEN: bool = False
+    # Child tokens are minted by the Electron main process for one window and
+    # revoked when that window closes. The TTL bounds a leaked renderer token
+    # even if the revocation call never arrives.
+    SESSION_TOKEN_TTL_SECONDS: int = 12 * 60 * 60
+    SESSION_TOKEN_MAX_CHILDREN: int = 64
     # API rate limiting (token bucket per client IP). The previous fixed
     # 100 rps / burst 50 throttled legitimate bulk sweeps of the API: the
     # full-surface sweep tripped 16 x 429 before it reached the last routes.
@@ -96,6 +101,13 @@ class Settings(BaseSettings):
     SCAN_MATRIX_ENABLED: bool = True
     SCAN_MATRIX_MAX_TARGETS: int = 16
     SCAN_MATRIX_MAX_PAYLOADS: int = 4
+    # Match & Replace audit trail. The trace is persisted so a rule that
+    # rewrote live traffic remains auditable after a restart. It is not
+    # unbounded: the oldest rows are pruned beyond the limit and the retention
+    # window, and both values are configurable from the environment.
+    MATCH_REPLACE_TRACE_LIMIT: int = 1000
+    MATCH_REPLACE_TRACE_RETENTION_DAYS: int = 30
+
     # Domains the proxy logger drops as noise (health checks, OCSP, ...).
     # Empty list means "use the built-in defaults".
     PROXY_NOISE_DOMAINS: str = ""

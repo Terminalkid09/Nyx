@@ -1,0 +1,132 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" modified="2026-12-08T15:00:00.000Z" agent="Nyx docs" version="24.7.17">
+  <diagram id="nyx-mitm-flow" name="MITM operation">
+    <mxGraphModel dx="1600" dy="980" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="980" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="title" value="MITM operation: from a LAN frame to a controlled request" style="text;html=1;fontSize=20;fontStyle=1;fontColor=#0f172a;align=left;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1000" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="The target keeps talking to its gateway; Nyx terminates the connection, applies policy, and forwards it." style="text;html=1;fontSize=11;fontColor=#475569;align=left;" vertex="1" parent="1">
+          <mxGeometry x="40" y="50" width="1100" height="20" as="geometry" />
+        </mxCell>
+
+        <mxCell id="target-panel" value="1 · Target device" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fef2f2;strokeColor=#fca5a5;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#7f1d1d;" vertex="1" parent="1">
+          <mxGeometry x="40" y="90" width="300" height="620" as="geometry" />
+        </mxCell>
+        <mxCell id="target-browser" value="Browser / mobile app&#10;HTTP/1.1 · HTTP/2 · WebSocket" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#ef4444;fontColor=#7f1d1d;" vertex="1" parent="target-panel">
+          <mxGeometry x="20" y="55" width="260" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="target-ca" value="CA portal&#10;http://&lt;nyx-ip&gt;:18081&#10;install / remove certificate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#ef4444;fontColor=#7f1d1d;" vertex="1" parent="target-panel">
+          <mxGeometry x="20" y="145" width="260" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="target-quic" value="QUIC / HTTP/3 (UDP 443)&#10;not decrypted · blocked in drop mode" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;" vertex="1" parent="target-panel">
+          <mxGeometry x="20" y="245" width="260" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="target-note" value="The CA is the trust anchor.&#10;Without it, TLS stays tunnelled&#10;and only HTTP is readable." style="text;html=1;whiteSpace=wrap;fontSize=10;fontColor=#7f1d1d;align=left;" vertex="1" parent="target-panel">
+          <mxGeometry x="20" y="335" width="260" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="target-lease" value="On stop: firewall, ARP/DHCP/NDP&#10;and leases are restored so the&#10;target recovers in seconds." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#fca5a5;fontColor=#7f1d1d;dashed=1;" vertex="1" parent="target-panel">
+          <mxGeometry x="20" y="425" width="260" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="redirect-panel" value="2 · Traffic redirection" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#eff6ff;strokeColor=#93c5fd;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#1e3a8a;" vertex="1" parent="1">
+          <mxGeometry x="380" y="90" width="300" height="620" as="geometry" />
+        </mxCell>
+        <mxCell id="arp" value="ARP spoof&#10;gateway ↔ target&#10;(reactive mode: sniff-and-reply)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
+          <mxGeometry x="20" y="55" width="260" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="dhcp" value="DHCP / NDP spoof&#10;gateway + DNS&#10;RA for IPv6" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
+          <mxGeometry x="20" y="145" width="260" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ap" value="WiFi AP mode&#10;target joins Nyx directly&#10;(no spoofing)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
+          <mxGeometry x="20" y="230" width="260" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="windivert" value="WinDivert / iptables&#10;redirect TCP 80/443 to the&#10;transparent listener" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
+          <mxGeometry x="20" y="315" width="260" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="forward" value="IP forwarding + firewall&#10;fail-closed probe&#10;rollback on stop" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
+          <mxGeometry x="20" y="405" width="260" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="proxy-panel" value="3 · mitmproxy transparent listener :8080" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#c4b5fd;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#4c1d95;" vertex="1" parent="1">
+          <mxGeometry x="720" y="90" width="360" height="620" as="geometry" />
+        </mxCell>
+        <mxCell id="listener" value="Transparent HTTP listener&#10;SNI / CONNECT / HTTP/1.1 / h2" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="proxy-panel">
+          <mxGeometry x="20" y="55" width="320" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="tlsgate" value="TLS gate&#10;CA trusted? decrypt : tunnel&#10;pinned / ignored hosts bypass" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="proxy-panel">
+          <mxGeometry x="20" y="145" width="320" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="http" value="HTTP/1.1 · HTTP/2&#10;requests, responses, gRPC" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="proxy-panel">
+          <mxGeometry x="20" y="235" width="320" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="ws" value="WebSocket&#10;frames paused for edit / forward / drop" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="proxy-panel">
+          <mxGeometry x="20" y="315" width="320" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="quicblock" value="QUIC block&#10;drop target UDP/443 → browser falls back to TCP/TLS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;" vertex="1" parent="proxy-panel">
+          <mxGeometry x="20" y="395" width="320" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="proxy-note" value="HTTP/3 is not decrypted.&#10;It is blocked or observed passively." style="text;html=1;whiteSpace=wrap;fontSize=10;fontColor=#4c1d95;align=left;" vertex="1" parent="proxy-panel">
+          <mxGeometry x="20" y="485" width="320" height="50" as="geometry" />
+        </mxCell>
+
+        <mxCell id="control-panel" value="4 · Capture, control and storage" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f0fdf4;strokeColor=#86efac;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#166534;" vertex="1" parent="1">
+          <mxGeometry x="1120" y="90" width="440" height="620" as="geometry" />
+        </mxCell>
+        <mxCell id="logger" value="LoggerAddon&#10;source token · redaction · body cap&#10;request.captured / response.received" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="control-panel">
+          <mxGeometry x="20" y="55" width="400" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="bus" value="EventBus&#10;persistence · live WebSocket subscribers" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="control-panel">
+          <mxGeometry x="20" y="145" width="400" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="interceptor" value="Interceptor&#10;HTTP request/response + WebSocket frames&#10;forward · forward-all · drop · drop-all · TTL" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="control-panel">
+          <mxGeometry x="20" y="225" width="400" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="matchreplace" value="Match &amp; Replace&#10;preview · persistent trace (bounded)&#10;request and response rewrite" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="control-panel">
+          <mxGeometry x="20" y="315" width="400" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="storage" value="SQLite / PostgreSQL&#10;requests · findings · WS messages · traces" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="control-panel">
+          <mxGeometry x="20" y="405" width="400" height="65" as="geometry" />
+        </mxCell>
+        <mxCell id="api" value="FastAPI + React workbench&#10;per-window X-Nyx-Token · scope / RoE gate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="control-panel">
+          <mxGeometry x="20" y="490" width="400" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="bottom-panel" value="Parallel observability and safety rails" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=13;fontColor=#0f172a;" vertex="1" parent="1">
+          <mxGeometry x="40" y="730" width="1520" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="pcap" value="Network page&#10;Npcap / Scapy capture&#10;TCP streams · DNS · QUIC summaries" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e2e8f0;strokeColor=#94a3b8;fontColor=#0f172a;" vertex="1" parent="bottom-panel">
+          <mxGeometry x="20" y="45" width="360" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="limits" value="Support matrix&#10;HTTP/1.1 ✓ intercepted   HTTP/2 ✓ intercepted&#10;HTTP/3 ✗ not decrypted   QUIC ✓ blocked / passive decode" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;align=left;spacingLeft=10;" vertex="1" parent="bottom-panel">
+          <mxGeometry x="420" y="45" width="430" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="safety" value="Pause capture stops the manual/browser proxy only.&#10;Transparent MITM target traffic keeps flowing;&#10;stopping MITM restores firewall, forwarding and leases." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e2e8f0;strokeColor=#94a3b8;fontColor=#0f172a;align=left;spacingLeft=10;" vertex="1" parent="bottom-panel">
+          <mxGeometry x="890" y="45" width="610" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e-target-arp" value="HTTP(S) + WS" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#64748b;strokeWidth=2;fontSize=10;fontColor=#334155;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;labelBackgroundColor=#ffffff;fontSize=9;" edge="1" parent="1" source="target-browser" target="arp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-logger-bus" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#22c55e;strokeWidth=2;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=9;" edge="1" parent="1" source="logger" target="bus">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-bus-interceptor" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#22c55e;strokeWidth=2;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=9;" edge="1" parent="1" source="bus" target="interceptor">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-interceptor-mr" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#22c55e;strokeWidth=2;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=9;" edge="1" parent="1" source="interceptor" target="matchreplace">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-mr-storage" value="trace" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#22c55e;strokeWidth=2;fontSize=10;fontColor=#166534;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=9;" edge="1" parent="1" source="matchreplace" target="storage">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-storage-api" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#22c55e;strokeWidth=2;endArrow=block;endFill=1;labelBackgroundColor=#ffffff;fontSize=9;" edge="1" parent="1" source="storage" target="api">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-arp-listener" value="redirected TCP" edge="1" parent="1" source="arp" target="listener" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#64748b;strokeWidth=2;fontSize=10;fontColor=#334155;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;labelBackgroundColor=#ffffff;fontSize=9;"><mxGeometry relative="1" as="geometry" /></mxCell><mxCell id="e-listener-logger" value="decrypted flows" edge="1" parent="1" source="listener" target="logger" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#22c55e;strokeWidth=2;fontSize=10;fontColor=#334155;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;labelBackgroundColor=#ffffff;fontSize=9;"><mxGeometry relative="1" as="geometry" /></mxCell></root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

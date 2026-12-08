@@ -18,16 +18,25 @@ from modules.scanner.active.matrix import MatrixScanner
 logger = logging.getLogger(__name__)
 
 
-def normalize_base_request(base_request: dict) -> dict:
-    """Translate the UI/CLI ``body`` key into what httpx understands.
+_HTTPX_REQUEST_FIELDS = frozenset({
+    "method", "url", "headers", "params", "cookies", "auth",
+    "content", "data", "files", "json", "follow_redirects", "timeout",
+    "extensions",
+})
 
-    Checks call ``client.request(**request)``; httpx accepts ``content``, not
-    ``body``. Every request-based check was therefore raising TypeError inside
-    its ``except Exception: continue``, silently producing zero findings for
-    anything that needed a probe. Evidence keeps the original event shape.
+
+def normalize_base_request(base_request: dict) -> dict:
+    """Translate the UI/CLI event shape into what httpx understands.
+
+    Checks call ``client.request(**request)``. A captured request also carries
+    evidence-only keys such as ``request_headers``, ``request_body`` and
+    ``response_status``; passing those through raised TypeError inside each
+    check's ``except Exception: continue``, so a real vulnerable target yielded
+    zero findings. Keep only httpx's request fields and map ``body`` to
+    ``content``. The original event is still used for evidence.
     """
-    request = dict(base_request)
-    body = request.pop("body", None)
+    request = {k: v for k, v in base_request.items() if k in _HTTPX_REQUEST_FIELDS}
+    body = base_request.get("body")
     if body is not None and "content" not in request and "data" not in request:
         request["content"] = body
     return request
@@ -153,9 +162,9 @@ class ActiveScanner:
         # Depth-based budget: the profile caps BOTH how many parameters a check
         # sees and how many payloads it sends per parameter.
         max_payloads = depth_profile.max_payloads_per_param
-        # The legacy checks only know how to build a query string. Give them
-        # the query parameters (and only those) so a form field is not turned
-        # into a meaningless ?field= probe. The matrix below owns every other
+        # Query checks only know how to build a query string. Give them the
+        # query parameters (and only those) so a form field is not turned into
+        # a meaningless ?field= probe. The matrix below owns every other
         # location.
         try:
             # The captured event and the normalized request are not the same
@@ -172,7 +181,7 @@ class ActiveScanner:
         query_params = [ref.name for ref in selected_refs if ref.location == "query"]
         if not query_params and request_context is not None:
             query_params = request_context.query_names()
-        # Legacy checks build a query string themselves. If the caller passed
+        # Query checks build a query string themselves. If the caller passed
         # target parameters but the URL has no query (e.g. an explicit scan of
         # /sqli?id=), keep the old behaviour instead of silently scanning
         # nothing. When the parameters are in a non-query location, the matrix
@@ -313,9 +322,9 @@ class ActiveScanner:
         finally:
             reset_payload_budget(token)
 
-        # Multi-location matrix. It runs after the legacy checks so it can use
+        # Multi-location matrix. It runs after the query checks so it can use
         # the same budget and dedupe pass, but it owns a separate client and
-        # only tests locations the legacy checks cannot express.
+        # only tests locations the query checks cannot express.
         if settings.SCAN_MATRIX_ENABLED and request_context is not None:
             async def matrix_guard(url: str) -> bool:
                 if settings.SCAN_ENFORCE_SCOPE:
@@ -365,7 +374,7 @@ class ActiveScanner:
             for r in results:
                 if not r.triggered:
                     continue
-                # Enrich legacy results before dedupe/persist: the check may
+                # Enrich query-check results before dedupe/persist: the check may
                 # have written the parameter in its evidence but never set the
                 # structured field. Matrix results already carry everything.
                 derive_finding_metadata(r, event or base_request, default_location="query")

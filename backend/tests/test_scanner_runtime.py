@@ -214,6 +214,17 @@ def test_base_request_is_translated_for_httpx():
     both = normalize_base_request({"body": "x", "content": "y", "url": "https://x/"})
     assert both["content"] == "y" and "body" not in both
 
+    # Evidence-only fields must not reach httpx as keyword arguments.
+    captured = normalize_base_request({
+        "method": "GET", "url": "https://example.com/?id=1", "headers": {},
+        "request_headers": {"accept": "*/*"}, "request_body": "",
+        "response_status": 200, "session_id": "x",
+    })
+    assert "request_headers" not in captured
+    assert "request_body" not in captured
+    assert "response_status" not in captured
+    assert set(captured) == {"method", "url", "headers"}
+
 
 def test_pipeline_scanner_has_event_bus():
     from modules.pipeline.orchestrator import ScanPipeline

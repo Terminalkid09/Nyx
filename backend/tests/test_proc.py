@@ -16,8 +16,7 @@ def test_hidden_kwargs_set_no_window_on_windows(monkeypatch):
     monkeypatch.setattr(proc.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
     assert proc.hidden_kwargs() == {
         "creationflags": 0x08000000,
-        "windowsHide": True,
-    }
+        }
 
 
 def test_run_hidden_forwards_caller_arguments(monkeypatch):
@@ -36,7 +35,7 @@ def test_run_hidden_forwards_caller_arguments(monkeypatch):
     assert args == ["powershell", "-Command", "Get-Date"]
     assert kwargs["timeout"] == 5
     assert kwargs["text"] is True
-    assert kwargs["windowsHide"] is True
+    assert "windowsHide" not in kwargs  # removed in Python 3.15
     assert kwargs["creationflags"] == 0x08000000
 
 

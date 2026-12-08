@@ -1,15 +1,20 @@
 # Architecture diagrams
 
-Three diagrams explain Nyx at different zoom levels. The `.drawio` file is the
-editable source; the `.svg` and `.png` files next to it are generated artifacts
-for GitHub and slides. Do not edit the SVG/PNG by hand: change the `.drawio`,
-re-export, and commit all three.
+Four diagrams explain Nyx at different zoom levels. The three **principal**
+diagrams are the system architecture, the request lifecycle and the MITM
+operation; the scan pipeline is kept as a supplementary diagram because it
+documents the scanner's internal contract rather than a separate runtime path.
+
+The `.drawio` file is the editable source; the `.svg` and `.png` files next to
+it are generated artifacts for GitHub and slides. Do not edit the SVG/PNG by
+hand: change the `.drawio`, re-export, and commit all three formats.
 
 | Diagram | Question it answers | Source |
 |---|---|---|
 | System architecture | Which processes exist, how the Electron shell talks to the backend, where traffic and data live | [`diagrams/system-architecture.drawio`](diagrams/system-architecture.drawio) |
 | Request lifecycle | How one HTTP request is captured or replayed, and how it becomes a history row | [`diagrams/request-lifecycle.drawio`](diagrams/request-lifecycle.drawio) |
-| Scan pipeline | Normalized request context, passive/active confirmation, shared wordlists, crawler handoff and the interceptor rule queue | [`diagrams/scan-pipeline.drawio`](diagrams/scan-pipeline.drawio) |
+| MITM operation | How a target's traffic is redirected, decrypted, captured and controlled without the target noticing a broken network | [`diagrams/mitm-flow.drawio`](diagrams/mitm-flow.drawio) |
+| Scan pipeline (supplementary) | Normalized request context, passive/active confirmation, shared wordlists, crawler handoff and the interceptor rule queue | [`diagrams/scan-pipeline.drawio`](diagrams/scan-pipeline.drawio) |
 
 ## 1. System architecture
 
@@ -59,7 +64,36 @@ The browser path has two additional details that are easy to miss:
   first navigation. The renderer also shows a `PROXIED` / `DIRECT` badge so the
   operator can see which path was actually used.
 
-## 3. Scan pipeline and operator control
+## 3. MITM operation
+
+![MITM operation](diagrams/mitm-flow.png)
+
+This is deliberately **not** another scanner diagram. MITM has a different
+failure model: the scanner can return an error, while a broken MITM takes the
+target's network down. The diagram therefore follows one frame across four
+boundaries:
+
+1. **Target device.** Browser or mobile app, the CA portal on port 18081, and
+   QUIC on UDP/443. The certificate is the trust anchor: without it TLS stays
+   tunnelled and only plain HTTP is readable.
+2. **Traffic redirection.** ARP spoofing (including reactive sniff-and-reply),
+   DHCP/NDP/RA, WiFi AP mode and the WinDivert/iptables redirect. IP forwarding
+   and the firewall are a fail-closed probe, and every change is rolled back on
+   stop so the target recovers in seconds.
+3. **Transparent listener.** SNI/CONNECT, the TLS gate (decrypt only when the CA
+   is trusted; pinned and ignored hosts bypass), HTTP/1.1, HTTP/2, WebSocket and
+   the QUIC block. HTTP/3 is not decrypted: dropping UDP/443 forces the browser
+   back to TCP/TLS, which Nyx can intercept.
+4. **Capture and control.** `LoggerAddon` marks browser provenance, redacts
+   secrets and caps bodies; the EventBus feeds the interceptor (HTTP and
+   WebSocket), Match & Replace (persistent bounded trace) and storage.
+
+The bottom strip makes the safety rails explicit: the Network page observes
+packets (including QUIC summaries) without decrypting them, the CA portal is
+exempt from the API token, and pausing capture stops only the manual/browser
+proxy, not transparent MITM target traffic.
+
+## 4. Scan pipeline and operator control (supplementary)
 
 ![Scan pipeline](diagrams/scan-pipeline.png)
 
@@ -96,7 +130,7 @@ On Windows the CLI export used for this repository is:
   docs/diagrams/system-architecture.drawio
 ```
 
-Repeat for `request-lifecycle` and `scan-pipeline`. The PNG is exported at 2x
+Repeat for `request-lifecycle`, `mitm-flow` and `scan-pipeline`. The PNG is exported at 2x
 so it stays readable when GitHub scales it; the SVG is the version to use in
 slides or the docs site.
 
@@ -113,6 +147,7 @@ Keep the diagrams true to the code:
 - If a process boundary, port, token gate, event name or storage path changes,
   update the system diagram in the same PR.
 - If a new tool becomes part of the send-to path, update the lifecycle diagram.
-- If a proposed component ships (or is dropped), move it out of the teal/pink
-  "next" areas; do not leave a diagram claiming a feature exists when it does
-  not.
+- If a proposed component ships (or is dropped), update the diagram instead of
+  leaving one that claims a feature exists when it does not.
+- If MITM plumbing, CA trust, QUIC handling or the transparent/regular proxy
+  modes change, update `mitm-flow` in the same change.
