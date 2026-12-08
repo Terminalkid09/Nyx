@@ -40,6 +40,8 @@ export function ActiveScanner() {
   )
   const [customBody, setCustomBody] = useState(navState.body || '')
   const [useCustomUrl, setUseCustomUrl] = useState(!!queryUrl || !!navState.url)
+  const [linkedRequestId, setLinkedRequestId] = useState<string>(navState.request_id || '')
+  const navKey = useRef(location.key)
   const [selectedChecks, setSelectedChecks] = useState<string[]>([])
   const [depth, setDepth] = useState('balanced')
   const [results, setResults] = useState<any[] | null>(null)
@@ -96,6 +98,26 @@ export function ActiveScanner() {
       stopPolling()
     }
   }, [activeSessionId, pollJob, stopPolling])
+
+  // The panel is kept mounted across Workbench tab switches: a new "Scan"
+  // action from History/Triage must replace the prefill instead of being
+  // ignored because the component no longer remounts.
+  useEffect(() => {
+    if (navKey.current === location.key) return
+    navKey.current = location.key
+    if (!navState.url) return
+    setCustomUrl(navState.url)
+    setCustomMethod(navState.method || 'GET')
+    setCustomHeaders(
+      typeof navState.headers === 'string'
+        ? navState.headers
+        : Object.entries(navState.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n'),
+    )
+    setCustomBody(navState.body || '')
+    setUseCustomUrl(true)
+    setLinkedRequestId(navState.request_id || '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
 
   useEffect(() => {
     if (customUrl && !selectedReqId) {
@@ -187,7 +209,7 @@ export function ActiveScanner() {
         // Without the session id the scan bypasses the session's scope rules
         // and the findings land in the default session.
         session_id: navState.request_session_id || activeSessionId,
-        request_id: scanRequestId,
+        request_id: linkedRequestId || scanRequestId,
       })
       setQueueJob(job)
       setLoading(true)

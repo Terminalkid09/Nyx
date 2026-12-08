@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SELF_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
-
 NOISE_DOMAINS = {
     "api.github.com", "github.com", "githubusercontent.com",
     "ocsp.int-x3.letsencrypt.org", "ocsp.digicert.com",
@@ -70,13 +68,20 @@ class LoggerAddon:
         self._request_start_times: dict[int, float] = {}
 
     def _is_self_traffic(self, flow: http.HTTPFlow) -> bool:
+        """True only for a request aimed at the proxy listener itself.
+
+        A local target on another port (a dev server on 127.0.0.1:3000, the
+        local API on :8000) is exactly what the integrated browser is used
+        for. Treating every localhost request as self-traffic made those pages
+        load directly and left the Proxy history empty. The real loop risk is
+        a request to the proxy's own listening port, so only that is dropped.
+        """
         host = flow.request.pretty_host
-        if host in SELF_HOSTS:
-            return True
         port = flow.request.port
-        if port == self.engine.port and host in (self.engine.host, "localhost", "127.0.0.1"):
-            return True
-        return False
+        return (
+            port == self.engine.port
+            and host in (self.engine.host, "localhost", "127.0.0.1", "::1", "0.0.0.0")
+        )
 
     def _is_noise(self, flow: http.HTTPFlow) -> bool:
         host = flow.request.pretty_host.lower()

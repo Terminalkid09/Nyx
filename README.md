@@ -63,10 +63,20 @@ Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=12
 ```bash
 cd backend && python -m pytest -q && python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
-cd desktop && npm ci && npm run demo   # Playwright screenshots in desktop/demo/screenshots
+cd desktop && npm ci && npm run demo   # Playwright screenshots in desktop/demo/screenshots (mocked)
+cd desktop && npm run demo:browser   # real local target + token mode (needs the repo venv)
+cd desktop && npm run demo:electron   # source Electron shell screenshot (needs Electron runtime)
 ```
 
 CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
+
+---
+
+## Demos
+
+![Workbench history](docs/assets/demo/workbench-history.png)
+
+The demos cover four modes: a deterministic mocked Workbench demo, a real Electron browser demo against a local target with token mode and tool-switch persistence, the source Electron shell, and an installed build over CDP (manual). `cd desktop && npm run demo`, `npm run demo:browser`, and `npm run demo:electron` are documented in [docs/DEMO.md](docs/DEMO.md).
 
 ---
 
@@ -88,6 +98,9 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 | Doc | Use |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
+| [docs/DEMO.md](docs/DEMO.md) | demo commands and screenshots, mocked vs real |
+| [docs/DIAGRAMS.md](docs/DIAGRAMS.md) | draw.io sources, rendered diagrams and editing |
+| [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | next phases: scan fields, wordlists, crawler, interceptor |
 | [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |
 | [docs/TESTING.md](docs/TESTING.md) | Track 1/2/3, test targets |

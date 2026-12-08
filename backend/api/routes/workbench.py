@@ -1,8 +1,8 @@
-"""Unified workbench API: history, capabilities and the shared executor.
+"""Unified workbench API: history, capabilities, replay and HAR/site-map export.
 
-The old ``/api/requests`` routes stay for compatibility and for HAR/site-map
-export. New UI code talks to this router, where ``source`` makes proxy capture
-and active-tool traffic distinguishable in one timeline.
+``/api/requests`` was removed; this router is the only history surface. The
+``source`` column makes proxy capture and active-tool traffic distinguishable
+in one timeline, and ``parent_id`` preserves the send-to chain.
 """
 
 from __future__ import annotations

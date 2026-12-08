@@ -142,6 +142,34 @@ async function installMocks(page) {
         sources,
       })
     }
+    if (pathname === '/api/repeater/send') {
+      return json(route, {
+        record_id: 'rec-demo-repeater',
+        status: 200,
+        reason: 'OK',
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          server: 'nginx',
+          'x-trace-id': 'trace-repeater-demo',
+        },
+        body: JSON.stringify({ ok: true, order: { id: 4821, status: 'paid' }, items: [] }, null, 2),
+        body_encoding: 'text',
+        content_type: 'application/json',
+        size_bytes: 92,
+        http_version: 'HTTP/2',
+        time_ms: 34,
+        redirect_chain: [],
+        set_cookie: [],
+        cookies: {},
+        tls: { version: 'TLSv1.3', cipher: 'TLS_AES_128_GCM_SHA256', alpn: 'h2' },
+        timing: { total_ms: 34 },
+        error: null,
+        error_kind: null,
+        backend: 'curl_cffi',
+        raw_request: 'GET /api/orders?limit=20 HTTP/2\nHost: shop.acme.test\n\n',
+        raw_response: 'HTTP/2 200 OK\ncontent-type: application/json\n\n{"ok":true}',
+      })
+    }
     if (pathname === '/api/stealth/preview') {
       return json(route, { profile: 'balanced', headers: previewHeaders, added: previewHeaders })
     }
@@ -215,8 +243,9 @@ async function main() {
       `/workbench?tool=repeater&url=${encodeURIComponent('https://shop.acme.test/api/orders?limit=20')}`,
     )
     await page.getByText('Repeater', { exact: true }).first().waitFor({ timeout: 20_000 })
-    await page.getByRole('button', { name: 'Send' }).waitFor()
-    await page.waitForTimeout(500)
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.getByText('200', { exact: true }).waitFor({ timeout: 10_000 })
+    await page.getByText('Response Headers').waitFor({ timeout: 10_000 })
     await screenshot(page, 'workbench-repeater')
 
     await open(page, '/settings')

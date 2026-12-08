@@ -13,6 +13,7 @@ from mitmproxy.options import Options
 from core.events.bus import EventBus
 from core.config import settings
 from core.netports import pick_free_port
+from core.proc import run_hidden
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +40,11 @@ def _run_powershell(script: str, timeout: float = 20) -> subprocess.CompletedPro
     if platform.system().lower() != "windows":
         return None
     try:
-        return subprocess.run(
+        return run_hidden(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
             timeout=timeout,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (subprocess.TimeoutExpired, OSError) as e:
         logger.warning("PowerShell call failed: %s", e)
@@ -435,12 +435,13 @@ def _ip_forwarding_interface_count() -> int:
     if platform.system().lower() != "windows":
         return -1
     try:
-        check = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "(Get-NetIPInterface -AddressFamily IPv4 | "
-             "Where-Object { $_.Forwarding -eq 'Enabled' }).Count"],
-            capture_output=True, text=True, timeout=15
+        check = _run_powershell(
+            "(Get-NetIPInterface -AddressFamily IPv4 | "
+            "Where-Object { $_.Forwarding -eq 'Enabled' }).Count",
+            timeout=15,
         )
+        if check is None:
+            return 0
         try:
             return int(check.stdout.strip() or "0")
         except ValueError:
@@ -475,10 +476,9 @@ def _set_ip_forwarding(enable: bool) -> bool:
             "Get-NetIPInterface -AddressFamily IPv4 "
             f"| Set-NetIPInterface -Forwarding {action}"
         )
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_cmd],
-            capture_output=True, text=True, timeout=30
-        )
+        result = _run_powershell(ps_cmd, timeout=30)
+        if result is None:
+            return False
         if result.returncode != 0:
             logger.warning(
                 "PowerShell IP forwarding %s failed (rc=%d): %s",
@@ -531,10 +531,7 @@ def _clear_windows_system_proxy() -> None:
             'Remove-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" '
             '-Name ProxyServer -ErrorAction SilentlyContinue'
         )
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_cmd],
-            capture_output=True, text=True, timeout=10,
-        )
+        _run_powershell(ps_cmd, timeout=10)
         logger.info("Cleared Windows system proxy settings")
     except Exception as e:
         logger.debug("Could not clear Windows system proxy: %s", e)

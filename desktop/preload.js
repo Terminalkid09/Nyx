@@ -3,7 +3,16 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('nyxDesktop', {
   launchBrowser: () => ipcRenderer.send('launch-browser'),
   downloadCA: () => ipcRenderer.send('download-ca'),
-  setProxyCapture: (active) => ipcRenderer.send('toggle-proxy-capture', active),
+  // Returns the state after the backend accepted the toggle, so the caller can
+  // keep its badge truthful instead of assuming the request succeeded.
+  setProxyCapture: (active) => ipcRenderer.invoke('set-proxy-capture', active),
+  ensureProxyCapture: () => ipcRenderer.invoke('ensure-proxy-capture'),
+  getProxyState: () => ipcRenderer.invoke('browser-proxy-state'),
+  onProxyState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('browser-proxy-state', listener);
+    return () => ipcRenderer.removeListener('browser-proxy-state', listener);
+  },
   getApiKey: () => ipcRenderer.invoke('get-api-key'),
   getSessionToken: () => ipcRenderer.invoke('get-session-token'),
 });

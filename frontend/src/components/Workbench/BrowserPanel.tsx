@@ -45,8 +45,15 @@ interface Capture {
   url: string
 }
 
+interface ProxyState {
+  capture: boolean
+  tlsMitm?: boolean
+  proxyPort?: number
+}
+
 const MAX_TABS = 8
 const MAX_DOM_CHARS = 1_000_000
+const TAB_STORAGE_KEY = 'nyx.browser.tabs.v1'
 
 function normalize(raw: string): string {
   const value = raw.trim()
@@ -67,6 +74,51 @@ function newTab(rawUrl = ''): BrowserTab {
     loading: false,
     canGoBack: false,
     canGoForward: false,
+  }
+}
+
+function restoreTabs(initialUrl: string): { tabs: BrowserTab[]; activeId: string } {
+  const incoming = normalize(initialUrl)
+  const fallback = newTab(incoming)
+  let restored: BrowserTab[] = []
+  let storedActive = ''
+  try {
+    const raw = typeof sessionStorage !== 'undefined'
+      ? sessionStorage.getItem(TAB_STORAGE_KEY)
+      : null
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      const seen = new Set<string>()
+      storedActive = typeof parsed?.activeId === 'string' ? parsed.activeId : ''
+      for (const entry of Array.isArray(parsed?.tabs) ? parsed.tabs : []) {
+        if (restored.length >= MAX_TABS || !entry || typeof entry !== 'object') break
+        const url = normalize(String(entry.url || entry.entryUrl || ''))
+        if (!url || seen.has(url)) continue
+        const id = typeof entry.id === 'string' && entry.id ? entry.id : newTab(url).id
+        if (seen.has(id)) continue
+        seen.add(url)
+        seen.add(id)
+        restored.push({
+          ...newTab(url),
+          id,
+          entryUrl: url,
+          title: typeof entry.title === 'string' && entry.title ? entry.title : 'New tab',
+        })
+      }
+    }
+  } catch {
+    restored = []
+  }
+
+  // An explicit "open in browser" request wins over the restored session.
+  if (incoming && !restored.some((tab) => tab.url === incoming) && restored.length < MAX_TABS) {
+    const tab = newTab(incoming)
+    return { tabs: [...restored, tab], activeId: tab.id }
+  }
+  if (restored.length === 0) return { tabs: [fallback], activeId: fallback.id }
+  return {
+    tabs: restored,
+    activeId: restored.some((tab) => tab.id === storedActive) ? storedActive : restored[0].id,
   }
 }
 
@@ -175,14 +227,56 @@ export function BrowserPanel() {
   const [searchParams] = useSearchParams()
   const navState = (location.state || {}) as { url?: string }
   const initial = navState.url || searchParams.get('url') || ''
-  const [tabs, setTabs] = useState<BrowserTab[]>(() => [newTab(initial)])
-  const [activeId, setActiveId] = useState(() => tabs[0].id)
+  const [initialTabs] = useState(() => restoreTabs(initial))
+  const [tabs, setTabs] = useState<BrowserTab[]>(initialTabs.tabs)
+  const [activeId, setActiveId] = useState(initialTabs.activeId)
   const [capture, setCapture] = useState<Capture | null>(null)
   const [captureError, setCaptureError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [proxyState, setProxyState] = useState<ProxyState | null>(null)
   const views = useRef<Record<string, any>>({})
+  const navKey = useRef(location.key)
   const desktop = typeof window !== 'undefined' ? (window as any).nyxDesktop : undefined
   const active = tabs.find((tab) => tab.id === activeId) || tabs[0]
+
+  useEffect(() => {
+    let mounted = true
+    desktop?.getProxyState?.()
+      .then((state: ProxyState) => { if (mounted) setProxyState(state) })
+      .catch(() => {})
+    const unsubscribe = desktop?.onProxyState?.((state: ProxyState) => {
+      if (mounted) setProxyState(state)
+    })
+    return () => {
+      mounted = false
+      unsubscribe?.()
+    }
+  }, [desktop])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(TAB_STORAGE_KEY, JSON.stringify({
+        activeId,
+        tabs: tabs.map(({ id, url, entryUrl, address, title }) => ({
+          id, url, entryUrl, address, title,
+        })),
+      }))
+    } catch {}
+  }, [activeId, tabs])
+
+  useEffect(() => {
+    if (navKey.current === location.key) return
+    navKey.current = location.key
+    const target = normalize(navState.url || '')
+    if (!target) return
+    if (tabs.length >= MAX_TABS) {
+      setCaptureError(`Close a tab first: the browser supports at most ${MAX_TABS} tabs.`)
+      return
+    }
+    const tab = newTab(target)
+    setTabs((current) => [...current, tab])
+    setActiveId(tab.id)
+  }, [location.key, navState.url, tabs.length])
 
   const register = useCallback((id: string, view: any) => {
     if (view) views.current[id] = view
@@ -193,10 +287,10 @@ export function BrowserPanel() {
     setTabs((current) => current.map((tab) => (tab.id === id ? { ...tab, ...patch } : tab)))
   }, [])
 
-  const addTab = useCallback(() => {
+  const addTab = useCallback((rawUrl = '') => {
     setTabs((current) => {
       if (current.length >= MAX_TABS) return current
-      const tab = newTab()
+      const tab = newTab(rawUrl)
       setActiveId(tab.id)
       return [...current, tab]
     })
@@ -218,19 +312,34 @@ export function BrowserPanel() {
     })
   }, [activeId])
 
+  const ensureCapture = useCallback(async () => {
+    if (!desktop?.ensureProxyCapture) return
+    try {
+      const state = await desktop.ensureProxyCapture()
+      if (state) setProxyState(state)
+      if (state && state.capture === false) {
+        setCaptureError('Proxy capture is still off: this page will load directly.')
+      }
+    } catch {
+      setCaptureError('Could not enable proxy capture. The page may load directly.')
+    }
+  }, [desktop])
+
   const go = useCallback(
-    (raw: string) => {
+    async (raw: string) => {
       if (!active) return
       const target = normalize(raw)
       if (!target) return
       updateTab(active.id, { address: target, url: target === 'about:blank' ? '' : target })
+      setCaptureError('')
+      await ensureCapture()
       try {
         views.current[active.id]?.loadURL?.(target)
       } catch {
         setCaptureError('Could not navigate this tab. Reopen the browser and try again.')
       }
     },
-    [active, updateTab],
+    [active, ensureCapture, updateTab],
   )
 
   const back = useCallback(() => {
@@ -354,7 +463,7 @@ export function BrowserPanel() {
         ))}
         <button
           className="px-2 text-gray-500 hover:text-gray-200 disabled:opacity-30"
-          onClick={addTab}
+          onClick={() => addTab()}
           disabled={tabs.length >= MAX_TABS}
           title={tabs.length >= MAX_TABS ? `Maximum ${MAX_TABS} tabs` : 'New tab'}
           aria-label="New browser tab"
@@ -391,7 +500,7 @@ export function BrowserPanel() {
             value={active?.address || ''}
             onChange={(event) => active && updateTab(active.id, { address: event.target.value })}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') go(active?.address || '')
+              if (event.key === 'Enter') void go(active?.address || '')
             }}
             placeholder="target.example.com"
             spellCheck={false}
@@ -496,7 +605,17 @@ export function BrowserPanel() {
       )}
 
       <div className="flex items-center gap-3 px-2 py-1 border-t border-gray-800 bg-gray-900 text-[10px] text-gray-500 font-mono">
-        <span className="text-purple-400">PROXIED</span>
+        <span
+          data-testid="browser-proxy-state"
+          className={proxyState?.capture ? 'text-purple-400' : 'text-amber-400'}
+          title={
+            proxyState?.capture
+              ? `Traffic goes through Nyx on 127.0.0.1:${proxyState.proxyPort || '…'}`
+              : 'Capture is off: this page will load directly until Nyx enables the proxy'
+          }
+        >
+          {proxyState?.capture ? 'PROXIED' : 'DIRECT'}
+        </span>
         <span className="truncate flex-1">{active?.url || 'about:blank'}</span>
         <span>{tabs.length}/{MAX_TABS} tabs</span>
         <span>persist:nyx-browser</span>

@@ -1,0 +1,132 @@
+<mxfile host="app.diagrams.net" modified="2026-12-07T17:00:00.000Z" agent="Nyx docs" version="24.7.17">
+  <diagram id="nyx-system-architecture" name="System architecture">
+    <mxGraphModel dx="1600" dy="980" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="980" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="desktop" value="Electron desktop (packaged)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#eff6ff;strokeColor=#93c5fd;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#1e3a8a;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="520" height="860" as="geometry" />
+        </mxCell>
+        <mxCell id="renderer" value="React workbench&#xa;History / Repeater / Intruder / Scanner" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="desktop">
+          <mxGeometry x="30" y="50" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="webview" value="Docked &lt;webview&gt;&#xa;persist:nyx-browser" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="desktop">
+          <mxGeometry x="30" y="160" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="preload" value="preload.js&#xa;token + proxy bridge" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;fontColor=#0f172a;" vertex="1" parent="desktop">
+          <mxGeometry x="30" y="270" width="210" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="main" value="Electron main&#xa;spawn backend · ports · session token" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;fontColor=#0f172a;" vertex="1" parent="desktop">
+          <mxGeometry x="30" y="370" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="browserwin" value="Standalone browser window&#xa;browser.html + browser-preload.js" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#22c55e;fontColor=#14532d;" vertex="1" parent="desktop">
+          <mxGeometry x="30" y="480" width="210" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="collab" value="nyx-collaborator.exe&#xa;OAST HTTP / DNS / SMTP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;" vertex="1" parent="desktop">
+          <mxGeometry x="280" y="480" width="200" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="desktopnotes" value="The renderer never gets Node.js.&#xa;The webview has no preload and only http(s).&#xa;Packaged API calls require X-Nyx-Token." style="text;html=1;whiteSpace=wrap;fontSize=10;fontColor=#475569;align=left;" vertex="1" parent="desktop">
+          <mxGeometry x="30" y="580" width="450" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="backend" value="FastAPI backend (PyInstaller child process)" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#c4b5fd;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#4c1d95;" vertex="1" parent="1">
+          <mxGeometry x="640" y="40" width="560" height="860" as="geometry" />
+        </mxCell>
+        <mxCell id="api" value="FastAPI&#xa;/api/workbench · /api/proxy · /ws/traffic" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="30" y="50" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="proxy" value="ProxyEngine&#xa;mitmproxy: explicit + transparent" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="30" y="160" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="bus" value="EventBus&#xa;request.captured / response.received" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="30" y="270" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="traffic" value="TrafficStorage&#xa;redact headers · raw text · retention" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="30" y="380" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="executor" value="HttpExecutor&#xa;httpx + optional curl_cffi" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="300" y="380" width="220" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="scanners" value="Scanner + Crawler + Intruder&#xa;shared scope / RoE / stealth" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="300" y="490" width="220" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="queue" value="Persistent ScanQueue&#xa;pending → running → done" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="30" y="490" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="passive" value="Passive checks&#xa;response analysis + dedupe" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="300" y="600" width="220" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ws" value="WebSocket manager&#xa;live updates to the UI" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ede9fe;strokeColor=#8b5cf6;fontColor=#4c1d95;" vertex="1" parent="backend">
+          <mxGeometry x="300" y="270" width="220" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="data" value="Local data" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#fcd34d;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#78350f;" vertex="1" parent="1">
+          <mxGeometry x="1260" y="40" width="290" height="400" as="geometry" />
+        </mxCell>
+        <mxCell id="sqlite" value="SQLite / PostgreSQL&#xa;Request · Finding · Job · Session" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;" vertex="1" parent="data">
+          <mxGeometry x="30" y="50" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="alembic" value="Alembic migrations&#xa;dedupe_key · parent_id · options" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;" vertex="1" parent="data">
+          <mxGeometry x="30" y="150" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="captures" value="captures / evidence&#xa;certificates · exports" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#f59e0b;fontColor=#78350f;" vertex="1" parent="data">
+          <mxGeometry x="30" y="250" width="230" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="network" value="Targets and callbacks" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fef2f2;strokeColor=#fca5a5;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#7f1d1d;" vertex="1" parent="1">
+          <mxGeometry x="1260" y="480" width="290" height="420" as="geometry" />
+        </mxCell>
+        <mxCell id="target" value="HTTP target&#xa;dev server · LAN device · remote app" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#ef4444;fontColor=#7f1d1d;" vertex="1" parent="network">
+          <mxGeometry x="30" y="50" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="dns" value="OAST callback&#xa;DNS / HTTP / SMTP interaction" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#ef4444;fontColor=#7f1d1d;" vertex="1" parent="network">
+          <mxGeometry x="30" y="160" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="cert" value="Nyx CA&#xa;trusted by the browser partition" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#ef4444;fontColor=#7f1d1d;" vertex="1" parent="network">
+          <mxGeometry x="30" y="270" width="230" height="70" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e-ui-api" value="REST + X-Nyx-Token" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="renderer" target="api">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-main-api" value="spawn · health · token file" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.8;" edge="1" parent="1" source="main" target="api">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-webview-proxy" value="explicit proxy&#xa;127.0.0.1:8080" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#16a34a;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.2;" edge="1" parent="1" source="webview" target="proxy">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-proxy-target" value="HTTP / HTTPS" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#dc2626;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.3;" edge="1" parent="1" source="proxy" target="target">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-proxy-bus" value="LoggerAddon → flow" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="proxy" target="bus">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-bus-traffic" value="persist" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=0.2;exitY=1;entryX=0.2;entryY=0;" edge="1" parent="1" source="bus" target="traffic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-bus-ws" value="broadcast" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=0.9;exitY=0.5;entryX=0.5;entryY=1;" edge="1" parent="1" source="bus" target="ws">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-traffic-db" value="SQLAlchemy" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="traffic" target="sqlite">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-exec-target" value="manual requests" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#dc2626;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.8;" edge="1" parent="1" source="executor" target="target">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-scanners-exec" value="probes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" parent="1" source="scanners" target="executor">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-queue-scanners" value="single worker" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" edge="1" parent="1" source="queue" target="scanners">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-passive-bus" value="subscribe" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#475569;fontSize=10;exitX=0.5;exitY=0;entryX=0.8;entryY=1;" edge="1" parent="1" source="passive" target="bus">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-collab-target" value="callback" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;labelBackgroundColor=#ffffff;strokeColor=#dc2626;fontSize=10;dashed=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;" edge="1" parent="1" source="dns" target="collab">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

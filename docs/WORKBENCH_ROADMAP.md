@@ -1,6 +1,6 @@
 # Nyx Unified Workbench — Roadmap
 
-> Status: W0–W7 first + second pass implemented, 2026-12-07; deeper roadmap items remain proposals.
+> Status: W0–W7 first + second pass + shell-fix pass implemented, 2026-12-07; deeper roadmap items remain proposals.
 > Core branch: `feat/burp-style` (from `origin/dev-web`).
 > Parallel branches: `feat/ui-ux`, `feat/packaging`, `feat/docs`.
 > "Burp-style" is internal shorthand for the interaction model — one workbench, one history, send-to everywhere. We do **not** clone Burp's UI, branding or feature list.
@@ -436,6 +436,23 @@ API, `curl_cffi` in the packaged backend/Docker/CI, and a Playwright demo whose
 screenshots are attached to every release tag. Legacy routes and the
 `/api/requests` router were removed rather than kept as shims; HAR and sitemap
 exports now live under `/api/workbench`.
+
+### Third pass (2026-12-07): shell fixes, diagrams and demo docs
+
+The shell was corrected for the installed-app issues: the docked browser now
+uses the explicit proxy for loopback targets, sends the per-boot session
+token, enables capture before the first navigation, and shows the proxy
+state. Browser tabs survive Workbench tool switches, and Workbench tools stay
+mounted so switching tools does not reset panels. Local console flash was
+removed with hidden Windows process helpers. The deterministic demo now also
+has a real `npm run demo:browser` flow: a local target is browsed in the real
+Electron shell, the request is found in the unified history, and the webview
+URL survives the History → Browser tool switch.
+
+Diagrams are committed under `docs/diagrams/` with sources and rendered
+files. [DIAGRAMS.md](DIAGRAMS.md), [DEMO.md](DEMO.md) and
+[NEXT_PHASES.md](NEXT_PHASES.md) document the diagrams, all demo modes, and
+the next scan/wordlist/crawler/interceptor work.
 
 ### Current branch state
 

@@ -118,7 +118,7 @@ function getBackendArgs() {
 function killProcessTree(pid) {
   if (process.platform === 'win32') {
     try {
-      require('child_process').execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore', timeout: 3000 });
+      require('child_process').execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore', timeout: 3000, windowsHide: true });
     } catch {}
   } else {
     try {
@@ -152,7 +152,7 @@ function killOrphanBackends() {
     try {
       require('child_process').execSync(
         'taskkill /IM nyx-backend.exe /F /T 2>nul & taskkill /IM nyx-collaborator.exe /F /T 2>nul',
-        { stdio: 'ignore', timeout: 5000 }
+        { stdio: 'ignore', timeout: 5000, windowsHide: true }
       );
     } catch {}
   }
@@ -196,6 +196,7 @@ function startBackend() {
     cwd: backendDir,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
 
   try { backendLogStream = fs.createWriteStream(logPath, { flags: 'w' }); } catch {}
@@ -249,7 +250,7 @@ function stopBackend() {
   try {
     require('child_process').execSync(
       `curl -s -m 2 -X POST http://127.0.0.1:${apiPort}/api/shutdown`,
-      { stdio: 'ignore', timeout: 2500 }
+      { stdio: 'ignore', timeout: 2500, windowsHide: true }
     );
   } catch {}
   // 2) Give it up to ~4s to exit on its own.
@@ -258,7 +259,7 @@ function stopBackend() {
     let exited = false;
     try { process.kill(pid, 0); } catch { exited = true; }
     if (exited) break;
-    try { require('child_process').execSync(waitCmd, { stdio: 'ignore', timeout: 1500 }); } catch {}
+    try { require('child_process').execSync(waitCmd, { stdio: 'ignore', timeout: 1500, windowsHide: true }); } catch {}
   }
   // 3) Fallback: force-kill (also covers backends that never got the request).
   killProcessTree(pid);
@@ -315,6 +316,7 @@ async function startCollaborator() {
     cwd: path.dirname(execPath),
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   });
 
   collaboratorProcess.stdout.on('data', (d) => process.stdout.write(`[collaborator] ${d}`));
@@ -561,20 +563,42 @@ function applyBrowserProxy(ses, state) {
   const rules = state.tlsMitm !== false
     ? `http=127.0.0.1:${proxyPort};https=127.0.0.1:${proxyPort}`
     : `http=127.0.0.1:${proxyPort}`;
-  return ses.setProxy({ proxyRules: rules, proxyBypassRules: '<local>' }).catch((err) => {
+  // Chromium implicitly bypasses loopback. A workbench browser is mainly used
+  // against local dev servers, so subtract that implicit bypass: without it
+  // the page loads directly and the Proxy history stays empty. The backend
+  // logger still refuses to record a request aimed at the proxy listener
+  // itself, which is the only real loop risk.
+  return ses.setProxy({ proxyRules: rules, proxyBypassRules: '<-loopback>' }).catch((err) => {
     console.error('Failed to set proxy:', err);
   });
+}
+
+function readSessionToken() {
+  try {
+    return fs.readFileSync(
+      path.join(app.getPath('userData'), 'data', 'session.token'),
+      'utf8'
+    ).trim();
+  } catch {
+    return '';
+  }
 }
 
 async function readProxyState() {
   let capture = false;
   let tlsMitm = true;
   try {
+    const token = readSessionToken();
+    const headers = token ? { 'X-Nyx-Token': token } : {};
     const resp = await new Promise((resolve, reject) => {
-      const req = http.get(`http://127.0.0.1:${apiPort}/api/proxy/capture`, { timeout: 3000 }, (res) => {
+      const req = http.get(`http://127.0.0.1:${apiPort}/api/proxy/capture`, { timeout: 3000, headers }, (res) => {
         let data = '';
         res.on('data', (chunk) => data += chunk);
         res.on('end', () => {
+          if (res.statusCode !== 200) {
+            reject(new Error(`Proxy status request failed (${res.statusCode}): ${data.slice(0, 160)}`));
+            return;
+          }
           try { resolve(JSON.parse(data)); } catch { reject(new Error('Bad JSON')); }
         });
       });
@@ -599,9 +623,10 @@ function hardenWebview(webContents) {
 async function launchBrowser() {
   const ses = session.fromPartition(BROWSER_PARTITION);
   configureBrowserSession(ses);
-  const proxyState = await readProxyState();
-  browserProxyState = proxyState;
-  await applyBrowserProxy(ses, proxyState);
+  // Opening the browser is an explicit request to capture its traffic. Make
+  // sure the backend logging flag is on even if the operator paused it in the
+  // Proxy tab earlier, then point the partition at the NYX listener.
+  const proxyState = await ensureProxyCapture();
 
   const browserWin = new BrowserWindow({
     width: 1280, height: 800,
@@ -653,17 +678,59 @@ async function launchBrowser() {
   });
 }
 
-function toggleProxyCapture(active) {
+function setCaptureOnBackend(active) {
   const postData = JSON.stringify({ active });
-  const req = http.request(`http://127.0.0.1:${apiPort}/api/proxy/capture`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(postData) },
-    timeout: 3000,
+  const token = readSessionToken();
+  return new Promise((resolve, reject) => {
+    const req = http.request(`http://127.0.0.1:${apiPort}/api/proxy/capture`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(postData),
+        ...(token ? { 'X-Nyx-Token': token } : {}),
+      },
+      timeout: 3000,
+    }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => data += chunk);
+      res.on('end', () => {
+        if (res.statusCode !== 200) {
+          reject(new Error(`Proxy capture request failed (${res.statusCode}): ${data.slice(0, 160)}`));
+          return;
+        }
+        try { resolve(JSON.parse(data)); } catch { resolve({ capture_active: !!active }); }
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(3000, () => { req.destroy(); reject(new Error('Proxy capture request timed out')); });
+    req.write(postData);
+    req.end();
   });
-  req.write(postData);
-  req.end();
-  browserProxyState = { ...browserProxyState, capture: !!active, proxyPort };
-  applyBrowserProxy(session.fromPartition(BROWSER_PARTITION), browserProxyState);
+}
+
+async function publishBrowserProxyState(next) {
+  browserProxyState = { ...browserProxyState, ...next, proxyPort };
+  await applyBrowserProxy(session.fromPartition(BROWSER_PARTITION), browserProxyState);
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('browser-proxy-state', browserProxyState);
+  }
+  return browserProxyState;
+}
+
+async function toggleProxyCapture(active) {
+  const result = await setCaptureOnBackend(!!active);
+  return publishBrowserProxyState({ capture: result?.capture_active !== false && !!active });
+}
+
+async function ensureProxyCapture() {
+  const current = await readProxyState();
+  if (!current.capture) {
+    const result = await setCaptureOnBackend(true);
+    current.capture = result?.capture_active !== false;
+  }
+  browserProxyState = { ...current, proxyPort };
+  await applyBrowserProxy(session.fromPartition(BROWSER_PARTITION), browserProxyState);
+  return browserProxyState;
 }
 
 function downloadCA() {
@@ -711,7 +778,8 @@ app.whenReady().then(async () => {
 
 ipcMain.on('launch-browser', launchBrowser);
 ipcMain.on('download-ca', downloadCA);
-ipcMain.on('toggle-proxy-capture', (_event, active) => toggleProxyCapture(active));
+ipcMain.handle('set-proxy-capture', (_event, active) => toggleProxyCapture(active));
+ipcMain.handle('ensure-proxy-capture', () => ensureProxyCapture());
 
 // The backend persists its API key to nyx.secret under NYX_HOME on first
 // boot. Expose it to the renderer so API calls can carry X-API-Key (needed

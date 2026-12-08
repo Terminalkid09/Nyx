@@ -56,7 +56,30 @@ Desktop packaged mode sets `API_REQUIRE_SESSION_TOKEN=1`.
 
 SQLite `nyx.db` default; PostgreSQL via `DATABASE_URL=postgresql+asyncpg://...`. Alembic migrations. `NYX_HOME` for packaged app. WAL + `busy_timeout=5000`. Optional SQLCipher `NYX_SQLCIPHER_KEY`. `Request` is the shared traffic record for proxy and manual tools: `source`, optional soft `parent_id`, raw request/response, timing, redirect chain, `set_cookie`, TLS ALPN/SNI and per-job Intruder options. `Finding.dedupe_key` is indexed with the session for cross-scan deduplication. The history table is virtualized (`@tanstack/react-virtual`) and pages 100/250/500 rows at a time, so 100k+ row sessions do not create 100k DOM nodes. Full generated inventory in [MODULES.md](MODULES.md).
 
+## Docked browser, capture state and shell persistence
+
+- The docked `<webview>` uses the explicit proxy even for `127.0.0.1` and
+  localhost targets. Chromium's default loopback bypass would hide those
+  requests; the shell sets `proxyBypassRules: '<-loopback>'`.
+- The shell calls the capture endpoint with the `X-Nyx-Token` header before
+  the first navigation, and the renderer shows a `PROXIED` / `DIRECT` badge.
+- Browser tabs survive Workbench tool switches: open tabs and their URL
+  loading state are persisted (session storage in the renderer).
+- Workbench tools (History, Repeater, Intruder, Scanner, Browser) stay mounted
+  after the first open. Switching tools does not unmount the other panels, so
+  selected rows, editor text and split sizes survive the switch.
+- Local console windows are not flashed. Backend and helper subprocesses use
+  hidden process helpers on Windows; the Electron shell also launches child
+  processes with `windowsHide: true`.
+- Known consistency gap: browser-originated proxy flows are currently stored
+  with `source=proxy`, so the Browser filter is not yet a reliable source
+  facet. Fixing this without a spoofable client header is part of
+  [NEXT_PHASES.md](NEXT_PHASES.md).
+
 ## Packaging and demos
 
 - `desktop/nyx-backend.spec` collects `curl_cffi` submodules and native libraries; the Docker image installs `requirements-stealth.txt`; CI verifies `import curl_cffi` before PyInstaller.
 - `desktop/demo/run-demo.mjs` builds and serves the frontend, then `workbench-demo.mjs` mocks the API at the network layer and captures `workbench-history.png`, `workbench-repeater.png` and `settings-stealth-preview.png`. The release workflow runs it on every `v*` tag and attaches the screenshots to the GitHub release.
+- `desktop/demo/browser-smoke.mjs` (npm run demo:browser) launches the real Electron shell in token mode, browses a local target, verifies the request appears in the unified history, and checks that the webview survives a Workbench tool switch. It is documented in [DEMO.md](DEMO.md).
+- `desktop/demo/electron-smoke.mjs` (npm run demo:electron) launches the source Electron shell and captures a shell screenshot without a backend.
+- Diagram sources and rendered PNG/SVG are documented in [DIAGRAMS.md](DIAGRAMS.md); the phase plan is in [NEXT_PHASES.md](NEXT_PHASES.md).

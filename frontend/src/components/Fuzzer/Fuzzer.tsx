@@ -82,6 +82,7 @@ export function Fuzzer() {
   const [oastOpen, setOastOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const appliedNav = useRef<string | null>(null)
 
   useEffect(() => {
     fetchWordlists().then(setWordlists).catch(() => {})
@@ -90,6 +91,8 @@ export function Fuzzer() {
   }, [])
 
   useEffect(() => {
+    if (appliedNav.current === location.key) return
+    appliedNav.current = location.key
     if (!navState.url) return
     const baseReq = requests.find((r) => r.id === navState.request_id)
     if (baseReq) {
@@ -116,7 +119,10 @@ export function Fuzzer() {
     const hdrs = headerLines ? headerLines.replace(/\r?\n/g, '\r\n') + '\r\n' : ''
     const template = `${navState.method || 'GET'} ${path} HTTP/1.1\r\nHost: ${host}\r\n${hdrs}\r\n${navState.body || ''}`
     setFuzzerTarget(navState.request_id || '', template)
-  }, [])
+    // The navigation state belongs to this location.key. Keep the effect from
+    // re-applying it on every later render while the panel stays mounted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
 
   const extractPositionsFromTemplate = useCallback((tmpl: string): string[] => {
     const regex = /§([^§]+)§/g

@@ -13,9 +13,10 @@ import json
 import logging
 import os
 import secrets
-import subprocess
 import threading
 from pathlib import Path
+
+from core.proc import run_hidden
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ def restrict_to_owner(path: Path) -> None:
             user = os.environ.get("USERNAME")
             if not user:
                 return
-            subprocess.run(
+            run_hidden(
                 ["icacls", str(path), "/inheritance:r",
                  "/grant:r", f"{user}:F"],
                 shell=False, capture_output=True, timeout=10,

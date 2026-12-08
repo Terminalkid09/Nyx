@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.proxy.addons.logger import LoggerAddon
 from core.proxy.addons.tls_fail import TlsFailTracker
 
 
@@ -16,6 +17,20 @@ def _flow(client_ip="192.168.1.163", host="example.com"):
 
 def _failed(data):
     return TlsFailTracker(SimpleNamespace()).tls_failed_client(data)
+
+
+class TestLoggerSelfTraffic:
+    def test_local_target_on_another_port_is_captured(self):
+        addon = LoggerAddon(SimpleNamespace(port=8080, host="127.0.0.1"))
+        flow = SimpleNamespace(request=SimpleNamespace(pretty_host="127.0.0.1", port=3000))
+        assert addon._is_self_traffic(flow) is False
+
+    def test_only_the_proxy_listener_itself_is_dropped(self):
+        addon = LoggerAddon(SimpleNamespace(port=8080, host="127.0.0.1"))
+        loop = SimpleNamespace(request=SimpleNamespace(pretty_host="localhost", port=8080))
+        external = SimpleNamespace(request=SimpleNamespace(pretty_host="example.com", port=8080))
+        assert addon._is_self_traffic(loop) is True
+        assert addon._is_self_traffic(external) is False
 
 
 class TestTlsFailTracker:

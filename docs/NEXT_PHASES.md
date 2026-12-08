@@ -1,0 +1,434 @@
+# Next phases: deeper scans, wordlists, crawler and interceptor
+
+> Status: proposal, 2026-12-07. The workbench foundation (one record, one
+> executor, one history) is in place. This document is about depth, not a new
+> module count. Sizes are relative (S/M/L), not calendar estimates.
+
+## 0. What is already there
+
+| Area | Current foundation | The gap that blocks depth |
+|---|---|---|
+| Passive scan | 200+ checks registered in `modules/scanner/passive/scanner.py`, per-check timeout, bounded duplicate cache, CVSS mapping, persistent findings | Checks receive a loose `event` dict. A finding has module/CWE/title/evidence text, but no first-class `location`, `parameter`, `payload` or `confidence`. Adding checks mostly adds duplicate-looking results |
+| Active scan | `run_checks` + registry, scope/RoE/stealth gates, persistent queue, per-check budget, `param` on `CheckResult`, cross-scan dedupe | Most checks parse `parse_qsl(parsed.query)` themselves. Form, JSON, XML, multipart, cookie, header and path parameters are inconsistent or absent. No baseline/control/confirmation model |
+| Wordlists | Content Discovery: metadata (`path`, `name`, `size_bytes`, `lines`), upload with size/line caps, dedupe, preview. Fuzzer: separate path-based `expand_wordlist` and its own list | No shared catalog: category, description, source/license, hash, encoding, tags, preview with line numbers, composed lists, estimated request count, or one selection reused by Intruder/Discovery/Scanner |
+| Crawler | Playwright Chromium → system Edge/Chrome → plain BFS fallback; per-URL scope/RoE; robots/sitemap; forms; login macro; headers; form autofill | No durable crawl resume, no SPA/network-call inventory, no canonical URL dedupe or per-host rate budget, no "review sitemap, then scan selected branches" handoff |
+| Interceptor | `InterceptorEngine` pauses request/response flows, applies method/URL/header/body edits on forward, drops, TTL expiry, persistence, rules with scope/match type/regex | Queue is not a first-class workbench view; response editing, forward-all, TTL controls, match/replace diff/trace and a clear rule audit are missing |
+| Match & Replace | `MatchReplaceEngine`, ordered rules, request/response scope, regex or literal, enable/disable, rule refresh | No "what changed" trace, no preview/diff before saving, no per-request audit link from history |
+| Browser/capture | Docked browser with persisted tabs, capture badge, token-aware capture endpoint, loopback proxy | Browser-originated proxy flows are still stored with `source=proxy`, so the Browser filter is not a reliable source facet; the proxy capture toggle does not stop the logger |
+
+The last row is a known consistency gap, not a reason to redo the workbench.
+It is tracked in Phase 7.
+
+## 1. Design rules for every phase
+
+1. **One normalized request context.** Passive and active checks must consume
+   the same parsed view of a request; no check should re-implement query/form/
+   JSON parsing.
+2. **Evidence before volume.** A new check ships with a local fixture, a
+   negative fixture, an evidence sample and a confidence level. A bigger count
+   is not an acceptance criterion.
+3. **Every outbound request stays behind scope + RoE + stealth.** The crawler,
+   scanner, intruder and interceptor forward path are not exceptions.
+4. **Bounded by default.** Payload count, response size, stored evidence,
+   concurrency and queue depth all need explicit caps and metrics.
+5. **No destructive probes by default.** Methods and payloads that can mutate or
+   delete data stay opt-in and are clearly marked.
+6. **The record is the contract.** Every result links back to a `Request` row
+   (source + parent_id when applicable); a finding without reproducible evidence
+   is not done.
+7. **Do not absorb issues #6/#7.** Packet retention/protocol coverage remain
+   with their assigned owner. This plan does not silently implement them.
+
+## 2. Phase 1 — Normalized context and honest findings (foundation)
+
+**Size: M. Depends on: nothing. Blocks: Phases 2–4.**
+
+### 2.1 Add the context model
+
+Create `modules/scanner/context.py` (name is illustrative) with:
+
+```text
+RequestContext
+  method, scheme, host, port, path, url
+  query: list[ParameterRef]          # preserves duplicates and order
+  form: list[ParameterRef]           # application/x-www-form-urlencoded
+  multipart: list[ParameterRef]      # field name, filename, content type
+  json: list[ParameterRef]           # JSON pointer + value type
+  xml: list[ParameterRef]            # XPath/name where derivable
+  cookies: list[ParameterRef]
+  headers: list[ParameterRef]        # case-insensitive name, original case
+  path_params: list[ParameterRef]    # only when a route template exists
+  graphql: {operation, variables}    # when content-type/body says GraphQL
+  body: text | bytes | parsed view
+  response: status, headers, cookies, body text/bytes, content type
+
+ParameterRef
+  location: query | form | multipart | json | xml | cookie | header | path | graphql
+  name, pointer, original_value
+  occurrence (for duplicates), encoding
+```
+
+`RequestContext.from_event(event)` is the only adapter. Existing checks keep
+working through a compatibility shim that exposes the old `event` dict; new
+checks use the context. This avoids a flag day across 200+ checks.
+
+### 2.2 Make findings first-class
+
+Extend `CheckResult` and the persisted finding with:
+
+- `location` and `param` (already partially present on `CheckResult.param`);
+- `payload` / mutation summary and `encoder`;
+- `confidence` (`confirmed`, `firm`, `tentative`);
+- `evidence_request_id` / `evidence_response_id` (the request that proved it);
+- `baseline` reference for differential checks;
+- `metadata` JSON for check-specific details (JSON pointer, header name,
+  redirect hop, OAST token, matched signature).
+
+Prefer a single additive `Finding.metadata` JSON column over ten sparse columns;
+promote a field to a real column only when it is filtered or joined. Add the
+Alembic migration, API schema fields and a read-only detail section in the UI
+(location, parameter, payload, confidence, evidence diff). Backfill is not
+required; old findings simply have empty metadata.
+
+Change dedupe to:
+
+```text
+module | weakness (CWE or title) | location | parameter | URL | payload_hash
+```
+
+The current `module|identity|param|url` key is already better than title-only,
+but it cannot distinguish a query parameter from a JSON field with the same
+name. Add a migration-safe `dedupe_key` version so old and new rows do not
+silently collide.
+
+### 2.3 Acceptance
+
+- A fixture capture with query, form, JSON, cookie, header and path inputs
+  produces a context with the correct `ParameterRef.location` for each.
+- Existing passive/active tests pass through the compatibility adapter.
+- New findings always have `location`/`param` when the check knows them and a
+  confidence value.
+- Re-running the same scan does not duplicate findings; two different
+  locations with the same parameter name remain distinct.
+- No increase in request count for existing checks.
+
+## 3. Phase 2 — Passive depth: more fields, better evidence
+
+**Size: L. Depends on: Phase 1. Can run in parallel with Phase 3 after the
+context lands.**
+
+The goal is not "more regexes". It is to let existing checks see the fields
+they currently miss, and to make each result explain itself.
+
+### 3.1 Field matrix
+
+| Source | Fields to normalize | Example checks unlocked |
+|---|---|---|
+| Request line | method, scheme, host, port, path segments, raw query, HTTP version | method override, HTTP/0.9/2 downgrade, path traversal, host header, cache deception |
+| Query | duplicate names, blank values, encoded separators, parameter order | HPP, open redirect, SQLi/XSS reflection, mass assignment |
+| Body | form fields, JSON pointers, XML nodes, multipart names/filenames, GraphQL operation/variables, charset, compression | JSON XSS/SQLi, XXE, mass assignment, upload misconfig, GraphQL depth/batching |
+| Headers | original case, duplicates, `Host`, `Origin`, `Referer`, `Authorization`, `Cookie`, `Content-Type`, `Accept`, client hints, forwarding headers | CORS, CSRF, host injection, auth scheme, cache key, IP disclosure |
+| Cookies | name/value/flags/domain/path, duplicate names, `__Host-`/`__Secure-` | cookie tossing, insecure flags, session URL, JWT in cookie |
+| Response | status/reason, all headers, `Set-Cookie`, redirect chain, content type/charset, body text/DOM/JSON/XML, length, timing | CSP/CORS/HSTS/cache, directory listing, error/stack traces, secrets, reflection context, soft-404 |
+| Derived | normalized URL, registrable domain, reflected canary, response similarity to baseline, entropy of tokens | confidence scoring, dedupe, differential checks |
+
+### 3.2 Check waves
+
+Do not rewrite all checks at once. Move by family, each behind the context
+adapter:
+
+1. **Transport and headers** (HSTS, CSP, CORS, cache, cookies, clickjacking,
+   host/origin, methods).
+2. **Content and reflection** (HTML/JS/JSON/XML contexts, error signatures,
+   directory listing, source maps, secrets).
+3. **Auth and session** (JWT, CSRF, session rotation, login over HTTP, password
+   autocomplete, reset tokens).
+4. **API and data** (GraphQL, OpenAPI, mass assignment, NoSQL/SQLi indicators,
+   prototype pollution, XXE).
+5. **Business logic** (price/quantity, negative values, step skipping, coupon
+   races) — mark as heuristic unless a control request confirms it.
+
+Every moved check needs:
+
+- a positive fixture and a negative fixture;
+- a stable evidence excerpt (request line, parameter, response delta);
+- a confidence rationale (reflection + execution, two independent signals,
+  etc.);
+- a bounded response read (no scanning a multi-GB body).
+
+### 3.3 UI and API
+
+- Passive findings: filter by location, confidence, module, host and triage
+  state; group by endpoint + parameter.
+- Detail: show the parsed request/response diff and a "replay evidence" action
+  through the existing workbench executor.
+- `GET /api/findings/passive/stats` gains per-location/confidence counters.
+
+### 3.4 Acceptance
+
+- A matrix fixture (query/form/JSON/header/cookie/path) yields the expected
+  location for every finding, with no duplicate findings for the same proof.
+- A false-positive corpus (benign pages with the same headers) does not produce
+  new high-severity findings.
+- Passive analysis of a repeated response stays deduplicated; p95 added latency
+  per response is measured and documented.
+- No check reads an unbounded response body.
+
+## 4. Phase 3 — Active depth: one parameter matrix, confirmation first
+
+**Size: L. Depends on: Phase 1 (and benefits from Phase 2's field matrix).**
+
+### 4.1 Parameter discovery
+
+Build one discovery service used by scan-from-history, scan-from-URL and the
+crawler:
+
+- query, form, JSON pointers, XML nodes, multipart fields, cookies, headers,
+  path segments and GraphQL variables;
+- merge in OpenAPI parameters and HTML form fields when available;
+- produce `ParameterRef` with a stable identity and an encoder per location;
+- de-duplicate by `(location, pointer)` rather than by name.
+
+Add an endpoint such as `GET /api/scanner/parameters?record_id=...` so the UI
+can show what will be tested before a scan starts.
+
+### 4.2 Mutation driver
+
+Replace per-check query construction with a shared driver:
+
+```text
+for each ParameterRef:
+    baseline = send(original)
+    control  = send(benign canary)
+    for payload in cap_payloads(check.payloads_for(location)):
+        probe = send(mutate(original, ref, payload, encoder))
+        compare(probe, baseline, control)
+```
+
+The driver owns:
+
+- URL/form/JSON/XML/multipart/header/cookie/path encoding;
+- request budget, per-host pacing and concurrency;
+- scope/RoE/stealth re-check on every probe;
+- retry/backoff on WAF/429/5xx, with a cap;
+- response similarity, status/length/timing deltas and reflection checks;
+- OAST token injection and correlation;
+- evidence capture: baseline request id, probe request id, response ids.
+
+Checks declare `locations` and payloads; they do not build the whole request.
+Migrate in waves: high-signal families first (reflection/XSS, error-based and
+time-based injection, SSRF/OAST, redirects, traversal, auth/IDOR), then the
+long tail. Keep the old query-only path behind a feature flag until parity
+tests pass.
+
+### 4.3 Confirmation and confidence
+
+- Never report a single anomalous response as `confirmed`. A confirmed finding
+  needs a reproducible signal: a control response, a second independent
+  payload, a time delay reproduced twice, or an OAST interaction.
+- Store `baseline`, `control`, `probe`, `confidence`, `payload`, `encoder` and
+  `evidence_request_id`.
+- For time-based checks, measure with a control sleep and a repeat; use a
+  threshold, not a single elapsed time.
+- For WAF-protected targets, record the block and do not keep hammering.
+
+### 4.4 Acceptance
+
+- One scan tests at least query, form, JSON, cookie, header and path inputs
+  against a local fixture, with the correct encoder and location on every
+  finding.
+- The same endpoint scanned twice does not duplicate findings.
+- A negative control target produces no confirmed findings.
+- Request volume per endpoint is bounded by the depth profile and is visible
+  before the scan starts.
+- Out-of-scope probes are refused before the socket opens and are counted in
+  the job result.
+
+## 5. Phase 4 — Shared wordlist catalog
+
+**Size: M. Depends on: Phase 1 for finding metadata only; can start earlier.**
+
+### 5.1 Catalog model
+
+One service shared by Intruder/Fuzzer, Content Discovery and Scanner payload
+selection. Metadata per list:
+
+- `id`, `name`, `path`, `category`, `description`, `tags`;
+- `lines`, `size_bytes`, `sha256`, `encoding`, `updated_at`;
+- `source`, `license`, `attribution` (required for third-party lists);
+- `preview` (first N non-comment lines), `has_duplicates`, `normalized_lines`;
+- `builtin` / `custom`, `read_only`.
+
+Do not read a 100k-line list for every UI render. Cache metadata and invalidate
+on upload/delete/mtime change. Add a sidecar manifest for bundled lists instead
+of guessing category/description from the filename.
+
+### 5.2 Selection UX
+
+- Search/filter by category, size, language and tag.
+- Preview with line numbers and a duplicate count.
+- Multi-select and compose (append lists, de-duplicate, preserve order).
+- Estimated requests before starting:
+  `lines × positions × attack type × encoders`.
+- "Use in Intruder", "Use in Content Discovery", "Use as scan payloads" from
+  the same picker.
+- Custom upload with clear limits, encoding and license confirmation.
+- Reject path traversal, non-`.txt`, empty and oversized lists; never follow
+  symlinks outside the catalog.
+
+### 5.3 Acceptance
+
+- The same list is visible with identical metadata in Intruder, Discovery and
+  Scanner.
+- A 100k-line list previews in under 500 ms and metadata for the bundled
+  catalog loads in under 100 ms on the demo machine.
+- Duplicate lines are collapsed once, with the original count reported.
+- The estimated request count matches the actual count for a small fixture.
+- No list without a license/attribution can be marked bundled.
+
+## 6. Phase 5 — Crawler that feeds the workbench
+
+**Size: L. Depends on: Phase 1; benefits from Phase 4 for discovery.**
+
+### 6.1 Capabilities
+
+- **Scope**: include/exclude regex, subdomain policy, content-type exclusions,
+  per-host concurrency/rate, max pages/depth/time. Re-check every discovered
+  URL, not just the seed.
+- **JavaScript**: wait for a configurable readiness signal (`networkidle`,
+  selector, custom JS), capture `fetch`/XHR calls as discovered endpoints and
+  record the initiating page.
+- **Forms**: GET/POST, urlencoded/multipart/JSON, required fields, CSRF token
+  handling, multi-step forms; do not submit destructive actions by default.
+- **Auth**: login macro, cookie/session import from the browser profile,
+  authenticated crawl context, logout/expiry detection.
+- **Discovery sources**: links, forms, sitemap, robots, JS bundles, OpenAPI,
+  well-known files, optional content discovery.
+- **Resume**: checkpoint visited queue, depth, cookies and stats; resume after
+  backend restart or app close.
+- **Dedupe**: canonical URL (fragment, default port, trailing slash policy,
+  query order) and content fingerprint; keep the first provenance.
+- **Handoff**: crawl → review Site Map → select branches → passive/active scan.
+  No automatic active scan of every discovered URL without operator approval.
+
+### 6.2 Acceptance
+
+- A local SPA fixture with client-side routes and a JSON API is discovered,
+  including endpoints that only appear after JS execution.
+- A form login is performed, the authenticated session is used for subsequent
+  pages, and logout is detected.
+- A crawl stopped mid-run resumes without re-visiting the completed queue.
+- Out-of-scope links are recorded as blocked, not silently fetched.
+- The Site Map shows which crawl/page produced each endpoint; scanning selected
+  endpoints creates child records with `parent_id`.
+
+## 7. Phase 6 — Interceptor and Match & Replace as a real queue
+
+**Size: M. Depends on: Phase 1 (for evidence IDs); independent of scanner
+depth.**
+
+### 7.1 Interceptor
+
+The engine already pauses request/response flows and can apply method, URL,
+header and body edits on forward, drop, and expire after a TTL. The missing part
+is the operator workflow:
+
+- A queue view in Workbench: direction, method, host, path, rule, age, TTL.
+- Request and response tabs with parsed and raw editing; diff against the
+  original before forwarding.
+- Forward, forward-all, drop, drop-all, and "forward without further
+  interception".
+- Rule builder: direction, scope/session, method, host/path regex, header/body
+  match, content type, enabled, order; show which rule matched.
+- Configurable TTL with a visible countdown; expiry produces a neutral 504 and
+  an audit entry.
+- Audit: who edited what, original vs forwarded bytes, linked history record.
+- WebSocket interception is a follow-up, not part of this phase.
+
+### 7.2 Match & Replace
+
+- Preview/diff before saving a rule ("3 requests would change").
+- Per-request trace: rule id, field, before/after, applied count.
+- Rule ordering and enable/disable with a safe test action.
+- Explicit scope: request/response, header/body/URL, literal/regex, host/path.
+- Never rewrite operator traffic for proxy capture unless the rule is enabled
+  and in scope; no silent changes.
+
+### 7.3 Acceptance
+
+- A paused request can be edited and forwarded; the target receives the edited
+  bytes and history shows the original + modification audit.
+- A paused response can be edited and returned to the client.
+- Drop and TTL expiry release the client connection; no leaked paused flows.
+- A Match & Replace rule shows the exact before/after on a test request and can
+  be disabled without restarting the proxy.
+- No interception rule bypasses scope/RoE.
+
+## 8. Phase 7 — Workbench consistency and release polish
+
+**Size: S/M. Depends on: Phases 1–6 for the final demo; can start now.**
+
+- Fix the remaining browser/capture inconsistency: tag browser-originated proxy
+  flows as `source=browser` without trusting a spoofable client header (for
+  example a dedicated proxy listener/token or a shell-injected, proxy-stripped
+  marker). Until then, document that the Browser filter is not a reliable source
+  facet.
+- Make the proxy capture toggle actually control logger capture, not just the
+  UI badge.
+- Persist workbench filters, selection, scroll position, split sizes and the
+  active tool per session; keep the browser tabs and panel-mount behavior that
+  already works.
+- Add an end-to-end test that covers: launch → UAC → local target → browser →
+  history → Repeater → tool switch. The current `demo:browser` covers the proxy
+  and persistence part; the installer/UAC part is still a manual checklist.
+- Re-run backend, frontend type-check/test/build, desktop `node --check`, the
+  three demos and a packaged install before tagging.
+
+## 9. Order and dependencies
+
+| Order | Phase | Why now | Size |
+|---|---|---|---|
+| 1 | Normalized context + finding metadata | Every later phase depends on it; prevents duplicate findings | M |
+| 2 | Passive depth | Highest value per request; no new outbound traffic | L |
+| 3 | Active parameter matrix | Turns existing checks into coverage across all input locations | L |
+| 4 | Wordlist catalog | Shared by Intruder, Discovery and active scans; can overlap Phase 3 | M |
+| 5 | Crawler depth | Feeds the scan queue with real endpoints and auth | L |
+| 6 | Interceptor queue + M&R trace | Operator control and audit; independent of scan depth | M |
+| 7 | Consistency + release | Closes the known gaps and proves the flow end to end | S/M |
+
+Phase 4 can run in parallel with Phase 3 once the context model is stable.
+Phase 6 can run in parallel with Phases 2–5 if the same engineer is not on the
+scanner path. Do not start Phase 3 before Phase 1: otherwise the active scanner
+will keep growing query-only checks that Phase 1 then has to migrate.
+
+## 10. Metrics to watch
+
+| Metric | Target |
+|---|---|
+| Findings with location/param/confidence | 100% of new findings; old findings may be empty |
+| Duplicate findings across two identical scans | 0 |
+| False positives on the benign corpus | No new high/critical; precision measured per family |
+| Requests per endpoint per depth profile | Visible before scan; bounded and enforced |
+| Passive p95 added latency per response | Measured and documented; no unbounded body read |
+| Wordlist metadata load | < 100 ms for the bundled catalog; preview < 500 ms |
+| Crawl resume | No re-fetch of completed queue entries; auth preserved |
+| Interceptor TTL | Every paused flow released; no leaked connection |
+| Out-of-scope outbound requests | 0; blocked attempts counted |
+| Workbench tool switch | Browser URL, tabs, filters and selection preserved |
+
+## 11. Non-goals and risks
+
+- **No check-count race.** Adding 50 regex checks without fixtures is worse than
+  fixing the 20 checks that already exist.
+- **No automatic exploitation.** OAST confirmation is allowed; data mutation,
+  destructive methods and exploit chains stay opt-in.
+- **No unbounded scanning.** Every new matrix multiplies request volume; the
+  depth profile must cap payloads, parameters, concurrency and time.
+- **No scope bypass for convenience.** The crawler, interceptor forward path and
+  scanner driver all use the same gate.
+- **No unlicensed wordlists.** Bundled lists need source, license and
+  attribution; custom uploads must not silently become "bundled".
+- **No fake demo.** The deterministic screenshots are documentation, not an E2E
+  proof; `demo:browser` and the installed smoke remain separate.
+- **Issues #6/#7 are out of scope.** Packet retention and wider protocol
+  coverage stay with their assigned owner.

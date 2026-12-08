@@ -62,7 +62,8 @@ export function ProxyLog() {
     setCaptureActive(next)
     apiClient.post('/api/proxy/capture', { active: next }).catch(() => setCaptureActive(!next))
     if ((window as any).nyxDesktop) {
-      (window as any).nyxDesktop.setProxyCapture(next)
+      const result = (window as any).nyxDesktop.setProxyCapture(next)
+      if (result?.catch) result.catch(() => {})
     }
   }
 

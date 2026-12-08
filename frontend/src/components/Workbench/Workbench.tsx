@@ -25,6 +25,20 @@ export function Workbench() {
   const requested = searchParams.get('tool') as ToolId | null
   const tool: ToolId = TOOLS.some((item) => item.id === requested) ? (requested as ToolId) : 'history'
   const [capabilities, setCapabilities] = useState<{ http2: boolean; curl_cffi: boolean } | null>(null)
+  // Mount a tool the first time it is opened and keep it mounted afterwards.
+  // Unmounting on every tab switch destroyed the browser webviews and threw
+  // away Repeater/Intruder/Scanner state. Hidden panels stay alive; only their
+  // wrapper is hidden from layout and accessibility.
+  const [mountedTools, setMountedTools] = useState<Set<ToolId>>(() => new Set<ToolId>(['history']))
+
+  useEffect(() => {
+    setMountedTools((current) => {
+      if (current.has(tool)) return current
+      const next = new Set(current)
+      next.add(tool)
+      return next
+    })
+  }, [tool])
 
   useEffect(() => {
     fetchCapabilities()
@@ -67,12 +81,36 @@ export function Workbench() {
       </div>
 
       <div className="flex-1 min-h-0">
-        {tool === 'history' && <HistoryPanel />}
-        {tool === 'traffic' && <ProxyLog />}
-        {tool === 'repeater' && <Repeater />}
-        {tool === 'intruder' && <Fuzzer />}
-        {tool === 'scanner' && <ActiveScanner />}
-        {tool === 'browser' && <BrowserPanel />}
+        {mountedTools.has('history') && (
+          <div className={tool === 'history' ? 'h-full' : 'hidden'} aria-hidden={tool !== 'history'}>
+            <HistoryPanel />
+          </div>
+        )}
+        {mountedTools.has('traffic') && (
+          <div className={tool === 'traffic' ? 'h-full' : 'hidden'} aria-hidden={tool !== 'traffic'}>
+            <ProxyLog />
+          </div>
+        )}
+        {mountedTools.has('repeater') && (
+          <div className={tool === 'repeater' ? 'h-full' : 'hidden'} aria-hidden={tool !== 'repeater'}>
+            <Repeater />
+          </div>
+        )}
+        {mountedTools.has('intruder') && (
+          <div className={tool === 'intruder' ? 'h-full' : 'hidden'} aria-hidden={tool !== 'intruder'}>
+            <Fuzzer />
+          </div>
+        )}
+        {mountedTools.has('scanner') && (
+          <div className={tool === 'scanner' ? 'h-full' : 'hidden'} aria-hidden={tool !== 'scanner'}>
+            <ActiveScanner />
+          </div>
+        )}
+        {mountedTools.has('browser') && (
+          <div className={tool === 'browser' ? 'h-full' : 'hidden'} aria-hidden={tool !== 'browser'}>
+            <BrowserPanel />
+          </div>
+        )}
       </div>
     </div>
   )

@@ -3,7 +3,7 @@ import logging
 import platform
 import random
 import socket
-import subprocess
+from core.proc import check_output_hidden
 import time
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ def _get_local_ip(remote_host: str = "8.8.8.8") -> str:
     sys_platform = platform.system().lower()
     try:
         if sys_platform == "windows":
-            out = subprocess.check_output("ipconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden("ipconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
             for line in out.splitlines():
                 if "IPv4" in line or "IP Address" in line:
                     parts = line.strip().split(":")
@@ -39,13 +39,13 @@ def _get_local_ip(remote_host: str = "8.8.8.8") -> str:
                         if ip and not ip.startswith("127."):
                             return ip
         elif sys_platform == "linux":
-            out = subprocess.check_output(["hostname", "-I"], timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden(["hostname", "-I"], timeout=5).decode("utf-8", errors="replace")
             ips = out.strip().split()
             for ip in ips:
                 if ip and not ip.startswith("127."):
                     return ip
         elif sys_platform == "darwin":
-            out = subprocess.check_output(["ifconfig"], timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden(["ifconfig"], timeout=5).decode("utf-8", errors="replace")
             for line in out.splitlines():
                 if "inet " in line and "127.0.0.1" not in line:
                     parts = line.strip().split()
@@ -218,19 +218,19 @@ class ARPSpoofer:
         sys_platform = platform.system().lower()
         try:
             if sys_platform == "windows":
-                out = subprocess.check_output("route print 0.0.0.0", shell=True).decode("utf-8", errors="replace")
+                out = check_output_hidden("route print 0.0.0.0", shell=True).decode("utf-8", errors="replace")
                 for line in out.splitlines():
                     parts = line.strip().split()
                     if len(parts) >= 3 and parts[0] == "0.0.0.0":
                         return parts[2]
             elif sys_platform == "linux":
-                out = subprocess.check_output("ip route show default", shell=True).decode("utf-8", errors="replace")
+                out = check_output_hidden("ip route show default", shell=True).decode("utf-8", errors="replace")
                 parts = out.strip().split()
                 for i, p in enumerate(parts):
                     if p == "via":
                         return parts[i + 1]
             else:
-                out = subprocess.check_output("netstat -rn", shell=True).decode("utf-8", errors="replace")
+                out = check_output_hidden("netstat -rn", shell=True).decode("utf-8", errors="replace")
                 for line in out.splitlines():
                     if line.startswith("default"):
                         parts = line.strip().split()

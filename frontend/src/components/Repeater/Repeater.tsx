@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
 import { Copy, Plus, X, History, Settings2, Radio } from 'lucide-react'
 import { RequestEditor } from './RequestEditor'
@@ -82,6 +82,20 @@ export function Repeater() {
   const [historyOpen, setHistoryOpen] = useState<string | null>(null)
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [oastOpen, setOastOpen] = useState(false)
+  const navKey = useRef(location.key)
+
+  // The panel survives tool switches now, so a new "Send to Repeater" must
+  // open a fresh tab instead of relying on a remount to read location.state.
+  useEffect(() => {
+    if (navKey.current === location.key) return
+    navKey.current = location.key
+    if (!prefillUrl && !prefillMethod && !prefillHeaders && !prefillBody) return
+    const tab = freshTab(prefillUrl, prefillMethod, prefillHeaders, prefillBody)
+    setTabs((current) => [...current, tab])
+    setActiveId(tab.id)
+    // Prefill values belong to the navigation identified by location.key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
 
   useEffect(() => {
     fetchTabs().then((backendTabs) => {

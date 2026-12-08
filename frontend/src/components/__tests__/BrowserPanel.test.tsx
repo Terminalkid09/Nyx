@@ -34,7 +34,13 @@ function wireWebview(container: HTMLElement) {
 
 describe('BrowserPanel', () => {
   beforeEach(() => {
-    ;(window as any).nyxDesktop = { launchBrowser: vi.fn() }
+    sessionStorage.clear()
+    ;(window as any).nyxDesktop = {
+      launchBrowser: vi.fn(),
+      getProxyState: vi.fn().mockResolvedValue({ capture: true, proxyPort: 8080 }),
+      ensureProxyCapture: vi.fn().mockResolvedValue({ capture: true, proxyPort: 8080 }),
+      onProxyState: vi.fn(() => () => {}),
+    }
   })
 
   afterEach(() => {
@@ -62,7 +68,10 @@ describe('BrowserPanel', () => {
     fireEvent.change(address, { target: { value: 'example.com' } })
     fireEvent.keyDown(address, { key: 'Enter' })
 
-    expect(view.loadURL).toHaveBeenCalledWith('https://example.com')
+    await waitFor(() => {
+      expect(view.loadURL).toHaveBeenCalledWith('https://example.com')
+    })
+    expect((window as any).nyxDesktop.ensureProxyCapture).toHaveBeenCalled()
     await waitFor(() => {
       expect(screen.getByTitle('Show this page in Workbench history')).toBeEnabled()
     })

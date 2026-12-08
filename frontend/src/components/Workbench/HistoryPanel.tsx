@@ -76,6 +76,17 @@ export function HistoryPanel() {
   const [detailTab, setDetailTab] = useState<'request' | 'response' | 'raw'>('response')
   const [perPage, setPerPage] = useState(250)
   const listRef = useRef<HTMLDivElement>(null)
+
+  // The panel stays mounted while the operator switches tools. "Show in
+  // Proxy" (and any other link that changes ?search=) must still update the
+  // filter instead of remounting the component.
+  useEffect(() => {
+    const next = searchParams.get('search') || ''
+    if (!next || next === committedSearch) return
+    setSearch(next)
+    setCommittedSearch(next)
+    setPage(1)
+  }, [searchParams, committedSearch])
   const rowVirtualizer = useVirtualizer({
     count: records.length,
     getScrollElement: () => listRef.current,

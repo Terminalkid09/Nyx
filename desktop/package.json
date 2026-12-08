@@ -15,6 +15,7 @@
         "build:backend": "cd .. && pyinstaller --noconfirm desktop/nyx-backend.spec && cd desktop && npm run build:collab",
         "demo": "node demo/run-demo.mjs",
         "demo:electron": "node demo/electron-smoke.mjs",
+        "demo:browser": "node demo/browser-smoke.mjs",
         "demo:installed": "node demo/installed-smoke.mjs"
     },
     "build": {
