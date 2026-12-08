@@ -170,3 +170,6 @@ session-*.md
 
 # Cold-start verification checkout
 .coldstart/
+
+# Crawler runtime checkpoints (tests and local crawls)
+backend/crawl-checkpoints/
