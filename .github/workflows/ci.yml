@@ -235,13 +235,18 @@ jobs:
         working-directory: desktop
         run: npm ci
 
+      # Run the tour before E2E: it must prove the demo works from a clean
+      # Electron session, and a failure here is easier to diagnose than one
+      # hidden behind the E2E suite's temporary profile and child processes.
+      - name: Quick tour smoke
+        working-directory: desktop
+        env:
+          NYX_E2E_DEBUG: '1'
+        run: node demo/tour.mjs --quick
+
       - name: Real Electron E2E
         working-directory: desktop
         run: node e2e/run.mjs
-
-      - name: Record the quick tour
-        working-directory: desktop
-        run: node demo/tour.mjs --quick
 
       - name: Upload E2E artifacts
         if: always()

@@ -122,6 +122,12 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     timeout: 120_000,
     recordVideo: recordVideo ? { dir: videoDir || path.join(userData, 'video'), size: { width, height } } : undefined,
   })
+  if (process.env.NYX_E2E_DEBUG) {
+    // Playwright keeps the Electron process stdout/stderr; mirror it so a CI
+    // launch failure shows the backend reason instead of only the timeout.
+    app.process().stdout?.on('data', (chunk) => process.stdout.write(`[electron] ${chunk}`))
+    app.process().stderr?.on('data', (chunk) => process.stderr.write(`[electron] ${chunk}`))
+  }
   let page = null
   try {
     await waitFor(() => {
@@ -138,7 +144,17 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     if (await skip.isVisible().catch(() => false)) await skip.click()
   } catch (error) {
     // Do not leave a half-started Electron process behind: it keeps the
-    // single-instance lock and makes the next run fail too.
+    // single-instance lock and makes the next run fail too. Print why the
+    // window never appeared before closing the profile.
+    const backendLog = await fs
+      .readFile(path.join(os.tmpdir(), 'nyx-backend.log'), 'utf8')
+      .catch(() => '')
+    console.error('[e2e] launch diagnostics:', {
+      windows: app.windows().map((candidate) => candidate.url()),
+      exitCode: app.process().exitCode,
+      tokenPresent: fsSync.existsSync(path.join(userData, 'data', 'session.token')),
+      backendLog: backendLog.slice(-4000),
+    })
     await app.close().catch(() => {})
     throw error
   }
