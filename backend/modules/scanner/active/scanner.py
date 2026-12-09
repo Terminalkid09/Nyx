@@ -130,6 +130,7 @@ from modules.scanner.active.checks.active_form_action_override import ActiveForm
 from modules.scanner.active.checks.active_git_exposed import ActiveGitExposedCheck
 from modules.scanner.active.checks.active_grafana_check import ActiveGrafanaCheck
 from modules.scanner.active.checks.active_graphql_batch import ActiveGraphqlBatchCheck
+from modules.scanner.active.checks.active_graphql_depth import ActiveGraphqlDepthCheck
 from modules.scanner.active.checks.active_h2c_smuggling import ActiveH2cSmugglingCheck
 from modules.scanner.active.checks.active_header_injection import ActiveHeaderInjectionCheck
 from modules.scanner.active.checks.active_hsts_missing import ActiveHstsMissingCheck
@@ -345,6 +346,7 @@ class ActiveScanner:
             ActiveGitExposedCheck(),
             ActiveGrafanaCheck(),
             ActiveGraphqlBatchCheck(),
+            ActiveGraphqlDepthCheck(),
             ActiveH2cSmugglingCheck(),
             ActiveHeaderInjectionCheck(),
             ActiveHstsMissingCheck(),

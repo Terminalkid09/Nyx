@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { Globe, ArrowUpRight, ArrowDownLeft, Trash2 } from 'lucide-react'
 import { fetchWebSocketMessages, deleteWebSocketMessage } from '../../api/endpoints/websocketMessages'
 import { WebSocketMsg } from '../../types'
+import { apiClient } from '../../api/client'
+import { useProxyStore } from '../../store/useProxyStore'
 
 export function WebSocketViewer() {
   const [messages, setMessages] = useState<WebSocketMsg[]>([])
@@ -11,6 +13,12 @@ export function WebSocketViewer() {
   const [selectedMsg, setSelectedMsg] = useState<WebSocketMsg | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const requests = useProxyStore((s) => s.requests)
+  const [replayUrl, setReplayUrl] = useState('')
+  const [replayFrames, setReplayFrames] = useState('')
+  const [replayResult, setReplayResult] = useState<{ sent: number; received: string[]; errors: string[] } | null>(null)
+  const [replayLoading, setReplayLoading] = useState(false)
+  const [replayError, setReplayError] = useState('')
 
   const loadMessages = () => {
     setLoading(true)
@@ -40,6 +48,37 @@ export function WebSocketViewer() {
       if (selectedMsg?.id === id) setSelectedMsg(null)
     } catch (err: any) {
       setError(err.response?.data?.detail || err.message)
+    }
+  }
+
+  const selectMessage = (msg: WebSocketMsg) => {
+    setSelectedMsg(msg)
+    const req = requests.find((r) => r.id === msg.request_id)
+    if (req) {
+      setReplayUrl(req.url.replace(/^http/i, 'ws'))
+    }
+  }
+
+  const runReplay = async () => {
+    if (!replayUrl || !replayFrames.trim()) return
+    setReplayLoading(true)
+    setReplayError('')
+    setReplayResult(null)
+    try {
+      const frames = replayFrames.split('\n').filter((line) => line.length > 0)
+      const { data } = await apiClient.post('/api/ws/replay', {
+        url: replayUrl,
+        headers: {},
+        frames,
+        session_id: selectedMsg?.session_id,
+        delay_ms: 50,
+        read_timeout: 1,
+      })
+      setReplayResult(data)
+    } catch (err: any) {
+      setReplayError(err.response?.data?.detail || err.message)
+    } finally {
+      setReplayLoading(false)
     }
   }
 
@@ -105,7 +144,7 @@ export function WebSocketViewer() {
                       className={`border-b border-gray-900 cursor-pointer hover:bg-gray-800 ${
                         selectedMsg?.id === msg.id ? 'bg-gray-800' : ''
                       }`}
-                      onClick={() => setSelectedMsg(msg)}
+                      onClick={() => selectMessage(msg)}
                     >
                       <td className="px-3 py-2">
                         {msg.direction === 'sent' ? (
@@ -143,6 +182,52 @@ export function WebSocketViewer() {
                 </tbody>
               </table>
             </div>
+            {selectedMsg && (
+              <div className="border-t border-gray-800 p-3 bg-gray-900">
+                <div className="text-xs font-medium text-gray-400 mb-2">Replay / fuzz frames</div>
+                <input
+                  className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono mb-1"
+                  value={replayUrl}
+                  onChange={(e) => setReplayUrl(e.target.value)}
+                  placeholder="wss://target.example/socket"
+                />
+                <textarea
+                  className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono h-16 mb-1"
+                  value={replayFrames}
+                  onChange={(e) => setReplayFrames(e.target.value)}
+                  placeholder="One frame per line"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    className="bg-gray-800 hover:bg-gray-700 border border-gray-700 px-2 py-1 rounded text-xs disabled:opacity-50"
+                    onClick={() => setReplayFrames(selectedMsg.payload || '')}
+                  >
+                    Use selected frame
+                  </button>
+                  <button
+                    className="bg-purple-600 hover:bg-purple-700 px-2 py-1 rounded text-xs disabled:opacity-50"
+                    onClick={runReplay}
+                    disabled={replayLoading || !replayUrl || !replayFrames.trim()}
+                  >
+                    {replayLoading ? 'Replaying...' : 'Replay'}
+                  </button>
+                  {replayError && <span className="text-xs text-red-400">{replayError}</span>}
+                </div>
+                {replayResult && (
+                  <div className="mt-2 text-xs text-gray-400">
+                    Sent {replayResult.sent} · received {replayResult.received.length}
+                    {replayResult.errors.length > 0 && (
+                      <span className="text-red-400"> · {replayResult.errors.join('; ')}</span>
+                    )}
+                    {replayResult.received.length > 0 && (
+                      <pre className="mt-1 text-[11px] text-gray-500 bg-black/40 p-2 rounded max-h-32 overflow-auto whitespace-pre-wrap break-all">
+                        {replayResult.received.join('\n')}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {selectedMsg && (
               <div className="border-t border-gray-800 p-3 bg-gray-900 max-h-64 overflow-auto">
                 <div className="flex items-center gap-2 mb-2">
