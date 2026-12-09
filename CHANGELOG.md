@@ -8,6 +8,7 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- The desktop shell now authenticates `POST /api/shutdown` with the boot token, so token-enforcing builds stop the backend gracefully instead of waiting for a timeout and force-killing it. The shell UI also loads through a direct session, so a stale system proxy cannot block the first window, and the exit handler no longer throws on a clean quit.
 - Tour route changes are in-app SPA transitions, including Workbench `?tool=` switches; the recordings no longer flash through a blank reload between segments.
 - Tour holds are 2–3 seconds, with longer waits only while a real operation is still running.
 - Demo recordings are published as H.264 MP4 with a small animated GIF preview, so GitHub and mobile browsers play them instead of downloading an unplayable WebM.
