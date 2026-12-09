@@ -43,6 +43,36 @@ export interface NyxFinding {
   param?: string
 }
 
+export interface EvidenceRequestSnapshot {
+  method: string
+  url: string
+  http_version: string | null
+  headers: Record<string, string>
+  body: string | null
+  body_truncated: boolean
+}
+
+export interface EvidenceResponseSnapshot {
+  status: number | null
+  reason: string | null
+  headers: Record<string, string>
+  body: string | null
+  body_truncated: boolean
+  content_type: string | null
+  size_bytes: number | null
+  time_ms: number | null
+}
+
+export interface FindingEvidence {
+  finding_id: string
+  request_id: string | null
+  evidence: string | null
+  request: EvidenceRequestSnapshot | null
+  response: EvidenceResponseSnapshot | null
+  curl: string | null
+  repeater: { method: string; url: string; headers: Record<string, string>; body: string | null } | null
+}
+
 export interface NyxSession {
   id: string
   name: string

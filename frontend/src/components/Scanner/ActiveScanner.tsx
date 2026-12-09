@@ -73,6 +73,7 @@ export function ActiveScanner() {
     let scanHeaders: Record<string, string>
     let scanBody: string
     let scanSessionId = activeSessionId
+    let scanRequestId: string | null = null
 
     if (useCustomUrl) {
       if (!customUrl) { setError('Enter a target URL'); return }
@@ -100,6 +101,7 @@ export function ActiveScanner() {
       scanHeaders = req.request_headers || {}
       scanBody = req.request_body || ''
       scanSessionId = req.session_id || activeSessionId
+      scanRequestId = req.id
     }
     if (selectedChecks.length === 0) return
 
@@ -115,6 +117,7 @@ export function ActiveScanner() {
           url: scanUrl,
           headers: scanHeaders,
           body: scanBody,
+          request_id: scanRequestId,
         },
         target_params: params.length > 0 ? params : [''],
         checks: selectedChecks,

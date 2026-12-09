@@ -7,7 +7,16 @@ import { useProxyStore } from '../../store/useProxyStore'
 import { useFuzzerStore } from '../../store/useFuzzerStore'
 import { useAutoExploitStore } from '../../store/useAutoExploitStore'
 import { useSessionStore } from '../../store/useSessionStore'
-import { NyxFinding } from '../../types'
+import { FindingEvidence, NyxFinding } from '../../types'
+
+function formatSnapshot(headers: Record<string, string>, body: string | null): string {
+  const head = Object.entries(headers || {}).map(([k, v]) => `${k}: ${v}`).join('\r\n')
+  return body ? `${head}\r\n\r\n${body}` : head
+}
+
+function copyText(text: string) {
+  if (navigator.clipboard) void navigator.clipboard.writeText(text).catch(() => {})
+}
 
 const SEVERITY_COLORS: Record<string, string> = {
   critical: 'text-red-400 bg-red-400/10',
@@ -27,6 +36,8 @@ export function PassiveFindings() {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const navigate = useNavigate()
   const [retesting, setRetesting] = useState<Record<string, 'idle' | 'loading' | 'confirmed' | 'fixed' | 'error'>>({})
+  const [evidence, setEvidence] = useState<Record<string, FindingEvidence | 'loading' | 'error'>>({})
+  const [openEvidenceId, setOpenEvidenceId] = useState<string | null>(null)
 
   useEffect(() => {
     const handleOutsideClick = () => setOpenMenuId(null)
@@ -56,19 +67,44 @@ export function PassiveFindings() {
 
   const sendToRepeater = useCallback(async (f: NyxFinding) => {
     const req = requests.find((r) => r.id === f.request_id)
-    if (!req) return
+    let payload = req
+      ? { method: req.method, url: req.url, headers: req.request_headers, body: req.request_body }
+      : null
+    if (!payload) {
+      try {
+        const { data } = await apiClient.get(`/api/findings/${f.id}/evidence`)
+        payload = data.repeater
+      } catch {
+        return
+      }
+    }
+    if (!payload) return
     try {
       await apiClient.post('/api/repeater/tabs', {
-        method: req.method,
-        url: req.url,
-        headers: req.request_headers,
-        body: req.request_body,
+        name: f.title,
+        request_data: payload,
       })
       navigate('/repeater')
     } catch {
       // silently fail
     }
   }, [requests, navigate])
+
+  const openEvidence = useCallback(async (f: NyxFinding) => {
+    if (openEvidenceId === f.id) {
+      setOpenEvidenceId(null)
+      return
+    }
+    setOpenEvidenceId(f.id)
+    if (evidence[f.id] && evidence[f.id] !== 'error') return
+    setEvidence((prev) => ({ ...prev, [f.id]: 'loading' }))
+    try {
+      const { data } = await apiClient.get(`/api/findings/${f.id}/evidence`)
+      setEvidence((prev) => ({ ...prev, [f.id]: data }))
+    } catch {
+      setEvidence((prev) => ({ ...prev, [f.id]: 'error' }))
+    }
+  }, [evidence, openEvidenceId])
 
   const _retest = useCallback(async (findingId: string) => {
     setRetesting((prev) => ({ ...prev, [findingId]: 'loading' }))
@@ -99,6 +135,8 @@ export function PassiveFindings() {
           findings.map((f) => {
             const retestState = retesting[f.id] || 'idle'
             const req = requests.find((r) => r.id === f.request_id)
+            const ev = evidence[f.id]
+            const evData = ev && ev !== 'loading' && ev !== 'error' ? ev : null
             return (
               <div
                 key={f.id}
@@ -137,6 +175,16 @@ export function PassiveFindings() {
                           }}
                         >
                           Send to Repeater
+                        </button>
+
+                        <button
+                          className="text-left px-3 py-1.5 hover:bg-gray-700 text-gray-200"
+                          onClick={() => {
+                            setOpenMenuId(null)
+                            openEvidence(f)
+                          }}
+                        >
+                          View evidence
                         </button>
                         
                         <button
@@ -178,6 +226,66 @@ export function PassiveFindings() {
                   <pre className="mt-2 text-xs text-gray-500 bg-gray-950 p-2 rounded overflow-x-auto">
                     {f.evidence}
                   </pre>
+                )}
+                {openEvidenceId === f.id && (
+                  <div className="mt-2 border border-gray-800 rounded bg-gray-950 p-2 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-gray-300">Evidence</span>
+                      {evData?.curl && (
+                        <button
+                          className="text-xs text-purple-300 hover:text-purple-200"
+                          onClick={() => copyText(evData.curl || '')}
+                        >
+                          Copy curl
+                        </button>
+                      )}
+                    </div>
+                    {ev === 'loading' && (
+                      <span className="text-xs text-gray-500">Loading evidence…</span>
+                    )}
+                    {ev === 'error' && (
+                      <span className="text-xs text-red-400">Could not load evidence.</span>
+                    )}
+                    {evData && (
+                      <>
+                        {evData.curl ? (
+                          <pre className="text-xs text-gray-400 bg-black/40 p-2 rounded overflow-x-auto whitespace-pre-wrap break-all">
+                            {evData.curl}
+                          </pre>
+                        ) : (
+                          <span className="text-xs text-gray-500">
+                            No captured request is linked to this finding.
+                          </span>
+                        )}
+                        {evData.request && (
+                          <details>
+                            <summary className="text-xs text-gray-400 cursor-pointer">Request</summary>
+                            <pre className="mt-1 text-xs text-gray-500 bg-black/40 p-2 rounded overflow-x-auto whitespace-pre-wrap break-all">
+                              {formatSnapshot(evData.request.headers, evData.request.body)}
+                            </pre>
+                          </details>
+                        )}
+                        {evData.response && (
+                          <details>
+                            <summary className="text-xs text-gray-400 cursor-pointer">
+                              Response {evData.response.status ?? ''}
+                            </summary>
+                            <pre className="mt-1 text-xs text-gray-500 bg-black/40 p-2 rounded overflow-x-auto whitespace-pre-wrap break-all">
+                              {formatSnapshot(evData.response.headers, evData.response.body)}
+                            </pre>
+                          </details>
+                        )}
+                        {evData.repeater && (
+                          <button
+                            className="text-xs text-purple-300 hover:text-purple-200"
+                            onClick={() => sendToRepeater(f)}
+                          >
+                            Send to Repeater
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 )}
                 {f.remediation && (
                   <div className="mt-2 text-xs text-green-400">

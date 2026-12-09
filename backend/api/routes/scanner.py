@@ -1,8 +1,14 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from api.deps import get_db
-from api.schemas.findings import FindingResponse, FindingListResponse
-from core.storage.crud.findings import list_findings
+from api.schemas.findings import (
+    FindingEvidenceResponse,
+    FindingListResponse,
+    FindingResponse,
+)
+from core.storage.crud.findings import get_finding, list_findings
+from core.storage.evidence import build_finding_evidence
+from core.storage.models import Request
 import uuid
 
 router = APIRouter(prefix="/api/findings", tags=["scanner"])
@@ -31,3 +37,19 @@ async def list_all_findings(
         page=page,
         per_page=per_page,
     )
+
+
+@router.get("/{finding_id}/evidence", response_model=FindingEvidenceResponse)
+async def get_finding_evidence(
+    finding_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Return the captured request/response snapshot and a replay command."""
+    finding = await get_finding(db, finding_id)
+    if not finding:
+        raise HTTPException(404, detail="Finding not found")
+
+    captured = None
+    if finding.request_id:
+        captured = await db.get(Request, finding.request_id)
+    return build_finding_evidence(finding, captured)
