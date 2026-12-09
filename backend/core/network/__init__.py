@@ -24,7 +24,14 @@ from core.network.protocols import (
     load_all_decoders,
     register_decoder,
 )
-from core.network.pcap import PCAPWriter, PCAPReader, PCAPNGWriter
+from core.network.pcap import (
+    PCAPWriter,
+    PCAPReader,
+    PCAPNGWriter,
+    PCAPNGReader,
+    PCAPFormatError,
+    open_capture_reader,
+)
 from core.network.stats import NetworkStats, StatsCollector, LiveStatsBroadcaster
 from core.network.platform import create_manipulator_backend
 
@@ -53,6 +60,9 @@ __all__ = [
     "PCAPWriter",
     "PCAPReader",
     "PCAPNGWriter",
+    "PCAPNGReader",
+    "PCAPFormatError",
+    "open_capture_reader",
     "NetworkStats",
     "StatsCollector",
     "LiveStatsBroadcaster",

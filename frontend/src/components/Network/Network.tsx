@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Activity, Play, StopCircle, Download, Radio, Waves, Globe, GitBranch, RefreshCw, ChevronRight, ChevronDown, X, ListTree, ArrowRightCircle, AlertTriangle } from 'lucide-react'
+import { Activity, Play, StopCircle, Download, Radio, Waves, Globe, GitBranch, RefreshCw, ChevronRight, ChevronDown, X, ListTree, ArrowRightCircle, AlertTriangle, Upload, Trash2 } from 'lucide-react'
 import { apiClient } from '../../api/client'
 
 interface NetStats {
@@ -31,6 +31,10 @@ interface NetStatus {
   interface_changes?: number
   /** Aggregated QUIC connections (one row per DCID). Absent on older backends. */
   quic_connections?: number
+  /** "live" | "import" | "idle" — import serves a replayed capture file. */
+  mode?: 'live' | 'import' | 'idle'
+  import_file?: string | null
+  import_packets?: number
 }
 
 interface CaptureInterface {
@@ -220,6 +224,10 @@ export function Network() {
   const [advancedBpf, setAdvancedBpf] = useState(false)
   const [rawBpf, setRawBpf] = useState('')
   const [pcapPath, setPcapPath] = useState('')
+  // Offline PCAP import (F-08): the file is POSTed as the raw request body so
+  // the backend needs no multipart parser.
+  const [importing, setImporting] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   // Double-click packet detail (Wireshark-style layer tree + hexdump).
   const [detail, setDetail] = useState<PacketDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -265,7 +273,8 @@ export function Network() {
       // Functional update: avoids depending on `iface` (which would recreate
       // this callback — and with it the polling interval — every time the
       // field is set from the status response).
-      setIface(prev => prev || data.interface || '')
+      // An offline import reports no interface; keep the selector on auto.
+      setIface(prev => prev || (data.mode === 'import' ? 'auto' : data.interface || ''))
     } catch (err: any) {
       setError(err.response?.data?.detail || err.message)
     } finally {
@@ -430,6 +439,37 @@ export function Network() {
 
   const closeQuicDetail = () => setQuicDetail(null)
 
+  const handleImport = async (file: File) => {
+    if (status?.running) return
+    setError('')
+    setImporting(true)
+    try {
+      await apiClient.post('/api/network/import', file, {
+        params: { filename: file.name },
+        headers: { 'Content-Type': 'application/octet-stream' },
+        // Parsing a large capture routinely exceeds the global 30s timeout.
+        timeout: 120000,
+      })
+      await loadStatus()
+      await loadLists()
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleClearImport = async () => {
+    setError('')
+    try {
+      await apiClient.delete('/api/network/import')
+      await loadStatus()
+      await loadLists()
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-full text-xs text-gray-500">
@@ -453,6 +493,24 @@ export function Network() {
 
       <div className="flex-1 overflow-auto p-4 space-y-4">
         {error && <div className="text-xs text-red-400 bg-red-400/10 rounded p-2">{error}</div>}
+
+        {status?.mode === 'import' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-cyan-200 bg-cyan-500/10 border border-cyan-700/30 rounded p-2">
+            <span className="flex items-center gap-2">
+              <Upload size={14} />
+              Offline import:{' '}
+              <span className="font-mono">{status.import_file || 'capture.pcap'}</span>
+              <span className="text-cyan-300/70">— {status.import_packets ?? 0} packets</span>
+            </span>
+            <button
+              onClick={handleClearImport}
+              disabled={running}
+              className="flex items-center gap-1 px-2 py-1 rounded bg-gray-900/60 hover:bg-gray-800 text-cyan-200 disabled:opacity-50"
+            >
+              <Trash2 size={12} /> Clear
+            </button>
+          </div>
+        )}
 
         {isVirtualIface && (
           <div
@@ -488,11 +546,21 @@ export function Network() {
             <div className={`w-4 h-4 rounded-full ${running ? 'bg-green-500 shadow-lg shadow-green-500/50' : 'bg-red-500 shadow-lg shadow-red-500/50'}`} />
             <div>
               <div className="text-sm font-medium">
-                {running ? `Capturing on ${status?.interface || '?'}` : 'Capture stopped'}
+                {running
+                  ? `Capturing on ${status?.interface || '?'}`
+                  : status?.mode === 'import'
+                    ? `Imported ${status.import_file || 'capture'}`
+                    : 'Capture stopped'}
               </div>
               <div className="text-[11px] text-gray-500 font-mono">
-                {status?.bpf_filter || 'no filter'}
-                {status?.pcap_path ? ` · pcap: ${status.pcap_path}` : ''}
+                {status?.mode === 'import' ? (
+                  `offline · ${status.import_packets ?? 0} packets`
+                ) : (
+                  <>
+                    {status?.bpf_filter || 'no filter'}
+                    {status?.pcap_path ? ` · pcap: ${status.pcap_path}` : ''}
+                  </>
+                )}
               </div>
             </div>
             {(status?.interface_changes ?? 0) > 0 && (
@@ -593,6 +661,27 @@ export function Network() {
               placeholder="Filename in captures/ (e.g. run.pcap)"
               className="bg-gray-950 border border-gray-800 rounded px-2 py-1.5 text-xs text-gray-200 w-52 disabled:opacity-50"
             />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pcap,.pcapng"
+              aria-label="PCAP file"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (file) void handleImport(file)
+              }}
+            />
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={running || importing}
+              title="Import a .pcap or .pcapng capture (offline)"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-medium rounded transition-colors disabled:bg-gray-800/40 disabled:text-gray-600 disabled:cursor-not-allowed"
+            >
+              <Upload size={14} />
+              {importing ? 'Importing…' : 'Import PCAP'}
+            </button>
             {!running ? (
               <button
                 onClick={handleStart}
@@ -616,7 +705,7 @@ export function Network() {
             <a
               href="/api/network/export"
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-                running && (status?.packets_buffered ?? 0) > 0
+                (status?.packets_buffered ?? 0) > 0
                   ? 'bg-gray-800 hover:bg-gray-700 text-gray-200'
                   : 'bg-gray-800/40 text-gray-600 pointer-events-none'
               }`}

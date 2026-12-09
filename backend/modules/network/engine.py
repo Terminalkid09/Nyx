@@ -88,6 +88,7 @@ class NetworkEngine:
         max_frames: int = 500,
         stats_collector: Optional[StatsCollector] = None,
         adaptive: bool = True,
+        offline: bool = False,
     ):
         # ``interface`` may be "auto" — resolved to the live default-route
         # interface in start(). Kept verbatim until then so /status can show
@@ -95,6 +96,11 @@ class NetworkEngine:
         self.requested_interface = interface
         self.interface = interface
         self.adaptive = adaptive
+        # Offline engines replay a capture file: they never own a sniffer and
+        # must not apply wall-clock eviction to historical packet timestamps.
+        self.offline = offline
+        if offline:
+            self.adaptive = False
         self.bpf_filter = bpf_filter
         # Defence in depth: the REST model already bounds snaplen, but the
         # engine is also constructed from config/CLI. libpcap rejects (or
@@ -105,6 +111,9 @@ class NetworkEngine:
         self._interface_changes = 0
         # Monotonic per-packet id (stable key for GET /packets/{seq} detail).
         self._packet_seq = 0
+        # Total frames emitted (recent_frames is a bounded window, so this is
+        # the only accurate counter for an import summary).
+        self.frames_emitted = 0
         # Watchdog tuning (instance attrs so tests can shorten them).
         self._watchdog_interval = 5.0      # seconds between polls
         self._watchdog_debounce = 2        # consecutive differing polls
@@ -209,6 +218,8 @@ class NetworkEngine:
     async def start(self) -> None:
         if self._running:
             return
+        if self.offline:
+            raise RuntimeError("offline import engine cannot start a capture")
         # Adaptive interface resolution: "auto" (or empty) binds to whatever
         # interface owns the default route right now. scapy's routing resync
         # + interface enumeration can take seconds on Windows (VPN adapters)
@@ -436,6 +447,11 @@ class NetworkEngine:
         hard-cap the total (oldest-first). Keeps /streams cost and payload
         flat no matter how long a capture runs. Called at most once per
         sweep interval (30s), cost O(entries)."""
+        if self.offline:
+            # Imported packets carry their original timestamps; comparing them
+            # with the wall clock would evict the whole file on the first
+            # sweep. The file size/packet caps already bound the import.
+            return
         now = datetime.now()
         if (now - self._last_sweep).total_seconds() < 30:
             return
@@ -602,6 +618,7 @@ class NetworkEngine:
         if sig in self._frame_signatures:
             return
         self._frame_signatures.append(sig)
+        self.frames_emitted += 1
 
         data = {
             "frame_type": frame.frame_type,

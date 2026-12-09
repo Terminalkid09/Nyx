@@ -47,6 +47,7 @@ vi.mock('../../api/client', () => {
         return { data: [] }
       }),
       post: vi.fn(async () => ({ data: {} })),
+      delete: vi.fn(async () => ({ data: {} })),
     },
   }
 })
@@ -606,5 +607,86 @@ describe('Network — QUIC connections table', () => {
     // Close restores the base view.
     fireEvent.click(dialog)
     expect(screen.queryByLabelText('Close QUIC detail')).toBeNull()
+  })
+})
+
+describe('Network — offline PCAP import (F-08)', () => {
+  beforeEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    mockDefault()
+  })
+
+  it('uploads the file as the raw body and shows the offline banner', async () => {
+    let imported = false
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url === '/api/network/status') {
+        return {
+          data: imported
+            ? { ...STATUS_IDLE, mode: 'import', import_file: 'capture.pcap', import_packets: 2 }
+            : { ...STATUS_IDLE },
+        }
+      }
+      if (url === '/api/network/interfaces') return { data: INTERFACES }
+      return { data: [] }
+    })
+    vi.mocked(apiClient.post).mockImplementation(async (url: string) => {
+      if (url === '/api/network/import') {
+        imported = true
+        return { data: { status: 'imported', packets: 2 } }
+      }
+      return { data: {} }
+    })
+
+    render(<Network />)
+
+    const input = (await screen.findByLabelText('PCAP file')) as HTMLInputElement
+    const file = new File([new Uint8Array([1, 2, 3])], 'capture.pcap', {
+      type: 'application/octet-stream',
+    })
+    fireEvent.change(input, { target: { files: [file] } })
+
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith(
+        '/api/network/import',
+        file,
+        expect.objectContaining({
+          params: { filename: 'capture.pcap' },
+          timeout: 120000,
+        }),
+      ),
+    )
+    await waitFor(() => expect(screen.getByText(/Offline import:/)).not.toBeNull())
+    expect(screen.getAllByText(/capture\.pcap/).length).toBeGreaterThan(0)
+    // Both the banner and the status line report the packet count.
+    expect(screen.getAllByText(/2 packets/).length).toBeGreaterThan(0)
+  })
+
+  it('clears the import and returns to the stopped state', async () => {
+    let cleared = false
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url === '/api/network/status') {
+        return {
+          data: cleared
+            ? { ...STATUS_IDLE }
+            : { ...STATUS_IDLE, mode: 'import', import_file: 'capture.pcap', import_packets: 2 },
+        }
+      }
+      if (url === '/api/network/interfaces') return { data: INTERFACES }
+      return { data: [] }
+    })
+    vi.mocked(apiClient.delete).mockImplementation(async () => {
+      cleared = true
+      return { data: { status: 'cleared' } }
+    })
+
+    render(<Network />)
+
+    await waitFor(() => expect(screen.getByText(/Offline import:/)).not.toBeNull())
+    fireEvent.click(screen.getByText('Clear'))
+
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith('/api/network/import'))
+    await waitFor(() => expect(screen.queryByText(/Offline import:/)).toBeNull())
+    expect(screen.getByText(/Capture stopped/)).not.toBeNull()
   })
 })
