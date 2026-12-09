@@ -15,7 +15,13 @@ from collections import deque
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
-from core.network.capture import PacketCapture, RawPacket, resolve_active_interface
+from core.network.capture import (
+    MAX_SNAPLEN,
+    MIN_SNAPLEN,
+    PacketCapture,
+    RawPacket,
+    resolve_active_interface,
+)
 from core.network.manipulate import PacketManipulator
 from core.network.reassemble import TCPReassembler, UDPFlowTracker, TCPStream
 from core.network.protocols import load_all_decoders, ProtocolDecoder, ProtocolFrame
@@ -90,7 +96,10 @@ class NetworkEngine:
         self.interface = interface
         self.adaptive = adaptive
         self.bpf_filter = bpf_filter
-        self.snaplen = snaplen
+        # Defence in depth: the REST model already bounds snaplen, but the
+        # engine is also constructed from config/CLI. libpcap rejects (or
+        # silently clamps) values outside [MIN_SNAPLEN, MAX_SNAPLEN].
+        self.snaplen = max(MIN_SNAPLEN, min(int(snaplen), MAX_SNAPLEN))
         self.promisc = promisc
         self._watchdog_task: Optional[asyncio.Task] = None
         self._interface_changes = 0
@@ -157,6 +166,9 @@ class NetworkEngine:
         # Idle-eviction tuning (instance attrs so tests can shorten them).
         self.stream_idle_timeout = 600.0   # seconds of silence before eviction
         self.max_tracked_streams = 500     # hard cap, oldest-last_seen first
+        # QUIC connection summaries are one row per DCID seen — they need the
+        # same bound as the stream tables, or they grow for the whole capture.
+        self.max_quic_connections = 500
         self._last_sweep = datetime.now()
 
     @staticmethod
@@ -179,7 +191,9 @@ class NetworkEngine:
 
     def set_pcap_output(self, writer: PCAPWriter) -> None:
         self._pcap_writer = writer
-        self.pcap_path = writer.path
+        # /status and /capture/stop declare pcap_path as ``str``; the writer
+        # stores a Path object, which pydantic v2 rejects on serialisation.
+        self.pcap_path = str(writer.path)
 
     def on_packet(self, callback: Callable[[RawPacket], Any]) -> None:
         self._packet_callbacks.append(callback)
@@ -279,8 +293,15 @@ class NetworkEngine:
             logger.error("Capture rebind to %s failed: %s", new_interface, e)
 
     async def stop(self) -> None:
-        if not self._running:
-            return
+        """Stop the capture loop and release every resource.
+
+        Idempotent and safe on an engine that never started: the PCAP writer
+        used to be closed only past the ``if not self._running: return``
+        guard, so a failed start() leaked the file descriptor and left the
+        pcap truncated. capture.stop()/manipulator.stop() are no-ops when
+        nothing started, so they always run.
+        """
+        was_running = self._running
         self._running = False
         if self._watchdog_task is not None:
             self._watchdog_task.cancel()
@@ -291,14 +312,24 @@ class NetworkEngine:
             self._watchdog_task = None
         # capture.stop() joins the sniffer thread (up to 5s) — never block the
         # event loop on shutdown, offload it to a worker thread.
-        await asyncio.to_thread(self.capture.stop)
-        await asyncio.to_thread(self.manipulator.stop)
+        try:
+            await asyncio.to_thread(self.capture.stop)
+        except Exception as e:
+            logger.debug("Capture stop during engine stop failed: %s", e)
+        try:
+            await asyncio.to_thread(self.manipulator.stop)
+        except Exception as e:
+            logger.debug("Manipulator stop during engine stop failed: %s", e)
 
         if self._pcap_writer:
-            await asyncio.to_thread(self._pcap_writer.close)
+            try:
+                await asyncio.to_thread(self._pcap_writer.close)
+            except Exception as e:
+                logger.debug("PCAP writer close during engine stop failed: %s", e)
             self._pcap_writer = None
 
-        logger.info("NetworkEngine stopped")
+        if was_running:
+            logger.info("NetworkEngine stopped")
 
     async def run_async(self) -> None:
         """Run the capture loop asynchronously.
@@ -428,6 +459,46 @@ class NetworkEngine:
                 for k, v in oldest:
                     self._decode_checkpoints.pop(self._ft_key(v.five_tuple), None)
                     del table[k]
+
+        # 3) QUIC summaries + their in-place frame rows.
+        self._evict_quic(now)
+
+    def _evict_quic(self, now: datetime) -> None:
+        """Bound the QUIC connection tables (idle timeout + hard cap).
+
+        ``quic_connections`` and ``_quic_frame_rows`` used to grow for the
+        whole capture: one entry per DCID ever seen. ``recent_frames`` is
+        already bounded, so dropping a key only means a connection that
+        reappears later gets a fresh row.
+        """
+        def _seen(row: dict) -> Optional[datetime]:
+            raw = row.get("last_seen") or row.get("first_seen")
+            if not raw:
+                return None
+            try:
+                seen = datetime.fromisoformat(raw)
+            except (TypeError, ValueError):
+                return None
+            # Rows carry flow timestamps; compare naive-to-naive.
+            return seen.replace(tzinfo=None) if seen.tzinfo else seen
+
+        idle = timedelta(seconds=self.stream_idle_timeout)
+        dead = [
+            conn_id for conn_id, row in self.quic_connections.items()
+            if (seen := _seen(row)) is not None and now - seen > idle
+        ]
+        overflow = (
+            len(self.quic_connections) - len(dead) - self.max_quic_connections
+        )
+        if overflow > 0:
+            oldest = sorted(
+                (cid for cid in self.quic_connections if cid not in dead),
+                key=lambda cid: _seen(self.quic_connections[cid]) or datetime.min,
+            )[:overflow]
+            dead.extend(oldest)
+        for conn_id in dead:
+            self.quic_connections.pop(conn_id, None)
+            self._quic_frame_rows.pop(conn_id, None)
 
     async def _handle_stream(self, stream: TCPStream) -> None:
         # TLS SNI label — metadata only, full TLS/HTTP parsing is mitmproxy's.

@@ -56,6 +56,9 @@ class TCPStream:
     # Incrementally maintained as frames are appended (O(1) per frame) so
     # stream listings never re-sum the whole frame list per request.
     bytes_total: int = 0
+    # Number of oldest frames the reassembler trimmed to bound per-stream
+    # memory; the retained frames are still a contiguous sequence tail.
+    trimmed: int = 0
 
 
 @dataclass

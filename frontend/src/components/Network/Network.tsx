@@ -590,7 +590,7 @@ export function Network() {
               value={pcapPath}
               onChange={(e) => setPcapPath(e.target.value)}
               disabled={running}
-              placeholder="Save to .pcap path (optional)"
+              placeholder="Filename in captures/ (e.g. run.pcap)"
               className="bg-gray-950 border border-gray-800 rounded px-2 py-1.5 text-xs text-gray-200 w-52 disabled:opacity-50"
             />
             {!running ? (

@@ -18,6 +18,12 @@ from typing import Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
+# libpcap's hard limit is MAXIMUM_SNAPLEN (262144 bytes); 64 is one minimum
+# Ethernet frame. Values outside this range are rejected by the backend or
+# silently clamped, so callers validate against these bounds.
+MIN_SNAPLEN = 64
+MAX_SNAPLEN = 262144
+
 
 def _iface_name_for_ip(ip: str) -> str:
     """Map an interface IP address to its OS interface name (psutil)."""

@@ -71,9 +71,21 @@ class TCPSegment:
 class TCPReassembler:
     """TCP stream reassembler with out-of-order handling."""
 
-    def __init__(self, max_gap: int = 65535, timeout: float = 300.0):
+    def __init__(
+        self,
+        max_gap: int = 65535,
+        timeout: float = 300.0,
+        max_frames_per_stream: int = 500,
+    ):
         self.max_gap = max_gap
         self.timeout = timedelta(seconds=timeout)
+        # Per-stream memory bound. Without it a long-lived transfer (or a
+        # flood) keeps every frame payload in RAM until the 5-minute idle
+        # timeout and the API/WS serialise the whole history on every tick.
+        # 500 matches the UDP per-flow cap and the API frame window.
+        self.max_frames_per_stream = max_frames_per_stream
+        self.max_out_of_order = max_frames_per_stream
+        self.max_pending_segments = max_frames_per_stream * 2
         self._streams: dict[FiveTuple, TCPStream] = {}
         self._pending: dict[FiveTuple, list[TCPSegment]] = defaultdict(list)
         self._out_of_order: dict[tuple, list[TCPSegment]] = defaultdict(list)
@@ -224,6 +236,10 @@ class TCPReassembler:
             # else: fully contained — drop the duplicate (full retransmissions
             # carry identical bytes and add nothing).
 
+        if len(merged) > self.max_pending_segments:
+            # Deep gaps (or a deliberate hole in a flood) must not grow the
+            # merge buffer without bound.
+            del merged[: len(merged) - self.max_pending_segments]
         self._pending[key] = merged
         self._emit_frames(stream, incoming, is_client)
 
@@ -256,7 +272,12 @@ class TCPReassembler:
 
         if seg_start > last.seq_end:
             # Gap in the sequence — hold until the missing bytes arrive.
-            self._out_of_order[(stream.five_tuple, is_client)].append(segment)
+            # Bounded: a gap that never fills must not accumulate segments
+            # forever; keep the newest ones.
+            buf = self._out_of_order[(stream.five_tuple, is_client)]
+            buf.append(segment)
+            if len(buf) > self.max_out_of_order:
+                del buf[: len(buf) - self.max_out_of_order]
             return
 
         if seg_end <= last.seq_start:
@@ -295,6 +316,19 @@ class TCPReassembler:
             is_client=is_client,
         ))
         stream.bytes_total += len(segment.data)
+        self._trim_frames(stream)
+
+    def _trim_frames(self, stream: TCPStream) -> None:
+        """Keep only the newest frames of a stream (memory bound).
+
+        Frames are trimmed from the head, so each direction stays a
+        contiguous sequence tail; ``bytes_total`` remains the cumulative
+        stream size and ``trimmed`` counts what left the buffer.
+        """
+        overflow = len(stream.frames) - self.max_frames_per_stream
+        if overflow > 0:
+            del stream.frames[:overflow]
+            stream.trimmed += overflow
 
     def _insert_before_direction(self, stream: TCPStream, segment: TCPSegment, is_client: bool):
         frame = TCPFrame(
@@ -308,10 +342,11 @@ class TCPReassembler:
         for idx, f in enumerate(stream.frames):
             if f.is_client == is_client:
                 stream.frames.insert(idx, frame)
-                stream.bytes_total += len(segment.data)
-                return
-        stream.frames.append(frame)
+                break
+        else:
+            stream.frames.append(frame)
         stream.bytes_total += len(segment.data)
+        self._trim_frames(stream)
 
     def _flush_out_of_order(self, stream: TCPStream, is_client: bool):
         key = (stream.five_tuple, is_client)
