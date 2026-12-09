@@ -80,12 +80,10 @@ jobs:
       - name: Run Windows-sensitive backend tests
         env:
           PYTHONPATH: backend
-        run: |
-          python -m pytest backend/tests/test_db_baseline.py \
-                           backend/tests/test_migrations.py \
-                           backend/tests/test_evidence.py \
-                           backend/tests/test_ab_test.py \
-                           -q --tb=short
+        # One physical line: the default Windows shell is PowerShell, where
+        # a trailing backslash is not a continuation and pytest would collect
+        # from the drive root.
+        run: python -m pytest backend/tests/test_db_baseline.py backend/tests/test_migrations.py backend/tests/test_evidence.py backend/tests/test_ab_test.py -q --tb=short
 
   backend-syntax:
     name: Backend Syntax Check
