@@ -1,0 +1,72 @@
+# Network layer — live capture and offline PCAP import
+
+The network layer has two inputs that share one decode pipeline:
+
+- **live capture** — scapy `AsyncSniffer` on an interface (see `core/network/capture.py`);
+- **offline import** — a `.pcap`/`.pcapng` file replayed through the same engine.
+
+Both produce the same `/api/network/packets`, `/frames`, `/streams` and `/quic`
+payloads, so the UI does not need two code paths.
+
+## Offline import (F-08)
+
+### Endpoints
+
+| Method | Path | Body | Result |
+|---|---|---|---|
+| `POST` | `/api/network/import?filename=run.pcap` | raw capture bytes (`application/octet-stream`) | `200` with `packets`, `frames`, `streams`, `udp_flows`, `duration_ms` |
+| `DELETE` | `/api/network/import` | — | drops the import, lists return to idle |
+
+Errors: `409` if a live capture is running (stop it first), `413` above the
+size cap, `422` for empty, truncated, corrupt or unsupported captures.
+
+The `filename` query parameter is a **display label only**. It is sanitised to
+a basename and never used as a filesystem path; the upload goes to a private
+temporary file that is deleted after parsing.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| Upload size | 50 MB |
+| Packets per import | 200,000 |
+| Parse time budget | 30 s |
+| Captured bytes per packet | 262,144 (libpcap `MAXIMUM_SNAPLEN`) |
+| pcapng block size | 16 MB |
+| Link types | Ethernet (`DLT_EN10MB`), bare IP (`DLT_RAW`) |
+
+### Formats
+
+- **Classic PCAP**: microsecond and nanosecond magic, both byte orders.
+- **PCAPNG**: Section Header, Interface Description, Enhanced Packet and Simple
+  Packet blocks, both byte orders, `if_tsresol` honoured. Unknown block types
+  are skipped as the format requires.
+
+Truncated headers/data, invalid magic, unknown interfaces, oversized capture
+lengths and out-of-range timestamps raise `PCAPFormatError` instead of
+allocating attacker-controlled sizes or returning a 500.
+
+### Offline engine semantics
+
+- `NetworkEngine(offline=True)` never starts a sniffer and refuses `start()`.
+- Wall-clock idle eviction is disabled: imported packets keep their original
+  timestamps, so a capture from last year is not dropped on the first sweep.
+- The import engine has its own `StatsCollector`; live counters are untouched.
+- Read endpoints and `/export` serve the import engine only while no live
+  capture is running. Starting a capture clears the import.
+- Imported frames are **not** pushed to the live WebSocket feed.
+
+## Decoded protocols
+
+The offline path reuses the live decoders: DNS, DHCP, ARP, ICMP and QUIC
+(aggregated per DCID). TCP streams are reassembled with out-of-order handling
+and per-stream memory bounds (500 frames). HTTP/TLS are intentionally not
+parsed here — mitmproxy owns those flows and the UI links to the Proxy tab.
+
+## Tests
+
+- `backend/tests/test_network_layer.py` — capture, reassembly, PCAP writers.
+- `backend/tests/test_f08_pcap_import.py` — reader hardening, PCAPNG,
+  import service, API and offline semantics.
+- `frontend/src/components/__tests__/Network.test.tsx` — import button,
+  raw-body upload and offline banner.

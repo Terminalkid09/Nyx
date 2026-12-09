@@ -24,7 +24,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
@@ -78,6 +85,14 @@ _BPF_ALLOWED = re.compile(r"^[A-Za-z0-9 \t()\[\]!<>=&|+\-*/.:_%]*$")
 CAPTURE_DIR = Path("captures")
 MAX_PCAP_NAME_LEN = 128
 _PCAP_NAME_ALLOWED = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*\.pcap$")
+
+# Offline PCAP import: a separate engine so a replayed file never mixes with a
+# live capture. Read endpoints fall back to it when no capture is running.
+_import_engine = None
+_import_meta: Optional[dict] = None
+_import_lock = asyncio.Lock()
+MAX_IMPORT_BYTES = 50 * 1024 * 1024
+MAX_IMPORT_FILENAME_LEN = 128
 
 
 class _LiveFeed:
@@ -164,6 +179,7 @@ async def shutdown_network():
     """Stop the live feed and the engine (called from main.py lifespan)."""
     global _network_engine, _capture_task
     _live_feed.stop()
+    _clear_import()
     engine = _network_engine
     _network_engine = None
     if engine is not None:
@@ -200,6 +216,11 @@ class NetworkStatus(BaseModel):
     arp_detector: Optional[dict] = None
     # Aggregated QUIC connection summaries (one row per DCID, not per datagram).
     quic_connections: int = 0
+    # "live" | "import" | "idle" — the read endpoints serve the import engine
+    # while no capture is running.
+    mode: str = "idle"
+    import_file: Optional[str] = None
+    import_packets: int = 0
 
 
 class CaptureStartRequest(BaseModel):
@@ -292,6 +313,26 @@ def _proxy_link(ft: FiveTuple) -> Optional[dict]:
     return None
 
 
+def _read_engine():
+    """Engine served by read-only endpoints: live capture, else offline import."""
+    return _network_engine or _import_engine
+
+
+def _clear_import() -> None:
+    """Drop the offline import (it owns no sniffer or writer)."""
+    global _import_engine, _import_meta
+    _import_engine = None
+    _import_meta = None
+
+
+def _safe_import_filename(value: str) -> str:
+    """Display-only label for an import; never used as a filesystem path."""
+    name = str(value or "").replace("\\", "/").split("/")[-1].strip()
+    name = "".join(ch for ch in name if ch.isprintable())
+    name = name[:MAX_IMPORT_FILENAME_LEN].strip()
+    return name or "capture.pcap"
+
+
 def _safe_pcap_path(value: str) -> Path:
     """Resolve a user-supplied PCAP filename inside :data:`CAPTURE_DIR`.
 
@@ -328,7 +369,9 @@ def _safe_pcap_path(value: str) -> Path:
 
 @router.get("/status", response_model=NetworkStatus)
 async def get_status():
-    if not _network_engine:
+    engine = _network_engine
+    read_engine = _read_engine()
+    if not read_engine:
         return NetworkStatus(
             running=False,
             interface="",
@@ -340,44 +383,55 @@ async def get_status():
             packets_buffered=0,
             frames_buffered=0,
             interface_changes=0,
+            mode="idle",
         )
-    tcp_count = len(_network_engine.tcp_reassembler.get_all_streams())
-    udp_count = len(_network_engine.udp_tracker.get_all_flows())
-    stats = _stats_collector.get_stats(tcp_count, udp_count)
+
+    tcp_count = len(read_engine.tcp_reassembler.get_all_streams())
+    udp_count = len(read_engine.udp_tracker.get_all_flows())
+    if engine is not None:
+        stats = _stats_collector.get_stats(tcp_count, udp_count)
+    else:
+        # Offline import: keep its own collector so live counters are untouched
+        # and switching back to a capture does not mix the two.
+        stats = read_engine.stats_collector.get_stats(tcp_count, udp_count)
 
     return NetworkStatus(
-        running=True,
-        interface=_network_engine.interface,
-        bpf_filter=_network_engine.bpf_filter,
-        pcap_path=_network_engine.pcap_path,
+        running=engine is not None,
+        interface=engine.interface if engine is not None else "",
+        bpf_filter=engine.bpf_filter if engine is not None else "",
+        pcap_path=engine.pcap_path if engine is not None else None,
         stats=stats.to_dict(),
         tcp_streams=tcp_count,
         udp_flows=udp_count,
-        packets_buffered=len(_network_engine.recent_packets),
-        frames_buffered=len(_network_engine.recent_frames),
-        interface_changes=getattr(_network_engine, "interface_changes", 0),
+        packets_buffered=len(read_engine.recent_packets),
+        frames_buffered=len(read_engine.recent_frames),
+        interface_changes=getattr(engine, "interface_changes", 0) if engine else 0,
         udp_modifier=(
-            _network_engine.udp_modifier.status()
-            if hasattr(_network_engine, "udp_modifier") else None
+            engine.udp_modifier.status()
+            if engine is not None and hasattr(engine, "udp_modifier") else None
         ),
         icmp_detector=(
-            _network_engine.icmp_detector.status()
-            if hasattr(_network_engine, "icmp_detector") else None
+            engine.icmp_detector.status()
+            if engine is not None and hasattr(engine, "icmp_detector") else None
         ),
         arp_detector=(
-            _network_engine.arp_detector.status()
-            if hasattr(_network_engine, "arp_detector") else None
+            engine.arp_detector.status()
+            if engine is not None and hasattr(engine, "arp_detector") else None
         ),
-        quic_connections=len(getattr(_network_engine, "quic_connections", {}) or {}),
+        quic_connections=len(getattr(read_engine, "quic_connections", {}) or {}),
+        mode="live" if engine is not None else "import",
+        import_file=(_import_meta or {}).get("filename"),
+        import_packets=(_import_meta or {}).get("packets", 0),
     )
 
 
 @router.get("/quic")
 async def get_quic_connections():
     """Aggregated QUIC connection summaries — one entry per connection ID."""
-    if not _network_engine:
+    engine = _read_engine()
+    if not engine:
         return []
-    conns = getattr(_network_engine, "quic_connections", None) or {}
+    conns = getattr(engine, "quic_connections", None) or {}
     return sorted(
         conns.values(),
         key=lambda c: c.get("last_seen") or c.get("first_seen") or "",
@@ -399,6 +453,110 @@ async def list_interfaces():
     return await asyncio.to_thread(list_capture_interfaces)
 
 
+@router.post("/import", response_model=dict)
+async def import_pcap(
+    request: Request,
+    filename: str = Query("capture.pcap", max_length=MAX_IMPORT_FILENAME_LEN),
+):
+    """Load a PCAP/PCAPNG file into the offline engine.
+
+    The body is the raw file (no multipart dependency). The upload is streamed
+    to a private temp file with a hard byte cap, parsed in a worker thread and
+    then swapped in; read-only endpoints serve it while no live capture runs.
+    """
+    global _import_engine, _import_meta
+
+    if _network_engine:
+        raise HTTPException(
+            status_code=409,
+            detail="Stop the live capture before importing a PCAP",
+        )
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_IMPORT_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=(
+                        "PCAP too large "
+                        f"(max {MAX_IMPORT_BYTES // (1024 * 1024)} MB)"
+                    ),
+                )
+        except ValueError:
+            pass  # chunked/invalid header: the streaming cap still applies
+
+    safe_name = _safe_import_filename(filename)
+
+    async with _import_lock:
+        if _network_engine:
+            raise HTTPException(
+                status_code=409,
+                detail="A live capture started during the import",
+            )
+
+        fd, tmp_path = tempfile.mkstemp(suffix=".pcap", prefix="nyx-import-")
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > MAX_IMPORT_BYTES:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=(
+                                "PCAP too large "
+                                f"(max {MAX_IMPORT_BYTES // (1024 * 1024)} MB)"
+                            ),
+                        )
+                    fh.write(chunk)
+
+            if size == 0:
+                raise HTTPException(status_code=422, detail="Empty PCAP upload")
+
+            from modules.network.import_service import (
+                PCAPImportError,
+                PCAPImportService,
+                PCAPTooLargeError,
+            )
+
+            service = PCAPImportService(max_file_bytes=MAX_IMPORT_BYTES)
+            try:
+                result = await asyncio.to_thread(
+                    service.import_file, Path(tmp_path), safe_name
+                )
+            except PCAPTooLargeError as e:
+                raise HTTPException(status_code=413, detail=str(e)) from e
+            except PCAPImportError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from e
+
+            _import_engine = result.engine
+            _import_meta = {
+                "filename": result.filename,
+                "packets": result.packets,
+                "frames": result.frames,
+                "streams": result.streams,
+                "udp_flows": result.udp_flows,
+                "duration_ms": result.duration_ms,
+            }
+            return {"status": "imported", **_import_meta}
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+@router.delete("/import", response_model=dict)
+async def clear_import():
+    """Drop the offline import so the lists return to live/idle."""
+    async with _import_lock:
+        _clear_import()
+    return {"status": "cleared"}
+
+
 @router.post("/capture/start", response_model=dict)
 async def start_capture(request: CaptureStartRequest):
     global _network_engine, _capture_task
@@ -406,6 +564,10 @@ async def start_capture(request: CaptureStartRequest):
     async with _capture_lock:
         if _network_engine:
             raise HTTPException(status_code=409, detail="Capture already running")
+
+        # A live capture replaces any offline import.
+        async with _import_lock:
+            _clear_import()
 
         from modules.network.engine import NetworkEngine
 
@@ -560,9 +722,10 @@ async def stop_capture():
 
 @router.get("/packets")
 async def get_packets(limit: int = Query(200, ge=1, le=MAX_PACKET_LIMIT)):
-    if not _network_engine:
+    engine = _read_engine()
+    if not engine:
         return []
-    return _network_engine.get_packet_list(limit=limit)
+    return engine.get_packet_list(limit=limit)
 
 
 @router.get("/packets/{seq}")
@@ -571,9 +734,10 @@ async def get_packet_detail(seq: int):
 
     404 when there is no engine or the seq left the bounded packet buffer.
     """
-    if not _network_engine:
+    engine = _read_engine()
+    if not engine:
         raise HTTPException(status_code=404, detail="No capture running")
-    detail = _network_engine.get_packet_detail(seq)
+    detail = engine.get_packet_detail(seq)
     if detail is None:
         raise HTTPException(status_code=404, detail=f"Packet {seq} not in buffer")
     return detail
@@ -581,18 +745,20 @@ async def get_packet_detail(seq: int):
 
 @router.get("/frames")
 async def get_frames(limit: int = Query(200, ge=1, le=MAX_FRAME_LIMIT)):
-    if not _network_engine:
+    engine = _read_engine()
+    if not engine:
         return []
-    return _network_engine.get_frame_list(limit=limit)
+    return engine.get_frame_list(limit=limit)
 
 
 @router.get("/streams", response_model=list[StreamSummary])
 async def get_streams():
-    if not _network_engine:
+    engine = _read_engine()
+    if not engine:
         return []
 
     summaries = []
-    for stream in _network_engine.tcp_reassembler.get_all_streams():
+    for stream in engine.tcp_reassembler.get_all_streams():
         ft = stream.five_tuple
         summaries.append(StreamSummary(
             stream_id=_stream_id(ft),
@@ -608,7 +774,7 @@ async def get_streams():
             link=_proxy_link(ft),
         ))
 
-    for flow in _network_engine.udp_tracker.get_all_flows():
+    for flow in engine.udp_tracker.get_all_flows():
         ft = flow.five_tuple
         summaries.append(StreamSummary(
             stream_id=_stream_id(ft),
@@ -629,7 +795,8 @@ async def get_stream_frames(
     stream_id: str,
     limit: int = Query(100, ge=1, le=MAX_STREAM_FRAME_LIMIT),
 ):
-    if not _network_engine:
+    engine = _read_engine()
+    if not engine:
         return []
 
     parts = stream_id.split("-")
@@ -657,9 +824,9 @@ async def get_stream_frames(
         protocol=protocol
     )
 
-    stream = _network_engine.tcp_reassembler.get_stream(five_tuple)
+    stream = engine.tcp_reassembler.get_stream(five_tuple)
     if not stream:
-        flow = _network_engine.udp_tracker.get_flow(five_tuple)
+        flow = engine.udp_tracker.get_flow(five_tuple)
         if not flow:
             return []
         frames = []
@@ -691,7 +858,8 @@ async def get_stream_frames(
 @router.get("/export")
 async def export_pcap():
     """Download the buffered packets as a .pcap file."""
-    if not _network_engine or not _network_engine.recent_raw_packets:
+    engine = _read_engine()
+    if not engine or not engine.recent_raw_packets:
         raise HTTPException(status_code=404, detail="Nothing to export — start a capture first")
 
     fd, path = tempfile.mkstemp(suffix=".pcap", prefix="nyx-network-")
@@ -700,7 +868,7 @@ async def export_pcap():
     writer = PCAPWriter(path)
     try:
         writer.open()
-        for pkt in _network_engine.recent_raw_packets:
+        for pkt in engine.recent_raw_packets:
             writer.write_packet(pkt)
     finally:
         # Never leak the temp file/fd if a packet write fails mid-export.
