@@ -18,13 +18,14 @@ captures those flows, so the UI links to them instead.
 import asyncio
 import logging
 import os
+import re
 import tempfile
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from starlette.background import BackgroundTask
 
 from core.network.pcap import PCAPWriter
@@ -51,6 +52,21 @@ _capture_lock = asyncio.Lock()
 
 _TLS_PORTS = (443, 8443, 9443, 993, 995, 5223, 8883)
 _HTTP_PORTS = (80, 8080, 8000, 8888)
+
+# Response windows must match NetworkEngine's default bounded buffers
+# (max_packets=1000, max_frames=500). Without an explicit ceiling a "limit"
+# of 0 or a negative number broadens the slice instead of narrowing it:
+# items[-0:] and items[-(-1):] both return (almost) the whole buffer.
+MAX_PACKET_LIMIT = 1000
+MAX_FRAME_LIMIT = 500
+MAX_STREAM_FRAME_LIMIT = 1000
+
+# BPF filters are compiled by libpcap/Npcap, a C parser. Keep that attack
+# surface small: 512 chars is ~20x the default filter, and the allowlist
+# rejects control characters/NUL (a NUL silently truncates the C string),
+# quotes, backslashes and shell punctuation that the BPF grammar never needs.
+MAX_BPF_FILTER_LEN = 512
+_BPF_ALLOWED = re.compile(r"^[A-Za-z0-9 \t()\[\]!<>=&|+\-*/.:_%]*$")
 
 
 class _LiveFeed:
@@ -183,6 +199,23 @@ class CaptureStartRequest(BaseModel):
     snaplen: int = 65535
     promisc: bool = True
     pcap_path: Optional[str] = None
+
+    @field_validator("bpf_filter")
+    @classmethod
+    def _validate_bpf_filter(cls, value: str) -> str:
+        # Check the raw string first: stripping a multi-megabyte run of spaces
+        # must not turn an oversized payload into an accepted filter.
+        if len(value) > MAX_BPF_FILTER_LEN:
+            raise ValueError(
+                f"BPF filter too long (max {MAX_BPF_FILTER_LEN} characters)"
+            )
+        value = value.strip()
+        if not _BPF_ALLOWED.fullmatch(value):
+            raise ValueError(
+                "BPF filter contains unsupported characters (allowed: "
+                "letters, digits, spaces and ()[]!<>=&|+-*/.:_%)"
+            )
+        return value
 
 
 class CaptureStopResponse(BaseModel):
@@ -354,7 +387,16 @@ async def start_capture(request: CaptureStartRequest):
                 await engine.stop()
             except Exception:
                 pass
-            raise HTTPException(status_code=500, detail=f"Capture start failed: {e}")
+            # Keep the raw exception (libpcap messages can include paths and
+            # interface details) in the local log, not in the HTTP response.
+            logger.warning(
+                "Capture start failed on %r (BPF %r): %s",
+                request.interface, request.bpf_filter, e,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Capture start failed — check the interface and BPF filter",
+            ) from e
 
         _capture_task = asyncio.create_task(engine.run_async())
 
@@ -451,7 +493,7 @@ async def stop_capture():
 
 
 @router.get("/packets")
-async def get_packets(limit: int = 200):
+async def get_packets(limit: int = Query(200, ge=1, le=MAX_PACKET_LIMIT)):
     if not _network_engine:
         return []
     return _network_engine.get_packet_list(limit=limit)
@@ -472,7 +514,7 @@ async def get_packet_detail(seq: int):
 
 
 @router.get("/frames")
-async def get_frames(limit: int = 200):
+async def get_frames(limit: int = Query(200, ge=1, le=MAX_FRAME_LIMIT)):
     if not _network_engine:
         return []
     return _network_engine.get_frame_list(limit=limit)
@@ -517,7 +559,10 @@ async def get_streams():
 
 
 @router.get("/streams/{stream_id}/frames", response_model=list[FrameSummary])
-async def get_stream_frames(stream_id: str, limit: int = 100):
+async def get_stream_frames(
+    stream_id: str,
+    limit: int = Query(100, ge=1, le=MAX_STREAM_FRAME_LIMIT),
+):
     if not _network_engine:
         return []
 
