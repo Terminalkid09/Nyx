@@ -130,7 +130,8 @@ app with `API_REQUIRE_SESSION_TOKEN=1` and random API/proxy ports, and asserts
 - version and executor capabilities;
 - the per-window child token (the boot token stays in the main process);
 - signed RoE creation, scope/exclusion rejection and live deactivation;
-- all 40 sidebar routes render without the error boundary;
+- all 41 routes in the smoke map render without the error boundary (37
+  sidebar entries plus the Workbench tools);
 - docked browser traffic is proxied and tagged `source=browser`;
 - WebSocket text/binary capture and frame pause/edit/forward;
 - Repeater round trip;
@@ -151,9 +152,10 @@ local and deterministic.
 
 The tours are not only local scripts:
 
-- **Every push/PR:** `.github/workflows/ci.yml` job `desktop-e2e` runs the real
-  21-check E2E suite and the quick tour on `windows-latest`, then uploads the
-  screenshots and the raw `nyx-quick.webm` as the `nyx-e2e-windows` artifact.
+- **Every push/PR:** `.github/workflows/ci.yml` runs the real 21-check E2E
+  suite in `desktop-e2e` and the quick tour in `desktop-tour` on
+  `windows-latest`, as two isolated jobs. Each uploads its own screenshots;
+  the tour does not record video on the hosted runner.
 - **Every `v*` tag:** `.github/workflows/release.yml` job `demo-real` records
   both the quick and full tours from the real app and attaches the published
   MP4 files, the raw WebM recordings and screenshots to the GitHub release.

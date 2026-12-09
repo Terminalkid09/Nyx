@@ -101,6 +101,7 @@ const routeSmoke = [
   ['/recommendations', 'Recommendations'],
   ['/projects', 'Projects'],
   ['/organizer', 'Organizer'],
+  ['/reporter', 'Reporter'],
   ['/sitemap', 'Site Map'],
   ['/network', 'Network'],
   ['/mitm', 'MITM'],

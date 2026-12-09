@@ -8,7 +8,7 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
-- The sidebar now filters all 41 features by name, keeps the matching groups expanded, shows a match count and has an explicit empty state. Reports is now a navigation entry, grouped with Triage, Compliance and Metrics under **Reporting**.
+- The sidebar now filters all 37 entries by name, keeps the matching groups expanded, shows a match count and has an explicit empty state. Reports is now a navigation entry, grouped with Triage, Compliance and Metrics under **Reporting**.
 - Release installers now ship a per-OS `SHA256SUMS-<OS>.txt` manifest, and `npm run packaging:check` verifies the installer, MSI/DMG/AppImage, update metadata and unpacked backend/frontend resources before upload.
 
 ### Changed
