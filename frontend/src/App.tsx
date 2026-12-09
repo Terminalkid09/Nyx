@@ -61,6 +61,7 @@ const CustomChecks = lazyNamed(() => import('./components/Scanner/CustomChecks')
 const Compliance = lazyNamed(() => import('./components/Compliance/Compliance'), 'Compliance')
 const Metrics = lazyNamed(() => import('./components/Metrics/Metrics'), 'Metrics')
 const Network = lazyNamed(() => import('./components/Network/Network'), 'Network')
+const ImportPage = lazyNamed(() => import('./components/Import/Import'), 'ImportPage')
 
 function RouteFallback() {
   return (
@@ -172,6 +173,7 @@ export default function App() {
                 <Route path="/compliance" element={<RouteErrorBoundary><Compliance /></RouteErrorBoundary>} />
                 <Route path="/metrics" element={<RouteErrorBoundary><Metrics /></RouteErrorBoundary>} />
                 <Route path="/network" element={<RouteErrorBoundary><Network /></RouteErrorBoundary>} />
+                <Route path="/import" element={<RouteErrorBoundary><ImportPage /></RouteErrorBoundary>} />
                 </Routes>
               </Suspense>
             </main>
