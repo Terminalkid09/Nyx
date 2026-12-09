@@ -4,6 +4,7 @@ import { apiClient } from '../../api/client'
 import { useProxyStore } from '../../store/useProxyStore'
 import { useSessionStore } from '../../store/useSessionStore'
 import { ProxyRequestPicker } from '../ProxyRequestPicker/ProxyRequestPicker'
+import { AuthzABResult } from '../../types'
 
 const CHECKS = [
   { id: 'sqli', label: 'SQL Injection', severity: 'high' },
@@ -38,6 +39,10 @@ export function ActiveScanner() {
   const [results, setResults] = useState<any[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [identityBId, setIdentityBId] = useState('')
+  const [abResult, setAbResult] = useState<AuthzABResult | null>(null)
+  const [abLoading, setAbLoading] = useState(false)
+  const [abError, setAbError] = useState('')
 
   useEffect(() => {
     if (customUrl && !selectedReqId) {
@@ -64,6 +69,26 @@ export function ActiveScanner() {
       return [...u.searchParams.keys()]
     } catch {
       return []
+    }
+  }
+
+  const runABTest = async () => {
+    if (!selectedReqId || !identityBId) return
+    setAbLoading(true)
+    setAbError('')
+    setAbResult(null)
+    try {
+      const { data } = await apiClient.post('/api/authz/ab-test', {
+        request_id_a: selectedReqId,
+        request_id_b: identityBId,
+        session_id: activeSessionId,
+        record_finding: true,
+      })
+      setAbResult(data)
+    } catch (err: any) {
+      setAbError(err.response?.data?.detail || err.message)
+    } finally {
+      setAbLoading(false)
     }
   }
 
@@ -185,12 +210,59 @@ export function ActiveScanner() {
             </div>
           </div>
         ) : (
-          <div>
-            <label className="text-xs text-gray-500 block mb-1">Select Request</label>
-            <ProxyRequestPicker
-              value={selectedReqId}
-              onChange={(req) => req && setSelectedReqId(req.id)}
-            />
+          <div className="space-y-3">
+            <div>
+              <label className="text-xs text-gray-500 block mb-1">Select Request (identity A)</label>
+              <ProxyRequestPicker
+                value={selectedReqId}
+                onChange={(req) => req && setSelectedReqId(req.id)}
+              />
+            </div>
+            <div>
+              <label className="text-xs text-gray-500 block mb-1">Identity B request</label>
+              <ProxyRequestPicker
+                value={identityBId}
+                onChange={(req) => setIdentityBId(req?.id || '')}
+                placeholder="Select the second user's request..."
+              />
+              <p className="text-[10px] text-gray-600 mt-1">
+                Replays A with A's and B's auth headers. Only the two captured requests are used.
+              </p>
+              <button
+                className="mt-2 bg-gray-800 hover:bg-gray-700 border border-gray-700 px-3 py-1 rounded text-xs font-medium disabled:opacity-50"
+                onClick={runABTest}
+                disabled={abLoading || !selectedReqId || !identityBId}
+              >
+                {abLoading ? 'Testing...' : 'Run A/B authorization test'}
+              </button>
+              {abError && <div className="text-red-400 text-xs mt-1">{abError}</div>}
+              {abResult && (
+                <div
+                  className={`mt-2 border rounded p-2 text-xs ${
+                    abResult.suspected
+                      ? 'border-red-700/50 bg-red-900/10'
+                      : 'border-gray-800 bg-gray-900'
+                  }`}
+                >
+                  <div className={abResult.suspected ? 'font-bold text-red-400' : 'font-bold text-green-400'}>
+                    {abResult.suspected ? 'Possible IDOR / tenant isolation issue' : 'No IDOR signal'}
+                  </div>
+                  <div className="text-gray-400 mt-1">
+                    A {abResult.a.status} ({abResult.a.length} B) · B {abResult.b.status} ({abResult.b.length} B)
+                    {' · '}{Math.round(abResult.similarity * 100)}% similar
+                  </div>
+                  <div className="text-gray-500 mt-1">{abResult.reason}</div>
+                  {abResult.diff && (
+                    <pre className="mt-2 text-[11px] text-gray-500 bg-black/40 p-2 rounded overflow-x-auto max-h-40">
+                      {abResult.diff}
+                    </pre>
+                  )}
+                  {abResult.finding_recorded && (
+                    <div className="text-purple-300 mt-1">Finding recorded.</div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 

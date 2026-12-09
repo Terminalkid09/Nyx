@@ -73,6 +73,18 @@ export interface FindingEvidence {
   repeater: { method: string; url: string; headers: Record<string, string>; body: string | null } | null
 }
 
+export interface AuthzABResult {
+  url: string
+  method: string
+  a: { status: number; length: number; content_type: string | null }
+  b: { status: number; length: number; content_type: string | null }
+  similarity: number
+  suspected: boolean
+  reason: string
+  diff: string
+  finding_recorded: boolean
+}
+
 export interface NyxSession {
   id: string
   name: string
