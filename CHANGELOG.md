@@ -8,8 +8,9 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
-- Tour route changes use in-app SPA navigation where the route has no query string; query-bearing workbench tool routes still perform a real navigation so their selected tool state is restored.
-- Tour holds are short (500 ms), removing long dead pauses from the quick and full recordings.
+- Tour route changes are in-app SPA transitions, including Workbench `?tool=` switches; the recordings no longer flash through a blank reload between segments.
+- Tour holds are 2–3 seconds, with longer waits only while a real operation is still running.
+- Demo recordings are published as H.264 MP4 with a small animated GIF preview, so GitHub and mobile browsers play them instead of downloading an unplayable WebM.
 - Browser-originated proxy traffic is now stored as `source=browser` instead of `source=proxy`. The shell injects a per-boot token into the browser partition, the logger validates it and strips it before storage, so the Browser filter is reliable without trusting a spoofable client header.
 - Pause capture now stops the manual proxy logger but leaves transparent MITM capture running; resuming a browser tab no longer re-enables capture on every navigation.
 - Match & Replace response scopes now rewrite the response body/headers instead of falling through to the request branch.
@@ -40,6 +41,7 @@ All notable, user-visible changes to Nyx. Format follows
 - Browser tabs and Workbench tool state survive switching tools; the other workbench panels stay mounted.
 - The browser demo captures a WebM of the real Electron flow and saves it under `docs/assets/demo/`.
 - The proxy logger now records local targets on ports other than the proxy listener and no longer drops the proxy's own listener.
+- The local Acme demo target now serves its stylesheet correctly, so the recorded browser pages are styled instead of falling back to browser defaults.
 
 ### Added
 

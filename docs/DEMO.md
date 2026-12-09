@@ -6,7 +6,7 @@ mocked screen: the target, the proxy, the findings and the rewrites are live.
 
 All commands run from `desktop/`.
 
-## Quick tour — about one minute
+## Quick tour — about 50 seconds
 
 ```bash
 cd desktop
@@ -17,13 +17,15 @@ This opens Nyx, captures real traffic from the local Acme target, sends a
 request from Repeater, shows testfire.net when it is reachable, runs the active
 scanner, and closes on the evidence. It writes:
 
-- video: `docs/assets/demo/nyx-quick.webm`
+- raw recording: `docs/assets/demo/nyx-quick.webm` (generated, not versioned)
+- published video: `docs/assets/demo/nyx-quick.mp4` (H.264, 36 seconds)
+- inline preview: `docs/assets/demo/nyx-quick.gif`
 - screenshots: `docs/assets/demo/tour/*.png`
 
 The quick cut is meant for a README or a first look. Use the full tour when you
 need to show the actual workflow.
 
-## Full tour — about six to seven minutes
+## Full tour — about three minutes
 
 ```bash
 cd desktop
@@ -58,12 +60,34 @@ The full tour walks through, in order:
 
 The output is:
 
-- video: `docs/assets/demo/nyx-tour.webm`
+- raw recording: `docs/assets/demo/nyx-tour.webm` (generated, not versioned)
+- published video: `docs/assets/demo/nyx-tour.mp4` (H.264, 2 minutes 24 seconds)
 - screenshots: `docs/assets/demo/tour/` (`00-dashboard.png` through
   `11-roe.png`, including `04b-intruder-results.png`,
   `08b-websocket-edited.png` and `08c-websocket-edited-evidence.png`)
 
-Route changes are in-app transitions where the route has no query string; query-bearing workbench tool routes still perform a real navigation so their selected tool state is restored. Hold durations are tuned per segment; the quick cut is about one minute and the full cut about six to eight minutes. Each screenshot is taken while the relevant panel is in a useful state. It is a recording, not a replacement for the test suite.
+All route changes are in-app SPA transitions, including Workbench `?tool=` switches, so the recording does not flash through a blank reload between segments. Hold durations are 2–3 seconds, and a segment waits for the real operation to finish when one is still running. Each screenshot is taken while the relevant panel is in a useful state. It is a recording, not a replacement for the test suite.
+
+## Publishing the video for GitHub
+
+GitHub renders a committed video as a download link, and mobile browsers are
+unreliable with VP9 WebM. The versioned demos are therefore H.264 MP4, with a
+small GIF preview that renders inline. After recording a new tour:
+
+```bash
+ffmpeg -i docs/assets/demo/nyx-quick.webm \
+  -c:v libx264 -preset slow -crf 28 -pix_fmt yuv420p \
+  -movflags +faststart -an docs/assets/demo/nyx-quick.mp4
+ffmpeg -i docs/assets/demo/nyx-tour.webm \
+  -c:v libx264 -preset slow -crf 30 -pix_fmt yuv420p \
+  -movflags +faststart -an docs/assets/demo/nyx-tour.mp4
+```
+
+Both MP4 files stay under 1.2 MB, below GitHub's 10 MB attachment limit. The raw
+`.webm` files stay local and are uploaded as CI artifacts; they are not
+committed. `docs/assets/demo/nyx-quick.gif` is regenerated from the quick cut
+when the opening screens change.
+
 
 ## Screenshot gallery
 
@@ -129,15 +153,15 @@ The tours are not only local scripts:
 
 - **Every push/PR:** `.github/workflows/ci.yml` job `desktop-e2e` runs the real
   21-check E2E suite and the quick tour on `windows-latest`, then uploads the
-  screenshots and `nyx-quick.webm` as the `nyx-e2e-windows` artifact.
+  screenshots and the raw `nyx-quick.webm` as the `nyx-e2e-windows` artifact.
 - **Every `v*` tag:** `.github/workflows/release.yml` job `demo-real` records
-  both the quick and full tours from the real app and attaches the videos and
-  screenshots to the GitHub release. The older mocked `demo` job remains as a
-  fast, deterministic fallback.
+  both the quick and full tours from the real app and attaches the published
+  MP4 files, the raw WebM recordings and screenshots to the GitHub release.
+  The older mocked `demo` job remains as a fast, deterministic fallback.
 
-The files committed under `docs/assets/demo/` are snapshots of a local run used
-by Markdown previews and the README. CI artifacts are the current evidence for
-a given commit; they are not auto-committed back to the branch.
+The files committed under `docs/assets/demo/` are the H.264 MP4/GIF snapshots
+used by Markdown previews and the README. CI artifacts are the current evidence
+for a given commit; they are not auto-committed back to the branch.
 
 ## Other demos
 

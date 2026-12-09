@@ -33,3 +33,5 @@ Allowed types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`,
 ## Questions
 
 Open an issue if you are unsure whether a change belongs in the project.
+Follow [ISSUE.md](ISSUE.md) for the title, reproduction steps and acceptance
+criteria.

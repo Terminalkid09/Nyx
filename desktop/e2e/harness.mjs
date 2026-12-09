@@ -109,6 +109,10 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     NYX_PROXY_PORT: String(proxyPort),
     API_REQUIRE_SESSION_TOKEN: '1',
     NYX_E2E: '1',
+    // Keep each E2E/demo launch on its own Electron userData. Without this,
+    // consecutive runs share the installed app's data directory and the
+    // single-instance lock: the second run can quit before opening a window.
+    NYX_E2E_USER_DATA: userData,
     INTERCEPTOR_PAUSE_TTL_SECONDS: '60',
   }
   const app = await electron.launch({
@@ -119,21 +123,35 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     recordVideo: recordVideo ? { dir: videoDir || path.join(userData, 'video'), size: { width, height } } : undefined,
   })
   let page = null
-  await waitFor(() => {
-    for (const candidate of app.windows()) {
-      if (candidate.url().startsWith('http://127.0.0.1:')) {
-        page = candidate
-        return true
+  try {
+    await waitFor(() => {
+      for (const candidate of app.windows()) {
+        if (candidate.url().startsWith('http://127.0.0.1:')) {
+          page = candidate
+          return true
+        }
       }
-    }
-    return false
-  }, 120_000, 400, 'Nyx main window')
-  await page.getByText('Dashboard', { exact: true }).first().waitFor({ timeout: 120_000 })
-  const skip = page.getByText('Skip Tour')
-  if (await skip.isVisible().catch(() => false)) await skip.click()
+      return false
+    }, 120_000, 400, 'Nyx main window')
+    await page.getByText('Dashboard', { exact: true }).first().waitFor({ timeout: 120_000 })
+    const skip = page.getByText('Skip Tour')
+    if (await skip.isVisible().catch(() => false)) await skip.click()
+  } catch (error) {
+    // Do not leave a half-started Electron process behind: it keeps the
+    // single-instance lock and makes the next run fail too.
+    await app.close().catch(() => {})
+    throw error
+  }
   const base = new URL(page.url()).origin
   const token = (await fs.readFile(path.join(userData, 'data', 'session.token'), 'utf8')).trim()
   const version = await app.evaluate(({ app: electronApp }) => electronApp.getVersion())
+
+  // Desktop may move the proxy to the next free port when the requested one
+  // is taken. Trust the backend's reported port instead of the requested value.
+  const proxySettings = await fetch(`${base}/api/settings/proxy`, {
+    headers: { 'X-Nyx-Token': token },
+  }).then((response) => response.ok ? response.json() : null).catch(() => null)
+  const effectiveProxyPort = Number(proxySettings?.port) || proxyPort
 
   const api = async (method, route, body, { timeout = 60_000 } = {}) => {
     const response = await fetch(`${base}${route}`, {
@@ -169,7 +187,7 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     return video
   }
 
-  return { app, page, base, token, version, apiPort, proxyPort, userData, api, close }
+  return { app, page, base, token, version, apiPort, proxyPort: effectiveProxyPort, userData, api, close }
 }
 
 export async function configureEngagement(api, target) {
@@ -196,18 +214,22 @@ export async function configureEngagement(api, target) {
 
 export async function gotoRoute(app, route) {
   const { page, base } = app
-  if (route.includes('?')) {
-    // Query-bearing routes need a real navigation so the selected tool and
-    // its state are restored from the URL.
-    await page.goto(`${base}${route}`, { waitUntil: 'domcontentloaded' })
-  } else {
-    // Simple routes are SPA navigations: push the new history entry and let
-    // React Router react without a full page reload.
-    await page.evaluate((route) => {
-      window.history.pushState({}, '', route)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    }, route)
-  }
+  const target = new URL(route, base)
+  // Every route is an in-app navigation. Workbench reads `?tool=` from
+  // useSearchParams, so a query change does not need a full page reload; a
+  // reload made the tour flash through a blank frame between segments.
+  await page.evaluate(({ pathname, search }) => {
+    window.history.pushState({}, '', `${pathname}${search}`)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, { pathname: target.pathname, search: target.search })
+  await page.waitForFunction(
+    ({ pathname, search }) => window.location.pathname === pathname && window.location.search === search,
+    { pathname: target.pathname, search: target.search },
+    { timeout: 10_000 },
+  )
+  // Give React one paint to apply the new route before the caller waits for
+  // page-specific content.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await page.locator('body').waitFor({ timeout: 30_000 })
   return page
 }

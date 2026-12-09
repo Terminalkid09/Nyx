@@ -58,7 +58,7 @@ function HeaderTable({ headers }: { headers: Record<string, string> | null | und
   )
 }
 
-export function HistoryPanel() {
+export function HistoryPanel({ active = true }: { active?: boolean }) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const initialSearch = searchParams.get('search') || ''
@@ -128,9 +128,12 @@ export function HistoryPanel() {
     }
   }, [committedSearch, method, page, perPage, sessionId, source, status])
 
+  // Workbench keeps this panel mounted while another tool is visible. Reload
+  // when it becomes active again so traffic captured by the browser/Repeater
+  // in the meantime appears without a full page reload.
   useEffect(() => {
-    load()
-  }, [load])
+    if (active) load()
+  }, [active, load])
 
   const selected = useMemo(
     () => records.find((record) => record.id === selectedId) || null,
@@ -271,6 +274,12 @@ export function HistoryPanel() {
             <span className="w-14 text-right">Time</span>
           </div>
           <div ref={listRef} className="flex-1 overflow-auto">
+            {records.length === 0 && loading && (
+              <div className="flex items-center justify-center h-full text-gray-500 text-xs gap-2 p-4">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Loading traffic…
+              </div>
+            )}
             {records.length === 0 && !loading && (
               <div className="flex flex-col items-center justify-center h-full text-gray-500 text-xs gap-1 p-4">
                 <span>No traffic records yet.</span>

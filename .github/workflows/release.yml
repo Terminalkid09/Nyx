@@ -271,6 +271,8 @@ jobs:
         with:
           name: nyx-real-tour
           path: |
+            docs/assets/demo/nyx-quick.mp4
+            docs/assets/demo/nyx-tour.mp4
             docs/assets/demo/nyx-quick.webm
             docs/assets/demo/nyx-tour.webm
             docs/assets/demo/tour/**
@@ -280,6 +282,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            docs/assets/demo/nyx-quick.mp4
+            docs/assets/demo/nyx-tour.mp4
             docs/assets/demo/nyx-quick.webm
             docs/assets/demo/nyx-tour.webm
             docs/assets/demo/tour/*.png

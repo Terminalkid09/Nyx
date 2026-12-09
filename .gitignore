@@ -175,3 +175,8 @@ session-*.md
 
 # Crawler runtime checkpoints (tests and local crawls)
 backend/crawl-checkpoints/
+
+# Raw Playwright recordings for the two README tours; the published
+# H.264 MP4/GIF are committed.
+docs/assets/demo/nyx-quick.webm
+docs/assets/demo/nyx-tour.webm

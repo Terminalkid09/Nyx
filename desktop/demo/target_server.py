@@ -41,16 +41,16 @@ USERS = {
 HOME = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Acme Store</title>
 <style>
-body{{font-family:system-ui,Segoe UI,sans-serif;margin:0;background:#f6f7fb;color:#172033}}
-header{{background:#111827;color:#fff;padding:18px 32px;display:flex;gap:24px;align-items:center}}
-header a{{color:#c7d2fe;text-decoration:none;font-weight:600}} header b{{color:#a78bfa}}
-main{{max-width:980px;margin:32px auto;padding:0 24px}}
-.card{{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 4px 16px #1118270d}}
-input,button{{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid #cbd5e1}}
-button{{background:#6d28d9;color:#fff;border:0;cursor:pointer}}
-.grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}}
-.tag{{display:inline-block;background:#ede9fe;color:#5b21b6;padding:3px 8px;border-radius:999px;font-size:12px}}
-pre{{background:#0f172a;color:#d1fae5;padding:14px;border-radius:10px;overflow:auto}}
+body{font-family:system-ui,Segoe UI,sans-serif;margin:0;background:#f6f7fb;color:#172033}
+header{background:#111827;color:#fff;padding:18px 32px;display:flex;gap:24px;align-items:center}
+header a{color:#c7d2fe;text-decoration:none;font-weight:600} header b{color:#a78bfa}
+main{max-width:980px;margin:32px auto;padding:0 24px}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin:16px 0;box-shadow:0 4px 16px #1118270d}
+input,button{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid #cbd5e1}
+button{background:#6d28d9;color:#fff;border:0;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.tag{display:inline-block;background:#ede9fe;color:#5b21b6;padding:3px 8px;border-radius:999px;font-size:12px}
+pre{background:#0f172a;color:#d1fae5;padding:14px;border-radius:10px;overflow:auto}
 </style></head><body>
 <header><b>ACME</b><a href="/">Home</a><a href="/search?q=shoes">Search</a><a href="/product?id=1">Product</a><a href="/login">Login</a><a href="/admin">Admin</a><a href="/ws">WebSocket Lab</a></header>
 <main>

@@ -83,7 +83,7 @@ export function Workbench() {
       <div className="flex-1 min-h-0">
         {mountedTools.has('history') && (
           <div className={tool === 'history' ? 'h-full' : 'hidden'} aria-hidden={tool !== 'history'}>
-            <HistoryPanel />
+            <HistoryPanel active={tool === 'history'} />
           </div>
         )}
         {mountedTools.has('traffic') && (

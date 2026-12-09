@@ -8,6 +8,14 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 
+// E2E and demo launches get a private Electron profile. They must not share
+// the installed app's userData, database or single-instance lock: a previous
+// run that is still shutting down would otherwise make the next one quit
+// before it opens a window.
+if (process.env.NYX_E2E_USER_DATA) {
+  app.setPath('userData', process.env.NYX_E2E_USER_DATA);
+}
+
 // Per-boot provenance secret for the integrated browser partition. The backend
 // validates it, tags the record source=browser and strips the header before
 // forwarding, so a page cannot spoof its own source.

@@ -64,8 +64,8 @@ Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=12
 cd backend && python -m pytest -q && python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
 cd desktop && npm ci && node e2e/run.mjs   # real Electron + backend + proxy + local target
-cd desktop && npm run demo:quick           # ~1 minute real tour (WebM + screenshots)
-cd desktop && npm run demo:tour            # ~6–7 minute full tour
+cd desktop && npm run demo:quick           # ~1 minute: raw WebM + screenshots
+cd desktop && npm run demo:tour            # ~3-minute full tour
 ```
 
 CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
@@ -76,9 +76,11 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 
 ![Workbench history](docs/assets/demo/tour/01-history.png)
 
-[▶ Quick tour (~1 min)](docs/assets/demo/nyx-quick.webm) · [▶ Full tour (~6–7 min)](docs/assets/demo/nyx-tour.webm) · [all tour screenshots](docs/DEMO.md#screenshot-gallery) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
+[![Animated preview of the Nyx quick tour](docs/assets/demo/nyx-quick.gif)](docs/assets/demo/nyx-quick.mp4)
 
-Both tours run the real Electron shell, backend and proxy. The quick cut shows capture, Repeater and testfire.net; the full tour adds Intruder, HTTP/WebSocket interception, Match & Replace, SQLi/XSS, Triage, Verifier, Auto Exploit, A/B, Import API, MITM, Network and RoE. The older deterministic/browser-only demos and the installed CDP smoke remain in [docs/DEMO.md](docs/DEMO.md).
+[▶ Quick tour — 36s MP4](docs/assets/demo/nyx-quick.mp4) · [▶ Full tour — 2m24 MP4](docs/assets/demo/nyx-tour.mp4) · [all tour screenshots](docs/DEMO.md#screenshot-gallery) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
+
+Both tours run the real Electron shell, backend and proxy. The quick cut shows capture, Repeater and testfire.net; the full tour adds Intruder, HTTP/WebSocket interception, Match & Replace, SQLi/XSS, Triage, Verifier, Auto Exploit, A/B, Import API, MITM, Network and RoE. The videos are H.264 MP4 so browsers and mobile devices can play them; GitHub shows the animated GIF inline, and the MP4 links open the full recording. The older deterministic/browser-only demos and the installed CDP smoke remain in [docs/DEMO.md](docs/DEMO.md).
 
 ---
 
