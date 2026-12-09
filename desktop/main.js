@@ -488,12 +488,14 @@ function createMainWindow() {
 
   trackWindowState(mainWindow);
 
+  console.log(`[nyx] main window loading http://127.0.0.1:${apiPort}`);
   mainWindow.loadURL(`http://127.0.0.1:${apiPort}`);
 
   // A failed load used to leave the window on a black page with no hint. Show
   // the real reason (backend moved port, backend died, proxy error) instead.
   mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
     if (code === -3) return; // ERR_ABORTED: a normal navigation cancel
+    console.error('[nyx] main window failed to load:', code, desc, url);
     if (loadingWindow) { loadingWindow.close(); loadingWindow = null; }
     dialog.showErrorBox(
       'Nyx UI failed to load',
@@ -860,13 +862,16 @@ function downloadCA() {
 }
 
 app.whenReady().then(async () => {
+  console.log('[nyx] startup: app ready');
   killOrphanBackends();
   await choosePorts();
+  console.log(`[nyx] startup: ports api=${apiPort} proxy=${proxyPort}`);
   showLoading();
   startBackend();
 
   try {
     await pollHealth();
+    console.log('[nyx] startup: backend healthy');
   } catch {
     if (loadingWindow) { loadingWindow.close(); loadingWindow = null; }
     dialog.showErrorBox(
@@ -886,12 +891,16 @@ app.whenReady().then(async () => {
 
   // Configure the browser partition before the Workbench <webview> or the
   // standalone browser window can attach to it.
+  console.log('[nyx] startup: configuring browser session');
   const browserSession = session.fromPartition(BROWSER_PARTITION);
   configureBrowserSession(browserSession);
   browserProxyState = await readProxyState();
+  console.log('[nyx] startup: proxy state', browserProxyState);
   await applyBrowserProxy(browserSession, browserProxyState);
+  console.log('[nyx] startup: browser proxy applied');
 
   createMainWindow();
+  console.log('[nyx] startup: main window created');
 
 ipcMain.on('launch-browser', launchBrowser);
 ipcMain.on('download-ca', downloadCA);
