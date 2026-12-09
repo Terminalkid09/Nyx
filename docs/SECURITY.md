@@ -14,8 +14,9 @@ See [threat-model.md](threat-model.md) and `SECURITY.md` for vulnerability repor
 - **Frontend production**: `npm audit --omit=dev` → 0 at test time. `axios`, `follow-redirects`, `react-router`, `react-router-dom` patched; **React Router v7**.
 - **Desktop production**: `npm audit --omit=dev` → 0; `js-yaml`, `electron-updater` patched.
 - **Dev-only**: `vitest`, `tinypool`, `esbuild`, `vite-node` may remain in `npm audit` full; not production runtime; fixing requires breaking `vitest@5`. **Dev-only ≠ ignorable in CI**, just not shipped to users.
-- **Backend**: `pip-audit` known vulnerabilities triaged; see Tornado below.
-- **0 known vulnerabilities ≠ no vulnerabilities.** No absolute security claim.
+- **Backend**: `pip-audit` at the production-readiness pass: 120 dependencies, 0 known vulnerabilities; full suite 1468 passed, 1 skipped. See Tornado below.
+- **Frontend/desktop production**: `npm audit --omit=dev` at the same pass: 0 in both trees.
+- **0 known vulnerabilities ≠ no vulnerabilities.** No absolute security claim; no external penetration test has been performed.
 
 ## Tornado CVEs
 

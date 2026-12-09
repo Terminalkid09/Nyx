@@ -31,15 +31,21 @@
 
 Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43 · FastAPI + mitmproxy · SQLite/PostgreSQL · Go collaborator.
 
+> **Production-readiness status.** The 2.0.0 builds are **unsigned**. Windows
+> and Ubuntu clean-VM installs, the 72-hour soak and moderated UX sessions are
+> release gates, not completed claims; see
+> [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). Nyx is an
+> evidence-first, local-first workbench, **not a Burp feature-parity clone**.
+
 ---
 
 ## Install & run
 
 ### Desktop (recommended)
 
-Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI, macOS DMG, Linux AppImage/deb. No Python required.
+Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI, macOS DMG, Linux AppImage/deb. No Python required. The builds are unsigned: verify the SHA256 before running; Windows may show SmartScreen.
 
-The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). See [docs/PACKAGING.md](docs/PACKAGING.md).
+The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). On Linux, live capture needs the `.deb` plus `desktop/scripts/linux-setup.sh`; file capabilities do not persist inside an AppImage. See [docs/PACKAGING.md](docs/PACKAGING.md).
 
 ### Source
 
@@ -64,8 +70,11 @@ Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=12
 cd backend && python -m pytest -q && python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
 cd desktop && npm ci && node e2e/run.mjs   # real Electron + backend + proxy + local target
+cd desktop && NYX_SOAK_MINUTES=15 npm run soak  # real shell, health/memory samples
+cd desktop && npm run packaging:check      # after a dist build
 cd desktop && npm run demo:quick           # ~1 minute: raw WebM + screenshots
 cd desktop && npm run demo:tour            # ~3-minute full tour
+node benchmarks/run-juice-shop.mjs         # real Juice Shop scan; see benchmarks/README.md
 ```
 
 CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
@@ -105,6 +114,9 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
 | [docs/DEMO.md](docs/DEMO.md) | quick/full tours, screenshots, real E2E and installer smoke |
 | [docs/DIAGRAMS.md](docs/DIAGRAMS.md) | draw.io sources, rendered diagrams and editing |
+| [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | production-readiness gates, clean-VM/soak/testers, go/no-go |
+| [docs/UX_AUDIT.md](docs/UX_AUDIT.md) | heuristic audit, five core tasks, open UX findings |
+| [benchmarks/README.md](benchmarks/README.md) | Juice Shop, ZAP baseline and the OWASP Benchmark status |
 | [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | delivered depth, acceptance checklist and remaining limits |
 | [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |

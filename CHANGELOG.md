@@ -8,6 +8,12 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- A first-run **Start here** checklist on an empty dashboard, with the authorized-testing warning and links to Scope/RoE, capture, scan, findings and report.
+- The command palette now derives every sidebar entry and adds the tools that had no keyboard path (new scan, scope, crawler, decoder, API inspector, sequencer, clickbandit, custom checks).
+- `npm run soak` runs the real Electron shell for minutes, samples `/health` and memory, and fails on an error boundary or unhealthy response; `.github/workflows/soak.yml` runs a short hosted soak.
+- A packaging dry-run workflow builds Windows and Ubuntu installers, inspects the AppImage and `.deb` payload, writes SHA256 manifests and never publishes.
+- `desktop/scripts/linux-setup.sh` sets the capabilities needed for Linux capture; the docs explain why an AppImage cannot persist them.
+- Reproducible Juice Shop and ZAP baseline harnesses under `benchmarks/`, with an honest statement that OWASP Benchmark has no scored adapter yet.
 - The sidebar now filters all 37 entries by name, keeps the matching groups expanded, shows a match count and has an explicit empty state. Reports is now a navigation entry, grouped with Triage, Compliance and Metrics under **Reporting**.
 - Release installers now ship a per-OS `SHA256SUMS-<OS>.txt` manifest, and `npm run packaging:check` verifies the installer, MSI/DMG/AppImage, update metadata and unpacked backend/frontend resources before upload.
 
@@ -17,6 +23,7 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- Error-based SQLi now recognises `SQLITE_ERROR` and `SQLITE_CONSTRAINT` driver prefixes. The Juice Shop benchmark exposed the gap: the same request returned `SQLITE_ERROR: near "UNION": syntax error` and was missed before the fix.
 - The first WebSocket frames are no longer lost when mitmproxy delivers the upgrade before the request hook. The upgrade itself is captured as the parent request, and frame inserts wait up to two seconds for that parent row instead of silently failing the foreign key.
 - The desktop shell now authenticates `POST /api/shutdown` with the boot token, so token-enforcing builds stop the backend gracefully instead of waiting for a timeout and force-killing it. The shell UI also loads through a direct session, so a stale system proxy cannot block the first window, and the exit handler no longer throws on a clean quit.
 - Tour route changes are in-app SPA transitions, including Workbench `?tool=` switches; the recordings no longer flash through a blank reload between segments.

@@ -56,10 +56,13 @@ mvn clean package cargo:run -Pdeploy
 # https://127.0.0.1:8443/benchmark/
 ```
 
-The server was built and started during this pass (Tomcat 9, Java 25) but the
-first request returned HTTP 500 until `mvn initialize` created the database;
-after that the app is reachable. **No OWASP score is claimed.** The missing
-piece is the case-to-request adapter and the scorer, not the target.
+During this pass `mvn -DskipTests package` succeeded (Tomcat 9 download, Java
+25) but a standalone `cargo:run` returned HTTP 500: the HSQLDB init is bound to
+the `package` phase and the database daemon must be alive for the web app. The
+upstream `runBenchmark.sh` combines `initialize`, `clean package` and
+`cargo:run`; that full startup was not completed here. **No OWASP score is
+claimed.** Two blockers remain: the case-to-request adapter/scorer and a
+verified full-stack startup.
 
 ## Reporting rules
 

@@ -35,6 +35,20 @@ recorder can hang the hidden Electron window there. The `demo-real` release job
 refreshes screenshots; the MP4s published with a release are the reviewed
 recordings committed to the repo.
 
+## Dependency audit
+
+`.github/workflows/security.yml` runs weekly or manually: it installs the
+production backend set, runs `pip-audit`, and runs `npm audit --omit=dev` in
+`frontend` and `desktop`. Dev-only advisories are still visible in a full
+`npm audit`; this job gates what ships.
+
+## Soak
+
+`.github/workflows/soak.yml` runs the real Windows Electron shell for 15 minutes
+weekly or manually, exercises the main routes, records health and memory and
+uploads `desktop/soak-report.json`. The 72-hour run is local, because hosted
+jobs are capped; see [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
+
 ## Packaging dry run
 
 `.github/workflows/packaging.yml` builds the real backend, frontend and desktop
