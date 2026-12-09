@@ -113,17 +113,70 @@ Open is the documented workaround. Notarization is not configured.
 
 ## Linux
 
-The release publishes an AppImage and a `.deb`. Both are unsigned. Live capture
-and MITM need elevated network capabilities:
+The release publishes an AppImage and a `.deb` for Ubuntu 24.04 x86_64. Both
+are unsigned. Build them with the same backend/frontend steps as Windows:
 
 ```bash
-sudo setcap cap_net_raw,cap_net_admin+eip /path/to/nyx-backend
-# or run the app as root for a lab-only session
+python backend/scripts/install_deps.py --no-dev
+pip install pyinstaller
+pyinstaller --noconfirm desktop/nyx-backend.spec
+cd collaborator && go build -ldflags="-s -w" -o ../dist/nyx-collaborator .
+cd ../frontend && npm ci && npm run build
+cd ../desktop && npm ci && npm run dist -- --linux --publish never
+npm run packaging:check
+npm run packaging:checksums
 ```
 
-`libpcap` and `nftables`/`iptables` must be present; Playwright is optional and
-falls back to system Edge/Chrome or BFS. Test on Ubuntu 24.04 before publishing;
-the CI build proves the artifact exists, not that capture works on the distro.
+`packaging:check` now inspects the payload: it extracts the AppImage and runs
+`dpkg-deb -c` on the `.deb`, then requires `resources/backend/nyx-backend`,
+`resources/frontend/index.html` and `resources/app.asar`. A zero-byte or
+UI-less installer fails the check.
+
+The AppImage needs the FUSE runtime (`libfuse2` on Ubuntu 24.04); the `.deb`
+needs `libgtk-3-0`, `libnss3`, `libgbm1` and the usual Electron libraries.
+`libpcap` and `nftables`/`iptables` are needed for capture. Playwright is
+optional and falls back to system Edge/Chrome or BFS.
+
+### Capabilities for capture
+
+Live capture and transparent MITM need `CAP_NET_RAW` and `CAP_NET_ADMIN`.
+Install the `.deb`, then run the helper once:
+
+```bash
+sudo ./desktop/scripts/linux-setup.sh /opt/Nyx/resources/backend/nyx-backend
+```
+
+The helper defaults to that path, refuses to run without `setcap`, elevates
+itself with `sudo` when needed and prints `getcap` afterwards.
+
+**AppImage caveat:** file capabilities live on a file, and an AppImage is a
+read-only squashfs. Setting a capability on a path inside it does not survive
+an update. For capture, prefer the `.deb`. If you must use the AppImage, extract
+it (`./Nyx-*.AppImage --appimage-extract`), set the capability on
+`squashfs-root/resources/backend/nyx-backend`, and launch
+`squashfs-root/AppRun`; repeat after every update. Do not run the whole app as
+root unless you are in a disposable lab.
+
+### Ubuntu 24.04 clean-machine checklist
+
+Run this on a fresh VM with no Node, Python, Git or previous Nyx install.
+
+1. Verify the downloaded files against `SHA256SUMS-Linux.txt`.
+2. `sudo apt install ./Nyx-*.deb`, then launch Nyx from the application menu.
+3. Check the dashboard, proxy port and a Repeater request against a local target.
+4. Run `linux-setup.sh`, restart Nyx and confirm raw capture starts; check
+   `getcap` on the installed backend.
+5. Quit. Confirm no `nyx-backend` or `nyx-collaborator` process remains and the
+   system proxy and IP forwarding are clear.
+6. Reinstall over the previous version; confirm the data directory survives.
+7. Uninstall; confirm the program files are removed and the data directory is
+   retained. Confirm `dpkg -l | grep -i nyx` is clean.
+8. Repeat the launch with the AppImage. Record that capture only works from the
+extracted `AppRun`, not directly from the read-only image.
+
+The CI packaging workflow proves the artifacts build and contain the expected
+payload; it does not prove capture works on a real distro. That is what this
+checklist is for.
 
 ## Checksums
 
@@ -140,9 +193,12 @@ Get-FileHash .\Nyx-Setup-2.0.0.exe -Algorithm SHA256
 
 ## Known limitations
 
-- NSIS/UAC has not been exercised in a non-elevated shell on a clean machine.
+- NSIS/UAC has not been exercised in a non-elevated shell on a clean machine in
+  this repository; the checklist above is the release gate.
 - macOS is unsigned and not notarized.
 - Auto-update has not been tested end to end; `latest.yml` is generated.
+- Linux capture requires the `.deb` plus `linux-setup.sh`; AppImage capabilities
+  do not survive an update.
 - The hosted Windows runner runs the tour without video capture; the published
   MP4s are recorded locally and reviewed before the release.
 - No SBOM is published yet.

@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+/**
+ * Real-shell soak test.
+ *
+ * Unlike the E2E suite, this runs for minutes and watches for leaks, crashes
+ * and stuck screens while cycling through the main routes. A 72-hour run is a
+ * release gate; CI runs a shorter smoke because hosted jobs are capped.
+ *
+ *   NYX_SOAK_MINUTES=15 npm run soak
+ *   NYX_SOAK_MINUTES=4320 npm run soak   # 72 hours, local release gate
+ */
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  freePort,
+  gotoRoute,
+  launchApp,
+  startTarget,
+} from '../e2e/harness.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const minutes = Number(process.env.NYX_SOAK_MINUTES || 15)
+const intervalMs = Number(process.env.NYX_SOAK_INTERVAL_MS || 30_000)
+const reportPath = process.env.NYX_SOAK_REPORT || path.join(here, '..', 'soak-report.json')
+const routes = [
+  ['/dashboard', 'Dashboard'],
+  ['/workbench?tool=history', 'Workbench'],
+  ['/scanner', 'Findings'],
+  ['/network', 'Network'],
+  ['/reporter', 'Reporter'],
+  ['/settings', 'Settings'],
+  ['/sitemap', 'Site Map'],
+]
+
+if (!Number.isFinite(minutes) || minutes <= 0) {
+  console.error('NYX_SOAK_MINUTES must be a positive number')
+  process.exit(2)
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const target = await startTarget(await freePort(8099))
+const app = await launchApp()
+const started = Date.now()
+const samples = []
+const failures = []
+
+function elapsed() {
+  return Math.round((Date.now() - started) / 1000)
+}
+
+try {
+  console.log(`[soak] start: ${minutes} min, route every ${Math.round(intervalMs / 1000)}s`)
+  await gotoRoute(app, '/dashboard')
+  let index = 0
+
+  while (Date.now() - started < minutes * 60_000) {
+    const [route, expected] = routes[index % routes.length]
+    index += 1
+    try {
+      await gotoRoute(app, route)
+      await app.page.getByText(expected, { exact: false }).first().waitFor({ timeout: 20_000 })
+      const body = await app.page.locator('body').innerText()
+      if (body.includes('Something went wrong')) failures.push(`${route}: error boundary`)
+
+      const health = await app.api('GET', '/health')
+      const proxy = await app.api('GET', '/api/proxy/capture')
+      const metrics = await app.app.evaluate(({ app: electronApp }) =>
+        electronApp.getAppMetrics().reduce(
+          (total, metric) => total + (metric.memory?.workingSetSize || 0),
+          0,
+        ),
+      )
+      const sample = {
+        at: new Date().toISOString(),
+        elapsed_s: elapsed(),
+        route,
+        status: health.status,
+        uptime_s: health.uptime_sec,
+        memory: health.memory,
+        electron_working_set_kb: metrics,
+        capture_active: proxy.capture_active ?? null,
+      }
+      samples.push(sample)
+      console.log(`[soak] ${sample.elapsed_s}s ${route} status=${sample.status} mem=${JSON.stringify(sample.memory)}`)
+      if (health.status !== 'ok') failures.push(`${route}: health ${health.status}`)
+    } catch (error) {
+      failures.push(`${route}: ${error.message}`)
+      console.error(`[soak] FAIL ${route}: ${error.message}`)
+    }
+
+    const remaining = minutes * 60_000 - (Date.now() - started)
+    if (remaining > 0) await sleep(Math.min(intervalMs, remaining))
+  }
+
+  const report = {
+    minutes,
+    started_at: new Date(started).toISOString(),
+    finished_at: new Date().toISOString(),
+    samples,
+    failures,
+    passed: failures.length === 0,
+  }
+  await fs.writeFile(reportPath, JSON.stringify(report, null, 2))
+  console.log(`[soak] report: ${reportPath}`)
+  if (failures.length) {
+    console.error(`[soak] FAIL ${failures.length} check(s)`)
+    process.exitCode = 1
+  } else {
+    console.log(`[soak] PASS ${samples.length} samples`)
+  }
+} finally {
+  await app.close().catch(() => {})
+  await target.stop().catch(() => {})
+}

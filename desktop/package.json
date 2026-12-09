@@ -20,6 +20,7 @@
         "demo:tour": "node demo/tour.mjs",
         "demo:quick": "node demo/tour.mjs --quick",
         "e2e": "node e2e/run.mjs",
+        "soak": "node scripts/soak.mjs",
         "packaging:check": "node scripts/package-check.mjs",
         "packaging:checksums": "node scripts/checksums.mjs"
     },

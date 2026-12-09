@@ -180,3 +180,6 @@ backend/crawl-checkpoints/
 # H.264 MP4/GIF are committed.
 docs/assets/demo/nyx-quick.webm
 docs/assets/demo/nyx-tour.webm
+
+# Local soak report
+desktop/soak-report.json

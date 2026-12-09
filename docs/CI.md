@@ -35,6 +35,15 @@ recorder can hang the hidden Electron window there. The `demo-real` release job
 refreshes screenshots; the MP4s published with a release are the reviewed
 recordings committed to the repo.
 
+## Packaging dry run
+
+`.github/workflows/packaging.yml` builds the real backend, frontend and desktop
+installer on `windows-latest` and `ubuntu-latest`, runs `packaging:check`
+(including AppImage extraction and `.deb` payload inspection), writes
+`SHA256SUMS-<OS>.txt` and uploads the artifacts. It runs on manual dispatch and
+on pull requests that change packaging inputs; it never publishes. The release
+workflow remains the only publisher.
+
 ## Dependency install
 
 Backend uses `python backend/scripts/install_deps.py`, not bare `pip install -r`, to apply Tornado patched version + mitmproxy metadata reconciliation. See [SECURITY.md](SECURITY.md).
