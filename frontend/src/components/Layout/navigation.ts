@@ -1,0 +1,133 @@
+import {
+  Activity,
+  AlertTriangle,
+  BadgeCheck,
+  BookOpen,
+  Bug,
+  Compass,
+  FileInput,
+  FileSearch,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  GitCompare,
+  Globe,
+  Key,
+  LayoutDashboard,
+  Lightbulb,
+  Monitor,
+  Network as NetworkIcon,
+  PauseCircle,
+  Play,
+  Radio,
+  Replace,
+  ScrollText,
+  Search,
+  Search as SearchIcon,
+  Settings2,
+  Shield,
+  ShieldCheck,
+  Users,
+  Webhook,
+  Wifi,
+  type LucideIcon,
+} from 'lucide-react'
+
+export interface NavItem {
+  to: string
+  label: string
+  icon: LucideIcon
+  badgeKey: string | null
+}
+
+export interface NavGroup {
+  name: string
+  items: NavItem[]
+}
+
+/**
+ * Every page an operator can open from the sidebar. Reports, Triage,
+ * Compliance and Metrics live together because they are the output of a
+ * test, not a setup screen; Scan Jobs sits with the scanners that create it.
+ */
+export const navGroups: NavGroup[] = [
+  {
+    name: 'GENERAL',
+    items: [
+      { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, badgeKey: null },
+      { to: '/workbench', label: 'Workbench', icon: Monitor, badgeKey: null },
+      { to: '/recommendations', label: 'Recommendations', icon: Lightbulb, badgeKey: 'recommendations' },
+      { to: '/projects', label: 'Projects', icon: FolderOpen, badgeKey: null },
+      { to: '/organizer', label: 'Organizer', icon: BookOpen, badgeKey: null },
+    ],
+  },
+  {
+    name: 'TRAFFIC',
+    items: [
+      { to: '/sitemap', label: 'Site Map', icon: Globe, badgeKey: null },
+      { to: '/network', label: 'Network', icon: NetworkIcon, badgeKey: null },
+      { to: '/mitm', label: 'MITM', icon: Wifi, badgeKey: null },
+      { to: '/interceptor', label: 'Interceptor', icon: PauseCircle, badgeKey: null },
+      { to: '/match-replace', label: 'M&R Rules', icon: Replace, badgeKey: null },
+      { to: '/websocket', label: 'WebSockets', icon: Globe, badgeKey: null },
+    ],
+  },
+  {
+    name: 'SCANNING & AUTOMATION',
+    items: [
+      { to: '/scanner', label: 'Findings', icon: Search, badgeKey: null },
+      { to: '/content-discovery', label: 'Discovery', icon: Compass, badgeKey: null },
+      { to: '/automation', label: 'AutoScan & Alerts', icon: Activity, badgeKey: null },
+      { to: '/live-audit', label: 'Live Audit', icon: Radio, badgeKey: null },
+      { to: '/scan-jobs', label: 'Scan Jobs', icon: Play, badgeKey: null },
+    ],
+  },
+  {
+    name: 'ADVANCED TOOLS',
+    items: [
+      { to: '/comparer', label: 'Comparer', icon: GitCompare, badgeKey: null },
+      { to: '/auto-exploit', label: 'Auto Exploit', icon: Bug, badgeKey: null },
+      { to: '/verifier', label: 'Exploit Verifier', icon: BadgeCheck, badgeKey: null },
+      { to: '/ab-test', label: 'A/B Test', icon: Users, badgeKey: null },
+      { to: '/import', label: 'Import API', icon: FileInput, badgeKey: null },
+      { to: '/attack-path', label: 'Attack Path', icon: GitBranch, badgeKey: null },
+      { to: '/ws-messages', label: 'WebSocket MSG', icon: Globe, badgeKey: null },
+      { to: '/auth-scan', label: 'Auth Scan', icon: Shield, badgeKey: null },
+      { to: '/scan-policies', label: 'Scan Policies', icon: FileText, badgeKey: null },
+      { to: '/automations', label: 'Automations', icon: Webhook, badgeKey: null },
+      { to: '/inspector', label: 'Inspector', icon: SearchIcon, badgeKey: null },
+      { to: '/search', label: 'Search', icon: FileSearch, badgeKey: null },
+    ],
+  },
+  {
+    name: 'REPORTING',
+    items: [
+      { to: '/reporter', label: 'Reports', icon: FileText, badgeKey: null },
+      { to: '/triage', label: 'Smart Triage', icon: AlertTriangle, badgeKey: null },
+      { to: '/compliance', label: 'Compliance', icon: ShieldCheck, badgeKey: null },
+      { to: '/metrics', label: 'Metrics', icon: Activity, badgeKey: null },
+    ],
+  },
+  {
+    name: 'SETTINGS',
+    items: [
+      { to: '/proxy-config', label: 'Upstream Proxy', icon: Monitor, badgeKey: null },
+      { to: '/settings', label: 'Settings', icon: Settings2, badgeKey: null },
+      { to: '/auth', label: 'Authentication', icon: Key, badgeKey: null },
+      { to: '/session', label: 'Session Handling', icon: Users, badgeKey: null },
+      { to: '/roe', label: 'Rules of Engagement', icon: ScrollText, badgeKey: null },
+    ],
+  },
+]
+
+/** Keep only groups and items whose label contains the query. */
+export function filterNavGroups(groups: NavGroup[], query: string): NavGroup[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return groups
+  return groups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => item.label.toLowerCase().includes(needle)),
+    }))
+    .filter((group) => group.items.length > 0)
+}
