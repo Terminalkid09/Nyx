@@ -21,13 +21,15 @@ import os
 import re
 import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
 
+from core.network.capture import MAX_SNAPLEN, MIN_SNAPLEN
 from core.network.pcap import PCAPWriter
 from core.network.protocols.base import FiveTuple
 from core.network.stats import StatsCollector
@@ -67,6 +69,15 @@ MAX_STREAM_FRAME_LIMIT = 1000
 # quotes, backslashes and shell punctuation that the BPF grammar never needs.
 MAX_BPF_FILTER_LEN = 512
 _BPF_ALLOWED = re.compile(r"^[A-Za-z0-9 \t()\[\]!<>=&|+\-*/.:_%]*$")
+
+# User-supplied PCAP targets are bare filenames inside this directory. The
+# API used to hand ``pcap_path`` straight to ``open(path, "wb")``, so an
+# authenticated caller could truncate/overwrite any file the process can
+# write (SSH keys, the SQLite DB, source files) or point the capture at a
+# device/file that fills the disk.
+CAPTURE_DIR = Path("captures")
+MAX_PCAP_NAME_LEN = 128
+_PCAP_NAME_ALLOWED = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*\.pcap$")
 
 
 class _LiveFeed:
@@ -196,8 +207,11 @@ class CaptureStartRequest(BaseModel):
     # Matches core.config's NETWORK_BPF_FILTER default: a narrower "tcp or
     # udp" silently drops ARP/ICMP frames the UI advertises support for.
     bpf_filter: str = "tcp or udp or arp or icmp"
-    snaplen: int = 65535
+    # Bounds: 64 bytes is one minimum Ethernet frame, 262144 is libpcap's
+    # MAXIMUM_SNAPLEN. Anything else is rejected/clamped by the backend.
+    snaplen: int = Field(default=65535, ge=MIN_SNAPLEN, le=MAX_SNAPLEN)
     promisc: bool = True
+    # Bare filename under CAPTURE_DIR — see _safe_pcap_path.
     pcap_path: Optional[str] = None
 
     @field_validator("bpf_filter")
@@ -216,6 +230,15 @@ class CaptureStartRequest(BaseModel):
                 "letters, digits, spaces and ()[]!<>=&|+-*/.:_%)"
             )
         return value
+
+    @field_validator("pcap_path")
+    @classmethod
+    def _validate_pcap_path(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        # Store the resolved absolute path so the handler writes exactly the
+        # file that was validated (no second resolution against CWD).
+        return str(_safe_pcap_path(value))
 
 
 class CaptureStopResponse(BaseModel):
@@ -267,6 +290,37 @@ def _proxy_link(ft: FiveTuple) -> Optional[dict]:
     if ft.dst_port in _TLS_PORTS:
         return {"type": "proxy", "protocol": "tls"}
     return None
+
+
+def _safe_pcap_path(value: str) -> Path:
+    """Resolve a user-supplied PCAP filename inside :data:`CAPTURE_DIR`.
+
+    ``pcap_path`` is a name, never a path: absolute paths, directory
+    separators, drive letters/ADS colons and ``..`` are rejected, and the
+    resolved target must stay under the capture directory — a planted symlink
+    cannot redirect the write either. Raises ValueError with a user-safe
+    message (surfaced as a 422 by the request model).
+    """
+    name = value.strip()
+    if not name or len(name) > MAX_PCAP_NAME_LEN:
+        raise ValueError(
+            f"pcap_path must be a filename of at most {MAX_PCAP_NAME_LEN} "
+            "characters"
+        )
+    if "/" in name or "\\" in name or ":" in name or ".." in name:
+        raise ValueError(
+            "pcap_path must be a bare filename inside the captures directory"
+        )
+    if not _PCAP_NAME_ALLOWED.fullmatch(name):
+        raise ValueError(
+            "pcap_path must end in .pcap and contain only letters, digits, "
+            "'.', '_' or '-'"
+        )
+    base = CAPTURE_DIR.resolve()
+    candidate = (base / name).resolve()
+    if not candidate.is_relative_to(base):
+        raise ValueError("pcap_path escapes the captures directory")
+    return candidate
 
 
 # ── endpoints ───────────────────────────────────────────────────────────────
@@ -364,9 +418,21 @@ async def start_capture(request: CaptureStartRequest):
             stats_collector=_stats_collector,
         )
 
-        if request.pcap_path:
-            writer = PCAPWriter(request.pcap_path)
-            writer.open()
+        pcap_path = request.pcap_path
+        if pcap_path:
+            # The model guarantees a bare name under CAPTURE_DIR; create the
+            # directory on first use and translate the remaining filesystem
+            # errors (permissions, disk) into a sanitised 500.
+            try:
+                Path(pcap_path).parent.mkdir(parents=True, exist_ok=True)
+                writer = PCAPWriter(pcap_path)
+                writer.open()
+            except OSError as e:
+                logger.warning("Cannot open pcap output %r: %s", pcap_path, e)
+                raise HTTPException(
+                    status_code=500,
+                    detail="Could not open the pcap output file",
+                ) from e
             engine.set_pcap_output(writer)
 
         _stats_collector.reset()
@@ -570,12 +636,25 @@ async def get_stream_frames(
     if len(parts) != 5:
         return []
 
+    # Client-controlled path segment: int() used to raise (500) on anything
+    # that was not numeric, and ports/protocols off the wire ranges were
+    # accepted. Malformed ids are simply "no such stream".
+    try:
+        src_port, dst_port, protocol = int(parts[2]), int(parts[3]), int(parts[4])
+    except ValueError:
+        return []
+    if (
+        not (0 <= src_port <= 65535 and 0 <= dst_port <= 65535)
+        or protocol not in (6, 17)
+    ):
+        return []
+
     five_tuple = FiveTuple(
         src_ip=parts[0],
         dst_ip=parts[1],
-        src_port=int(parts[2]),
-        dst_port=int(parts[3]),
-        protocol=int(parts[4])
+        src_port=src_port,
+        dst_port=dst_port,
+        protocol=protocol
     )
 
     stream = _network_engine.tcp_reassembler.get_stream(five_tuple)
@@ -619,10 +698,13 @@ async def export_pcap():
     os.close(fd)
 
     writer = PCAPWriter(path)
-    writer.open()
-    for pkt in _network_engine.recent_raw_packets:
-        writer.write_packet(pkt)
-    writer.close()
+    try:
+        writer.open()
+        for pkt in _network_engine.recent_raw_packets:
+            writer.write_packet(pkt)
+    finally:
+        # Never leak the temp file/fd if a packet write fails mid-export.
+        writer.close()
 
     return FileResponse(
         path,
