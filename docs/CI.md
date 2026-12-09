@@ -27,11 +27,13 @@ DB/migration/evidence/AB smoke tests, Python 3.12/3.14/3.15, frontend
 type/lint/test/build, desktop npm ci + Node syntax + electron-builder. Python
 primary 3.15; supports 3.12–3.15.
 
-The Windows desktop job runs the quick tour first, then the real Electron E2E
-against the local target and proxy. The hosted runner runs the tour without
-video capture, because Playwright's recorder can hang the hidden Electron
-window there. The `demo-real` release job refreshes screenshots; the MP4s
-published with a release are the reviewed recordings committed to the repo.
+There are two isolated Windows desktop jobs: the quick tour and the real
+Electron E2E. They run in parallel because each Electron session leaves its own
+firewall/proxy state; running them in one job made the second session flaky.
+The hosted runner runs the tour without video capture, because Playwright's
+recorder can hang the hidden Electron window there. The `demo-real` release job
+refreshes screenshots; the MP4s published with a release are the reviewed
+recordings committed to the repo.
 
 ## Dependency install
 

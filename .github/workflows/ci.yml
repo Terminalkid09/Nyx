@@ -233,7 +233,7 @@ jobs:
           node --check browser-renderer.js
 
   desktop-e2e:
-    name: Electron E2E and demo assets
+    name: Electron E2E
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -266,16 +266,6 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      # Run the tour before E2E: it must prove the demo works from a clean
-      # Electron session, and a failure here is easier to diagnose than one
-      # hidden behind the E2E suite's temporary profile and child processes.
-      - name: Quick tour smoke
-        working-directory: desktop
-        env:
-          NYX_E2E_DEBUG: '1'
-          NYX_TOUR_NO_VIDEO: '1'
-        run: node demo/tour.mjs --quick
-
       - name: Real Electron E2E
         working-directory: desktop
         run: node e2e/run.mjs
@@ -285,9 +275,59 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nyx-e2e-windows
-          path: |
-            desktop/e2e/artifacts/**
-            docs/assets/demo/nyx-quick.webm
-            docs/assets/demo/tour/**
+          path: desktop/e2e/artifacts/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  desktop-tour:
+    # A separate Windows job, not a step after E2E: the two Electron sessions
+    # leave different firewall/proxy state, and the demo must prove it works
+    # from a clean profile on its own.
+    name: Electron demo tour
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install backend dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install frontend and build production bundle
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Quick tour smoke
+        working-directory: desktop
+        env:
+          NYX_E2E_DEBUG: '1'
+          NYX_TOUR_NO_VIDEO: '1'
+        run: node demo/tour.mjs --quick
+
+      - name: Upload tour screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-tour-screenshots
+          path: docs/assets/demo/tour/**
           if-no-files-found: warn
           retention-days: 14
