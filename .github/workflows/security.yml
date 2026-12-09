@@ -1,6 +1,12 @@
 name: Dependency audit
 
 on:
+  pull_request:
+    paths:
+      - 'backend/requirements*.txt'
+      - 'frontend/package-lock.json'
+      - 'desktop/package-lock.json'
+      - '.github/workflows/security.yml'
   workflow_dispatch:
   schedule:
     - cron: '0 4 * * 1'
