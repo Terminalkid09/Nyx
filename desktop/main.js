@@ -223,16 +223,20 @@ function startBackend() {
     process.stderr.write(`[backend] ${d}`);
     if (backendLogStream) backendLogStream.write(`${d}`);
   };
+  // Capture the child: stopBackend() clears backendProcess before the exit
+  // event arrives, and reading `backendProcess.killed` then threw a TypeError
+  // inside the exit handler on every clean quit.
+  const child = backendProcess;
   let lastStderr = '';
-  backendProcess.stdout.on('data', log);
-  backendProcess.stderr.on('data', (d) => { lastStderr = d.toString(); logErr(d); });
-  backendProcess.on('error', (err) => {
+  child.stdout.on('data', log);
+  child.stderr.on('data', (d) => { lastStderr = d.toString(); logErr(d); });
+  child.on('error', (err) => {
     console.error('Backend spawn error:', err);
   });
-  backendProcess.on('exit', (code, signal) => {
+  child.on('exit', (code, signal) => {
     console.log(`Backend exited code=${code} signal=${signal}`);
     if (backendLogStream) { try { backendLogStream.end(); } catch {} backendLogStream = null; }
-    if (code !== 0 && code !== null && !backendProcess.killed) {
+    if (code !== 0 && code !== null && !child.killed) {
       const detail = lastStderr.trim().slice(-200);
       // showErrorBox is synchronous and returns undefined: chaining .then()
       // on it threw inside the exit handler, so the dialog appeared but the
@@ -244,11 +248,11 @@ function startBackend() {
       app.quit();
     }
   });
-  backendProcess.on('close', () => {
-    backendProcess = null;
+  child.on('close', () => {
+    if (backendProcess === child) backendProcess = null;
   });
 
-  try { fs.writeFileSync(PID_FILE, String(backendProcess.pid), 'utf8'); } catch {}
+  try { fs.writeFileSync(PID_FILE, String(child.pid), 'utf8'); } catch {}
 }
 
 function stopBackend() {
@@ -256,17 +260,25 @@ function stopBackend() {
     try { fs.unlinkSync(PID_FILE); } catch {}
     return;
   }
-  const pid = backendProcess.pid;
-  backendProcess.killed = true;
+  const child = backendProcess;
+  const pid = child.pid;
+  child.killed = true;
 
   // 1) Graceful first: ask the backend to flush its network state (IP
   //    forwarding, WinDivert, firewall rules, system proxy) and exit. A bare
   //    taskkill /F would skip FastAPI's teardown and leave the OS dirty.
+  //    Token-enforcing builds reject a bare loopback call, so send the boot
+  //    token the shell already owns; otherwise every quit waited for the
+  //    timeout and force-killed the backend.
   try {
-    require('child_process').execSync(
-      `curl -s -m 2 -X POST http://127.0.0.1:${apiPort}/api/shutdown`,
-      { stdio: 'ignore', timeout: 2500, windowsHide: true }
-    );
+    const tokenPath = path.join(app.getPath('userData'), 'data', 'session.token');
+    const token = fs.existsSync(tokenPath) ? fs.readFileSync(tokenPath, 'utf8').trim() : '';
+    const args = ['-s', '-m', '2', '-X', 'POST'];
+    if (token) args.push('-H', `X-Nyx-Token: ${token}`);
+    args.push(`http://127.0.0.1:${apiPort}/api/shutdown`);
+    require('child_process').execFileSync('curl', args, {
+      stdio: 'ignore', timeout: 2500, windowsHide: true,
+    });
   } catch {}
   // 2) Give it up to ~4s to exit on its own.
   const waitCmd = process.platform === 'win32' ? 'timeout /t 1 /nobreak >nul' : 'sleep 1';
@@ -278,7 +290,7 @@ function stopBackend() {
   }
   // 3) Fallback: force-kill (also covers backends that never got the request).
   killProcessTree(pid);
-  backendProcess = null;
+  if (backendProcess === child) backendProcess = null;
   try { fs.unlinkSync(PID_FILE); } catch {}
 }
 
