@@ -66,7 +66,7 @@ class TestSecretsPermissions:
         monkeypatch.setattr(secrets_store.os, "name", "nt")
         monkeypatch.setenv("USERNAME", "tester")
         monkeypatch.setattr(
-            secrets_store.subprocess, "run",
+            secrets_store, "run_hidden",
             lambda *a, **kw: calls.append((a, kw)),
         )
         secrets_store.restrict_to_owner(tmp_path / "nyx.secret")

@@ -11,6 +11,22 @@ from core.storage.models import Finding, Request, SeverityEnum
 from core.storage.traffic import DEFAULT_SESSION_ID
 
 
+def finding_dedupe_key(result, event: dict, module: str) -> str:
+    """Stable identity for a finding across scans and process restarts.
+
+    Query-only findings keep the historical key so an upgraded database does
+    not duplicate everything on the next scan. A non-query location is part of
+    the key: ``id`` in JSON and ``id`` in a cookie are different findings.
+    """
+    identity = str(getattr(result, "cwe", None) or getattr(result, "title", None) or "")
+    param = str(getattr(result, "param", None) or "")
+    url = str(event.get("url") or "")
+    location = str(getattr(result, "location", None) or "")
+    if location and location != "query":
+        return f"{module}|{identity}|{location}|{param}|{url}"[:512]
+    return f"{module}|{identity}|{param}|{url}"[:512]
+
+
 def _response_status(event: dict) -> int | None:
     for key in ("response_status", "status_code", "status"):
         value = event.get(key)
@@ -98,14 +114,41 @@ async def persist_results(event_bus: EventBus, results: list, event: dict, modul
         # Publishing before the commit let subscribers (live-audit stats, the UI,
         # automations) read a finding_id that a concurrent rollback would erase.
         created: list[dict] = []
+        keys = [
+            finding_dedupe_key(result, event, module)
+            for result in results if result.triggered
+        ]
+        known: set[str] = set()
+        if keys:
+            rows = await db.execute(
+                select(Finding.dedupe_key).where(
+                    Finding.session_id == session_id,
+                    Finding.dedupe_key.in_(keys),
+                )
+            )
+            known = {row[0] for row in rows if row[0]}
         for result in results:
             if not result.triggered:
                 continue
+            key = finding_dedupe_key(result, event, module)
+            if key in known:
+                continue
+            known.add(key)
             severity = SeverityEnum(str(result.severity).lower())
             finding = Finding(
                 session_id=session_id, request_id=request_id, module=module,
                 severity=severity, title=result.title, description=result.description,
                 evidence=build_evidence(result, event), remediation=result.remediation, cwe=result.cwe,
+                dedupe_key=key,
+                location=getattr(result, "location", None),
+                param=getattr(result, "param", None),
+                payload=getattr(result, "payload", None),
+                confidence=getattr(result, "confidence", None),
+                evidence_request_id=(
+                    uuid.UUID(str(result.evidence_request_id))
+                    if getattr(result, "evidence_request_id", None) else None
+                ),
+                details=getattr(result, "metadata", None) or None,
                 cvss_score=getattr(result, 'cvss_score', None),
                 cvss_vector=getattr(result, 'cvss_vector', None)
             )
@@ -119,6 +162,12 @@ async def persist_results(event_bus: EventBus, results: list, event: dict, modul
                 "module": module, "source": source, "severity": severity.value,
                 "title": finding.title, "description": finding.description,
                 "evidence": finding.evidence, "cwe": finding.cwe,
+                "location": finding.location, "param": finding.param,
+                "payload": finding.payload, "confidence": finding.confidence,
+                "evidence_request_id": (
+                    str(finding.evidence_request_id) if finding.evidence_request_id else None
+                ),
+                "metadata": finding.details or {},
                 "cvss_score": finding.cvss_score, "cvss_vector": finding.cvss_vector,
             })
         await db.commit()

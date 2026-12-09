@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import { Sidebar } from './components/Layout/Sidebar'
 import { TabBar } from './components/Layout/TabBar'
+import { CommandPalette } from './components/Layout/CommandPalette'
 import { ToastProvider } from './components/Toast'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useWebSocket } from './hooks/useWebSocket'
@@ -20,12 +21,9 @@ function lazyNamed<T extends Record<string, unknown>>(
 
 const Dashboard = lazyNamed(() => import('./components/Dashboard'), 'Dashboard')
 const PipelineConfig = lazyNamed(() => import('./components/PipelineConfig'), 'PipelineConfig')
-const ProxyLog = lazyNamed(() => import('./components/ProxyLog/ProxyLog'), 'ProxyLog')
+const Workbench = lazyNamed(() => import('./components/Workbench/Workbench'), 'Workbench')
 const SiteMap = lazyNamed(() => import('./components/SiteMap/SiteMap'), 'SiteMap')
-const Repeater = lazyNamed(() => import('./components/Repeater/Repeater'), 'Repeater')
 const PassiveFindings = lazyNamed(() => import('./components/Scanner/PassiveFindings'), 'PassiveFindings')
-const ActiveScanner = lazyNamed(() => import('./components/Scanner/ActiveScanner'), 'ActiveScanner')
-const Fuzzer = lazyNamed(() => import('./components/Fuzzer/Fuzzer'), 'Fuzzer')
 const Decoder = lazyNamed(() => import('./components/Decoder/Decoder'), 'Decoder')
 const RuleManager = lazyNamed(() => import('./components/MatchReplace/RuleManager'), 'RuleManager')
 const ApiInspector = lazyNamed(() => import('./components/ApiInspector/ApiInspector'), 'ApiInspector')
@@ -48,7 +46,6 @@ const Clickbandit = lazyNamed(() => import('./components/Clickbandit'), 'Clickba
 const TargetScope = lazyNamed(() => import('./components/TargetScope'), 'TargetScope')
 const ProxyConfigPage = lazyNamed(() => import('./components/ProxyConfig'), 'ProxyConfigPage')
 const MitmPage = lazyNamed(() => import('./components/Mitm/Mitm'), 'MitmPage')
-const OnboardingWizard = lazy(() => import('./components/OnboardingWizard'))
 const LiveAudit = lazyNamed(() => import('./components/LiveAudit'), 'LiveAudit')
 const AutoExploit = lazyNamed(() => import('./components/AutoExploit/AutoExploit'), 'AutoExploit')
 const Recommendations = lazyNamed(() => import('./components/Recommendations/Recommendations'), 'Recommendations')
@@ -85,6 +82,7 @@ function WsBanner({ state }: { state: 'connected' | 'disconnected' | 'error' }) 
 
   return (
     <div
+      data-testid="ws-banner"
       className={`flex items-center justify-between px-4 py-1.5 text-xs font-medium ${
         isError
           ? 'bg-red-900/40 border-b border-red-700/40 text-red-300'
@@ -125,7 +123,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <OnboardingWizard />
+        <CommandPalette />
         <div className="flex h-screen bg-gray-950 text-gray-200 overflow-hidden">
           <Sidebar />
           <div className="flex flex-col flex-1 min-w-0">
@@ -138,13 +136,10 @@ export default function App() {
                 <Route path="/" element={<RouteErrorBoundary><Dashboard /></RouteErrorBoundary>} />
                 <Route path="/dashboard" element={<RouteErrorBoundary><Dashboard /></RouteErrorBoundary>} />
                 <Route path="/scan/new" element={<RouteErrorBoundary><PipelineConfig /></RouteErrorBoundary>} />
-                <Route path="/proxy" element={<RouteErrorBoundary><ProxyLog /></RouteErrorBoundary>} />
+                <Route path="/workbench" element={<RouteErrorBoundary><Workbench /></RouteErrorBoundary>} />
                 <Route path="/sitemap" element={<RouteErrorBoundary><SiteMap /></RouteErrorBoundary>} />
-                <Route path="/repeater" element={<RouteErrorBoundary><Repeater /></RouteErrorBoundary>} />
                 <Route path="/scanner" element={<RouteErrorBoundary><PassiveFindings /></RouteErrorBoundary>} />
-                <Route path="/scanner/active" element={<RouteErrorBoundary><ActiveScanner /></RouteErrorBoundary>} />
                 <Route path="/scanner/custom" element={<RouteErrorBoundary><CustomChecks /></RouteErrorBoundary>} />
-                <Route path="/fuzzer" element={<RouteErrorBoundary><Fuzzer /></RouteErrorBoundary>} />
                 <Route path="/decoder" element={<RouteErrorBoundary><Decoder /></RouteErrorBoundary>} />
                 <Route path="/match-replace" element={<RouteErrorBoundary><RuleManager /></RouteErrorBoundary>} />
                 <Route path="/api-inspector" element={<RouteErrorBoundary><ApiInspector /></RouteErrorBoundary>} />

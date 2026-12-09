@@ -46,5 +46,20 @@ def test_alembic_head_creates_authorization_profiles(tmp_path):
             "id", "name", "targets", "exclusions", "window_start",
             "window_end", "max_rps", "signature", "active", "created_at",
         } <= columns
+
+        request_columns = {
+            row[1] for row in con.execute("pragma table_info(requests)")
+        }
+        assert {
+            "source", "parent_id", "raw_request", "raw_response",
+            "query", "scheme", "port", "timing", "redirect_chain",
+            "set_cookie", "response_http_version", "tls_alpn", "tls_sni",
+            "proxy_used",
+        } <= request_columns
+
+        job_columns = {
+            row[1] for row in con.execute("pragma table_info(fuzz_jobs)")
+        }
+        assert "options" in job_columns
     finally:
         con.close()

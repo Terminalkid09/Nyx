@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Plus, Trash2, Save, X, TestTube, ArrowUp, ArrowDown } from 'lucide-react'
+import { Plus, Trash2, Save, X, TestTube, ArrowUp, ArrowDown, RefreshCw } from 'lucide-react'
 import { apiClient } from '../../api/client'
 
 interface Rule {
@@ -18,6 +18,33 @@ interface Rule {
 interface TestResult {
   replaced_text: string
   match_count: number
+  error?: string | null
+}
+
+interface TraceChange {
+  field: string
+  before: string
+  after: string
+}
+
+interface RuleTrace {
+  id?: string
+  ts: number
+  created_at?: string | null
+  rule_id?: string | null
+  rule: string
+  scope: string
+  direction: string
+  method: string
+  url: string
+  changes: TraceChange[]
+}
+
+interface TraceResponse {
+  items: RuleTrace[]
+  total?: number
+  limit?: number
+  retention_days?: number
 }
 
 const EMPTY_RULE: Partial<Rule> = {
@@ -47,6 +74,54 @@ export function RuleManager() {
   const [testResult, setTestResult] = useState<TestResult | null>(null)
   const [testLoading, setTestLoading] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [trace, setTrace] = useState<RuleTrace[]>([])
+  const [traceTotal, setTraceTotal] = useState(0)
+  const [traceLimits, setTraceLimits] = useState({ limit: 1000, retention_days: 30 })
+  const [previewInput, setPreviewInput] = useState('')
+  const [previewResult, setPreviewResult] = useState<TestResult | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+
+  const fetchTrace = useCallback(async () => {
+    try {
+      const { data } = await apiClient.get<TraceResponse>('/api/match-replace/trace', {
+        params: { limit: 200 },
+      })
+      setTrace(data.items || [])
+      setTraceTotal(data.total ?? (data.items || []).length)
+      if (data.limit && data.retention_days !== undefined) {
+        setTraceLimits({ limit: data.limit, retention_days: data.retention_days })
+      }
+    } catch {
+      // The trace is diagnostic; a backend restart can empty it.
+    }
+  }, [])
+
+  const exportTrace = async () => {
+    try {
+      const response = await apiClient.get('/api/match-replace/trace/export', {
+        responseType: 'blob',
+      })
+      const url = URL.createObjectURL(response.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'nyx-match-replace-trace.json'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
+
+  const clearTrace = async () => {
+    if (!window.confirm('Delete the persisted Match & Replace trace? Export it first if you need the evidence.')) return
+    try {
+      await apiClient.delete('/api/match-replace/trace')
+      setTrace([])
+      setTraceTotal(0)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
 
   const fetchRules = useCallback(async () => {
     setLoading(true)
@@ -61,7 +136,7 @@ export function RuleManager() {
     }
   }, [])
 
-  useEffect(() => { fetchRules() }, [fetchRules])
+  useEffect(() => { fetchRules(); fetchTrace() }, [fetchRules, fetchTrace])
 
   const handleCreate = async () => {
     if (!newRule.name || !newRule.match_pattern) return
@@ -129,6 +204,25 @@ export function RuleManager() {
     } catch (err: any) {
       setError(err.response?.data?.detail || err.message)
       fetchRules()
+    }
+  }
+
+  const runPreview = async () => {
+    if (!newRule.match_pattern || !previewInput) return
+    setPreviewLoading(true)
+    setPreviewResult(null)
+    try {
+      const { data } = await apiClient.post<TestResult>('/api/match-replace/preview', {
+        match_pattern: newRule.match_pattern,
+        replacement: newRule.replacement || '',
+        is_regex: Boolean(newRule.is_regex),
+        input_text: previewInput,
+      })
+      setPreviewResult(data)
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    } finally {
+      setPreviewLoading(false)
     }
   }
 
@@ -241,6 +335,36 @@ export function RuleManager() {
                 />
               </div>
             </div>
+            <div className="space-y-1 pt-1">
+              <label className="text-[10px] text-gray-500 block">Preview before saving</label>
+              <div className="flex gap-1">
+                <input
+                  className="flex-1 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs font-mono text-gray-200"
+                  placeholder="Sample text to test this rule against"
+                  value={previewInput}
+                  onChange={(e) => setPreviewInput(e.target.value)}
+                />
+                <button
+                  onClick={runPreview}
+                  disabled={previewLoading || !previewInput || !newRule.match_pattern}
+                  className="border border-cyan-700 text-cyan-300 hover:bg-cyan-900/30 disabled:opacity-40 px-2 py-1 rounded text-xs"
+                >
+                  {previewLoading ? '...' : 'Preview'}
+                </button>
+              </div>
+              {previewResult?.error && (
+                <div className="text-[10px] text-red-300">{previewResult.error}</div>
+              )}
+              {previewResult && !previewResult.error && (
+                <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                  <pre className="bg-gray-950 border border-gray-800 rounded p-2 max-h-24 overflow-auto whitespace-pre-wrap break-all">{previewInput}</pre>
+                  <pre className="bg-gray-950 border border-cyan-900 rounded p-2 max-h-24 overflow-auto whitespace-pre-wrap break-all">
+                    {previewResult.replaced_text}
+                    <span className="text-gray-500"> ({previewResult.match_count} matches)</span>
+                  </pre>
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-2 pt-1">
               <button
                 onClick={handleCreate}
@@ -258,6 +382,57 @@ export function RuleManager() {
             </div>
           </div>
         )}
+
+        <div className="bg-gray-900 border border-gray-800 rounded overflow-hidden">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-gray-800">
+            <span className="text-xs text-gray-400">
+              Rule trace · persisted ({traceTotal} saved, max {traceLimits.limit},{' '}
+              {traceLimits.retention_days}d retention)
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                onClick={exportTrace}
+                className="text-[10px] text-cyan-300 hover:text-cyan-200"
+                title="Download the persisted trace as JSON"
+              >
+                Export JSON
+              </button>
+              <button
+                onClick={clearTrace}
+                className="text-[10px] text-red-300 hover:text-red-200"
+                title="Delete the persisted trace"
+              >
+                Clear
+              </button>
+              <button
+                onClick={fetchTrace}
+                className="flex items-center gap-1 text-[10px] text-gray-400 hover:text-gray-200"
+                title="Refresh trace"
+              >
+                <RefreshCw size={11} /> Refresh
+              </button>
+            </div>
+          </div>
+          <div className="max-h-40 overflow-auto divide-y divide-gray-800">
+            {trace.length === 0 && (
+              <div className="px-3 py-3 text-xs text-gray-600 italic">No rule has changed a request yet.</div>
+            )}
+            {trace.map((entry, index) => (
+              <div key={entry.id || `${entry.ts}-${index}`} className="px-3 py-2 text-[10px] font-mono">
+                <div className="text-gray-300">
+                  {entry.direction} · {entry.method} {entry.url} · {entry.rule}
+                </div>
+                {entry.changes.map((change, changeIndex) => (
+                  <div key={changeIndex} className="text-gray-500 truncate">
+                    {change.field}: <span className="text-red-300 line-through">{change.before}</span>
+                    {' → '}
+                    <span className="text-emerald-300">{change.after}</span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
 
         <div className="bg-gray-900 border border-gray-800 rounded overflow-hidden">
           <table className="w-full text-xs">
@@ -499,8 +674,13 @@ export function RuleManager() {
               >
                 {testLoading ? 'Testing...' : 'Run Test'}
               </button>
-              {testResult && (
-                <div className="space-y-2">
+                                {testResult?.error && (
+                    <div className="text-xs text-red-300 bg-red-900/20 border border-red-800 rounded p-2">
+                      {testResult.error}
+                    </div>
+                  )}
+                  {testResult && (
+                    <div className="space-y-2">
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs text-gray-500">Result</span>

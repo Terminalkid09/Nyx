@@ -27,6 +27,14 @@ export interface StealthState {
     header_sets: number
   }
   hosts_tracked: number
+  ua_client_hints: number
+  browser_profiles: number
+}
+
+export interface StealthPreview {
+  profile: string
+  headers: Record<string, string>
+  added: Record<string, string>
 }
 
 export async function getStealth(): Promise<StealthState> {
@@ -36,6 +44,11 @@ export async function getStealth(): Promise<StealthState> {
 
 export async function updateStealth(profile: string): Promise<StealthState> {
   const r = await apiClient.put('/api/stealth', { profile })
+  return r.data
+}
+
+export async function previewStealth(headers: Record<string, string> = {}): Promise<StealthPreview> {
+  const r = await apiClient.post('/api/stealth/preview', { headers })
   return r.data
 }
 

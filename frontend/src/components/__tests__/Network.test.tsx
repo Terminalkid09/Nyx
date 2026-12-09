@@ -344,7 +344,7 @@ describe('Network — MITM stream integration (Proxy link + stream detail)', () 
     // The Proxy chip is a real button — clicking it jumps to the Proxy tab.
     const chip = screen.getByRole('button', { name: /tls → Proxy tab/ })
     fireEvent.click(chip)
-    expect(mockNavigate).toHaveBeenCalledWith('/proxy')
+    expect(mockNavigate).toHaveBeenCalledWith('/workbench?tool=history')
   })
 
   it('double-clicking a stream row opens the frame-by-frame conversation', async () => {

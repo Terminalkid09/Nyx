@@ -30,11 +30,13 @@ CHECKS_PACKAGE = "modules.scanner.active.checks"
 # A check whose ``name`` is listed here is imported and available, but never
 # instantiated. Keep it short and documented: an entry means "this exact
 # weakness is already covered by another check".
-SUPERSEDED_CHECKS = {
-    # nosqli covers the same payload family as nosql_injection_active; running
-    # both reports every vulnerable parameter twice.
-    "nosqli": "covered by nosql_injection_active",
-}
+#
+# The duplicate HPP and NoSQL implementations were removed rather than hidden
+# here: two of them flagged every duplicate parameter or every 200 response as
+# a vulnerability, with no baseline or reflection check. The survivors are
+# ``hpp`` (response reflection) and ``active_nosql_injection`` (query + JSON,
+# baseline comparison).
+SUPERSEDED_CHECKS: dict[str, str] = {}
 
 
 def check_classes() -> list[type[BaseCheck]]:

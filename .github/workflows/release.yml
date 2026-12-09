@@ -44,6 +44,9 @@ jobs:
           python backend/scripts/install_deps.py --no-dev
           pip install pyinstaller
 
+      - name: Verify optional stealth backend
+        run: python -c "import curl_cffi; print('curl_cffi', curl_cffi.__version__)"
+
       - name: Build backend binary (PyInstaller)
         working-directory: .
         run: pyinstaller --noconfirm desktop/nyx-backend.spec
@@ -81,18 +84,21 @@ jobs:
               desktop/dist/Nyx-Setup-*.exe
               desktop/dist/Nyx-Setup-*.exe.blockmap
               desktop/dist/latest.yml
+              desktop/dist/SHA256SUMS-Windows.txt
           - os: macos-latest
             target: --mac
             asset_pattern: |
               desktop/dist/*.dmg
               desktop/dist/*.dmg.blockmap
               desktop/dist/latest-mac.yml
+              desktop/dist/SHA256SUMS-macOS.txt
           - os: ubuntu-latest
             target: --linux
             asset_pattern: |
               desktop/dist/*.AppImage
               desktop/dist/*.deb
               desktop/dist/latest-linux.yml
+              desktop/dist/SHA256SUMS-Linux.txt
       fail-fast: false
     runs-on: ${{ matrix.os }}
     steps:
@@ -153,6 +159,16 @@ jobs:
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
 
+      - name: Check packaged resources
+        working-directory: desktop
+        run: npm run packaging:check
+
+      - name: Generate SHA256 manifest
+        working-directory: desktop
+        run: node scripts/checksums.mjs
+        env:
+          CHECKSUM_FILE: SHA256SUMS-${{ runner.os }}.txt
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -160,6 +176,132 @@ jobs:
             ${{ matrix.asset_pattern }}
           # Re-running the release (re-tag) must REPLACE assets, not pile up
           # duplicates -- GitHub renames on same-name conflict otherwise.
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  demo:
+    # Every release tag gets fresh workbench screenshots for the release page
+    # and the README. The demo mocks the API at the network layer, so it does
+    # not need a backend, a database or a live target, and produces the same
+    # screenshots on every run.
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install demo dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Install Chromium for Playwright
+        working-directory: desktop
+        run: npx playwright install --with-deps chromium
+
+      - name: Capture workbench screenshots
+        working-directory: desktop
+        env:
+          NYX_DEMO_SKIP_BUILD: '1'
+        run: npm run demo
+
+      - name: Upload demo screenshots as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-demo-screenshots
+          path: desktop/demo/screenshots/*.png
+          retention-days: 14
+
+      - name: Attach screenshots to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktop/demo/screenshots/*.png
+          overwrite_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  demo-real:
+    # The deterministic demo above is cheap and mocked. This job runs the real
+    # Electron app against the local vulnerable target and refreshes the
+    # screenshots. Video capture is disabled: Playwright's recorder hangs the
+    # hidden window on hosted Windows runners. The MP4s attached below are the
+    # reviewed recordings committed with the release.
+    # testfire.net is best-effort; the tour reports it skipped when the runner
+    # has no outbound network.
+    needs: build-desktop
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install backend dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Run quick tour (screenshots only)
+        working-directory: desktop
+        env:
+          NYX_TOUR_NO_VIDEO: '1'
+        run: node demo/tour.mjs --quick
+
+      - name: Run full tour (screenshots only)
+        working-directory: desktop
+        env:
+          NYX_TOUR_NO_VIDEO: '1'
+        run: node demo/tour.mjs
+
+      - name: Upload real tour artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-real-tour
+          path: |
+            docs/assets/demo/nyx-quick.mp4
+            docs/assets/demo/nyx-tour.mp4
+            docs/assets/demo/tour/**
+          retention-days: 30
+
+      - name: Attach real tours to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            docs/assets/demo/nyx-quick.mp4
+            docs/assets/demo/nyx-tour.mp4
+            docs/assets/demo/tour/*.png
           overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

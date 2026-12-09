@@ -27,6 +27,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from core.proc import check_output_hidden, run_hidden
+
 logger = logging.getLogger(__name__)
 
 _SSID = "Nyx"
@@ -114,7 +116,7 @@ def is_supported() -> dict:
     if sys_platform == "windows":
         # Probe hostednetwork support via netsh (works on most Intel/Realtek).
         try:
-            out = subprocess.check_output(
+            out = check_output_hidden(
                 "netsh wlan show drivers", shell=True, timeout=8,
                 stderr=subprocess.DEVNULL,
             ).decode("utf-8", errors="replace")
@@ -214,7 +216,7 @@ class WiFiAPManager:
         sys_platform = _platform()
         try:
             if sys_platform == "windows":
-                subprocess.run(
+                run_hidden(
                     ["netsh", "wlan", "stop", "hostednetwork"],
                     shell=False, timeout=10, capture_output=True,
                 )
@@ -338,12 +340,12 @@ class WiFiAPManager:
             # Set the SSID/passphrase and start
             # Argument list + shell=False: an SSID can no longer break out of
             # the quoting and become a command (SEC-01).
-            subprocess.run(
+            run_hidden(
                 ["netsh", "wlan", "set", "hostednetwork", "mode=allow",
                  f"ssid={self.ssid}", f"key={self.passphrase}"],
                 shell=False, check=True, timeout=15, capture_output=True,
             )
-            subprocess.run(
+            run_hidden(
                 ["netsh", "wlan", "start", "hostednetwork"],
                 shell=False, check=True, timeout=15, capture_output=True,
             )
@@ -369,14 +371,14 @@ class WiFiAPManager:
     def _find_wifi_iface_linux() -> str | None:
         """Find a WiFi interface (wlan0, wlpXsY) on Linux."""
         try:
-            out = subprocess.check_output(
+            out = check_output_hidden(
                 "ls /sys/class/net/", shell=True, timeout=5
             ).decode().split()
             for iface in out:
                 if iface.startswith(("wlan", "wl", "wlp", "wifi")):
                     return iface
             # Fallback: iw dev
-            out = subprocess.check_output(
+            out = check_output_hidden(
                 "iw dev 2>/dev/null | grep Interface | awk '{print $2}'",
                 shell=True, timeout=5,
             ).decode().split()

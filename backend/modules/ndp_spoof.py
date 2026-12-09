@@ -4,7 +4,7 @@ import logging
 import platform
 import random
 import socket
-import subprocess
+from core.proc import check_output_hidden
 
 from modules.arp_spoof import _get_local_ip, _get_mac
 
@@ -66,7 +66,7 @@ def _detect_ipv6_gateway() -> str | None:
     sys_platform = platform.system().lower()
     try:
         if sys_platform == "linux":
-            out = subprocess.check_output(
+            out = check_output_hidden(
                 "ip -6 route show default", shell=True, timeout=5,
             ).decode("utf-8", errors="replace")
             parts = out.strip().split()
@@ -74,7 +74,7 @@ def _detect_ipv6_gateway() -> str | None:
                 if p == "via" and i + 1 < len(parts):
                     return parts[i + 1].split("%")[0]
         elif sys_platform == "windows":
-            out = subprocess.check_output(
+            out = check_output_hidden(
                 "netsh interface ipv6 show route", shell=True, timeout=5,
             ).decode("utf-8", errors="replace")
             for line in out.splitlines():
@@ -88,7 +88,7 @@ def _detect_ipv6_gateway() -> str | None:
                         except Exception:
                             return None
         else:  # darwin and other unix
-            out = subprocess.check_output(
+            out = check_output_hidden(
                 "netstat -rn -f inet6", shell=True, timeout=5,
             ).decode("utf-8", errors="replace")
             for line in out.splitlines():

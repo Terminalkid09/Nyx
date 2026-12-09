@@ -42,6 +42,21 @@ def test_balanced_headers_look_like_a_browser(controller):
     assert "Accept-Language" in headers
 
 
+def test_client_hints_stay_consistent_with_the_chosen_user_agent(controller):
+    controller._random.choice = lambda values: values[0]
+    headers = controller.headers()
+    assert "Chrome/131" in headers["User-Agent"]
+    assert headers["Sec-CH-UA-Platform"] == '"Windows"'
+    assert headers["Sec-CH-UA-Mobile"] == "?0"
+    assert 'Google Chrome";v="131"' in headers["Sec-CH-UA"]
+
+
+def test_explicit_user_agent_does_not_get_mismatched_client_hints(controller):
+    headers = controller.headers({"User-Agent": "Custom/1.0"})
+    assert "Sec-CH-UA" not in headers
+    assert "Sec-CH-UA-Platform" not in headers
+
+
 def test_explicit_headers_are_never_overwritten(controller):
     headers = controller.headers({
         "User-Agent": "Custom/1.0",
@@ -135,6 +150,8 @@ def test_snapshot_exposes_profiles_and_limits(controller):
     assert snapshot["profile"] == "balanced"
     assert set(snapshot["available_profiles"]) == {"off", "balanced", "paranoid"}
     assert snapshot["available_profiles"]["off"]["min_interval_ms"] == 0
+    assert snapshot["ua_client_hints"] == 4
+    assert snapshot["browser_profiles"] == 6
 
 
 def test_global_controller_reports_its_profile():

@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react'
-import { Settings2, Save, EyeOff } from 'lucide-react'
+import { Settings2, Save, EyeOff, Eye } from 'lucide-react'
 import {
   getAllSettings,
   updateProxySettings,
   getStealth,
   updateStealth,
+  previewStealth,
   AllSettings,
+  StealthPreview,
   StealthState,
 } from '../../api/endpoints/settings'
 
@@ -22,6 +24,8 @@ export function Settings() {
   const [stealthProfile, setStealthProfile] = useState('balanced')
   const [savingStealth, setSavingStealth] = useState(false)
   const [stealthMsg, setStealthMsg] = useState('')
+  const [stealthPreview, setStealthPreview] = useState<StealthPreview | null>(null)
+  const [previewing, setPreviewing] = useState(false)
 
   useEffect(() => {
     let mounted = true
@@ -53,6 +57,15 @@ export function Settings() {
     } catch (e: any) {
       setMsg(e?.response?.data?.detail || 'Failed to save')
     } finally { setSaving(false) }
+  }
+
+  const handlePreviewStealth = async () => {
+    setPreviewing(true); setStealthMsg('')
+    try {
+      setStealthPreview(await previewStealth())
+    } catch (e: any) {
+      setStealthMsg(e?.response?.data?.detail || 'Could not preview stealth headers')
+    } finally { setPreviewing(false) }
   }
 
   const handleSaveStealth = async () => {
@@ -147,16 +160,40 @@ export function Settings() {
             {(stealth?.available_profiles?.[stealthProfile]?.description) || ''}
           </p>
         </div>
-        <button onClick={handleSaveStealth} disabled={savingStealth} className="bg-purple-600 hover:bg-purple-700 disabled:opacity-40 px-4 py-2 rounded text-sm font-medium text-white flex items-center gap-2 transition-colors">
-          <Save className="w-4 h-4" /> {savingStealth ? 'Saving...' : 'Apply'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={handleSaveStealth} disabled={savingStealth} className="bg-purple-600 hover:bg-purple-700 disabled:opacity-40 px-4 py-2 rounded text-sm font-medium text-white flex items-center gap-2 transition-colors">
+            <Save className="w-4 h-4" /> {savingStealth ? 'Saving...' : 'Apply'}
+          </button>
+          <button onClick={handlePreviewStealth} disabled={previewing} className="border border-gray-700 hover:bg-gray-800 disabled:opacity-40 px-4 py-2 rounded text-sm font-medium text-gray-300 flex items-center gap-2 transition-colors">
+            <Eye className="w-4 h-4" /> {previewing ? 'Previewing...' : 'Preview headers'}
+          </button>
+        </div>
         {stealthMsg && <p className="text-xs text-green-400">{stealthMsg}</p>}
+        {stealthPreview && (
+          <div className="border-t border-gray-800 pt-3 space-y-2" data-testid="stealth-preview">
+            <div className="text-[10px] uppercase tracking-wide text-gray-500">
+              Headers added by `{stealthPreview.profile}` (explicit headers always win)
+            </div>
+            <dl className="space-y-1 font-mono text-[11px]">
+              {Object.entries(stealthPreview.added).map(([name, value]) => (
+                <div key={name} className="flex gap-2">
+                  <dt className="text-purple-300 shrink-0">{name}:</dt>
+                  <dd className="text-gray-400 break-all">{value}</dd>
+                </div>
+              ))}
+              {Object.keys(stealthPreview.added).length === 0 && (
+                <p className="text-gray-500">The profile adds nothing to an already complete header set.</p>
+              )}
+            </dl>
+          </div>
+        )}
         {stealth && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 border-t border-gray-800 pt-3">
             <div><span className="text-[10px] text-gray-500">Paced requests</span><p className="text-sm text-gray-200 font-mono">{stealth.stats.requests_paced}</p></div>
             <div><span className="text-[10px] text-gray-500">Blocked answers</span><p className="text-sm text-gray-200 font-mono">{stealth.stats.blocked_responses}</p></div>
             <div><span className="text-[10px] text-gray-500">Backoffs</span><p className="text-sm text-gray-200 font-mono">{stealth.stats.backoffs}</p></div>
             <div><span className="text-[10px] text-gray-500">Hosts tracked</span><p className="text-sm text-gray-200 font-mono">{stealth.hosts_tracked}</p></div>
+            <div><span className="text-[10px] text-gray-500">UA-CH profiles</span><p className="text-sm text-gray-200 font-mono">{stealth.ua_client_hints}/{stealth.browser_profiles}</p></div>
           </div>
         )}
       </div>

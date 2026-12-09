@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Globe, Play, XCircle, Settings, List, FileText, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import {  } from '../../api/client'
-import { startCrawl, stopCrawl, listCrawlJobs, getCrawlStatus, type CrawlJob } from '../../api/endpoints/crawler'
+import {
+  startCrawl, stopCrawl, listCrawlJobs, getCrawlStatus, getSiteMap, scanSiteMap, resumeCrawl,
+  type CrawlEndpoint, type CrawlJob,
+} from '../../api/endpoints/crawler'
 import { useJobsStore } from '../../store/useJobsStore'
 import { useSessionStore } from '../../store/useSessionStore'
 
@@ -199,6 +202,9 @@ export function Crawler() {
   const [progress, setProgress] = useState(0)
   const [discovered, setDiscovered] = useState<string[]>([])
   const [forms, setForms] = useState<any[]>([])
+  const [endpoints, setEndpoints] = useState<CrawlEndpoint[]>([])
+  const [selectedUrls, setSelectedUrls] = useState<string[]>([])
+  const [scanNotice, setScanNotice] = useState('')
   const [jobs, setJobs] = useState<CrawlJob[]>([])
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
 
@@ -211,9 +217,12 @@ export function Crawler() {
     setError('')
     setStatus('Starting crawl...')
     setProgress(0)
-    setDiscovered([])
-    setForms([])
-    startTimeRef.current = Date.now()
+          setDiscovered([])
+      setForms([])
+      setEndpoints([])
+      setSelectedUrls([])
+      setScanNotice('')
+      startTimeRef.current = Date.now()
 
     const formFillObj: Record<string, string> = {}
     formFillConfig.forEach(([k, v]) => { if (k) formFillObj[k] = v })
@@ -268,6 +277,7 @@ export function Crawler() {
         const active = jobList.find((j) => j.id === selectedJobId)
         if (active) {
           setDiscovered(active.discovered_urls || [])
+          if (active.endpoints) setEndpoints(active.endpoints)
           setProgress(active.progress)
           setStatus(active.status)
           if (active.status === 'completed' || active.status === 'stopped' || active.status === 'failed') {
@@ -315,13 +325,56 @@ export function Crawler() {
 
   const viewJob = async (jobId: string) => {
     setSelectedJobId(jobId)
+    setSelectedUrls([])
+    setScanNotice('')
     try {
       const job = await getCrawlStatus(jobId)
       setDiscovered(job.discovered_urls || [])
+      setEndpoints(job.endpoints || [])
       setProgress(job.progress)
       setStatus(job.status)
+      try {
+        const map = await getSiteMap(jobId)
+        if (map.endpoints?.length) setEndpoints(map.endpoints)
+      } catch {
+        // The in-memory job may be gone after a restart; the status already has
+        // what the checkpoint exposed.
+      }
     } catch {
       // ignore
+    }
+  }
+
+  const toggleUrl = (url: string) => {
+    setSelectedUrls((current) =>
+      current.includes(url) ? current.filter((item) => item !== url) : [...current, url]
+    )
+  }
+
+  const scanSelected = async () => {
+    if (!selectedJobId || selectedUrls.length === 0) return
+    try {
+      const result = await scanSiteMap(selectedJobId, {
+        urls: selectedUrls,
+        checks: ['xss', 'sqli', 'ssti', 'lfi', 'open_redirect'],
+        depth: 'balanced',
+      })
+      setScanNotice(`Queued ${result.queued} active scan job(s). Open Workbench → Scanner to follow them.`)
+    } catch (err: any) {
+      setScanNotice(err.response?.data?.detail || err.message)
+    }
+  }
+
+  const resumeJob = async (jobId: string) => {
+    try {
+      await resumeCrawl(jobId)
+      setCurrentJobId(jobId)
+      setSelectedJobId(jobId)
+      setLoading(true)
+      setStatus('Running...')
+      refreshJobs()
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
     }
   }
 
@@ -528,6 +581,47 @@ export function Crawler() {
                   ))}
                 </div>
 
+                <div className="bg-gray-900 border border-gray-800 rounded p-2 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-gray-400">
+                      Site Map endpoints ({endpoints.length})
+                    </span>
+                    <button
+                      className="text-[10px] text-purple-400 hover:text-purple-300"
+                      onClick={() => setSelectedUrls(endpoints.map((e) => e.url))}
+                      disabled={endpoints.length === 0}
+                    >
+                      Select all
+                    </button>
+                  </div>
+                  {endpoints.length === 0 && (
+                    <div className="text-xs text-gray-600 italic">No endpoints discovered yet</div>
+                  )}
+                  <div className="max-h-40 overflow-auto space-y-0.5">
+                    {endpoints.map((endpoint, i) => (
+                      <label key={`${endpoint.method}-${endpoint.url}-${i}`} className="flex items-center gap-1.5 text-[10px] text-gray-400 font-mono cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedUrls.includes(endpoint.url)}
+                          onChange={() => toggleUrl(endpoint.url)}
+                          className="accent-purple-500"
+                        />
+                        <span className="text-purple-300 shrink-0">{endpoint.method}</span>
+                        <span className="truncate" title={endpoint.url}>{endpoint.url}</span>
+                        <span className="text-gray-600 shrink-0">{endpoint.source}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <button
+                    className="bg-purple-600 hover:bg-purple-700 px-2 py-1 rounded text-[10px] font-medium disabled:opacity-40"
+                    onClick={scanSelected}
+                    disabled={selectedUrls.length === 0}
+                  >
+                    Scan selected ({selectedUrls.length})
+                  </button>
+                  {scanNotice && <div className="text-[10px] text-emerald-300">{scanNotice}</div>}
+                </div>
+
                 {forms.length > 0 && (
                   <div>
                     <span className="text-xs text-gray-400 block mb-1">
@@ -575,6 +669,15 @@ export function Crawler() {
                           onClick={(e) => { e.stopPropagation(); stopCrawl(job.id).then(refreshJobs) }}
                         >
                           <XCircle size={14} />
+                        </button>
+                      )}
+                      {(job.status === 'stopped' || job.status === 'failed') && (
+                        <button
+                          className="text-emerald-400 hover:text-emerald-300 ml-2"
+                          title="Resume from checkpoint"
+                          onClick={(e) => { e.stopPropagation(); resumeJob(job.id) }}
+                        >
+                          <Play size={14} />
                         </button>
                       )}
                     </div>

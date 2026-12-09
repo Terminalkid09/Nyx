@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import axios from 'axios'
 import { Users, Loader2, Play, AlertTriangle, ShieldQuestion } from 'lucide-react'
 import { runAbTest, type AbTestResult } from '../../api/endpoints/abTest'
@@ -52,6 +53,8 @@ const labelClass = 'block text-[11px] uppercase tracking-wider text-gray-500 mb-
 
 export function AbTest() {
   const { activeSessionId } = useSessionStore()
+  const location = useLocation()
+  const appliedNav = useRef('')
 
   const [url, setUrl] = useState('')
   const [method, setMethod] = useState('GET')
@@ -67,6 +70,18 @@ export function AbTest() {
   const [result, setResult] = useState<AbTestResult | null>(null)
   const [error, setError] = useState('')
   const [running, setRunning] = useState(false)
+
+  useEffect(() => {
+    if (appliedNav.current === location.key) return
+    appliedNav.current = location.key
+    const state = (location.state || {}) as { url?: string; method?: string; headers?: string; body?: string }
+    if (!state.url) return
+    setUrl(state.url)
+    setMethod(state.method || 'GET')
+    setHeaders(state.headers || '')
+    setBody(state.body || '')
+    setResult(null)
+  }, [location.key, location.state])
 
   const canRun = url.trim().length > 0 && !running
 

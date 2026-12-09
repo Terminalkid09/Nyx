@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { RulesOfEngagement } from '../RoE/RulesOfEngagement'
 import { Verifier } from '../Verifier/Verifier'
 
@@ -68,8 +69,26 @@ describe('RulesOfEngagement', () => {
 })
 
 describe('Verifier', () => {
+  it('prefills the request from a tool handoff', () => {
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/verifier', state: {
+        url: 'http://127.0.0.1:8099/product?id=1',
+        method: 'POST',
+        headers: 'Cookie: sid=a',
+        body: 'q=x',
+      } }]}>
+        <Verifier />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByDisplayValue('http://127.0.0.1:8099/product?id=1')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Cookie: sid=a')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('q=x')).toBeInTheDocument()
+    expect(screen.getByRole('combobox')).toHaveValue('POST')
+  })
+
   it('submits the hypothesis and shows the differential verdict', async () => {
-    render(<Verifier />)
+    render(<MemoryRouter><Verifier /></MemoryRouter>)
 
     fireEvent.change(
       screen.getByPlaceholderText('https://target.test/api/items?id=1'),

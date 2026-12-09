@@ -27,7 +27,7 @@ UNSAFE = (
     "/api/shutdown", "/api/ca", "/api/mitm/start", "/api/mitm/stop",
     "/api/mitm/tls", "/api/mitm/quic", "/api/mitm/udp", "/api/mitm/scan-network",
     "/api/network/capture", "/api/proxy/capture", "/api/backup", "/api/export",
-    "/api/requests/export", "/api/network/export", "/api/settings/proxy",
+    "/api/workbench/export", "/api/network/export", "/api/settings/proxy",
     "/api/collaborator/start", "/api/collaborator/stop",
     "/api/auth/jwt/brute", "/api/auth/jwt/crack",
     # Report generation builds a full document from the DB; covered separately.

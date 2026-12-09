@@ -1,11 +1,14 @@
 import re
 import uuid
-import asyncio
+import json
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import delete, func, or_, select
 from api.deps import get_db
-from core.storage.models import MatchReplaceRule
+from core.config import settings
+from core.storage.models import MatchReplaceRule, MatchReplaceTrace
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/match-replace", tags=["match_replace"])
@@ -58,9 +61,38 @@ class TestInput(BaseModel):
     input_text: str
 
 
+class PreviewInput(BaseModel):
+    match_pattern: str
+    replacement: str = ""
+    is_regex: bool = False
+    input_text: str
+
+
+def _trace_entry(row: MatchReplaceTrace) -> dict:
+    created = row.created_at
+    if created is not None and created.tzinfo is None:
+        # SQLite drops the timezone even for DateTime(timezone=True).
+        from datetime import timezone
+
+        created = created.replace(tzinfo=timezone.utc)
+    return {
+        "id": str(row.id),
+        "ts": created.timestamp() if created else 0.0,
+        "created_at": created.isoformat() if created else None,
+        "rule_id": str(row.rule_id) if row.rule_id else None,
+        "rule": row.rule_name,
+        "scope": row.scope,
+        "direction": row.direction,
+        "method": row.method,
+        "url": row.url,
+        "changes": row.changes or [],
+    }
+
+
 class TestResult(BaseModel):
     replaced_text: str
     match_count: int
+    error: str | None = None
 
 
 import logging
@@ -68,15 +100,16 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def _refresh_match_replace(request: Request):
+async def _refresh_match_replace(request: Request):
+    """Reload in-memory rules before returning from a mutation.
+
+    Fire-and-forget left a window where the API had accepted a rule but the
+    proxy had not seen it yet; an E2E request sent immediately after the POST
+    was not rewritten. Awaiting also surfaces a broken rule now, not later.
+    """
     try:
         engine = request.app.state.match_replace_engine
-        try:
-            asyncio.ensure_future(engine.refresh_rules())
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.create_task(engine.refresh_rules())
+        await engine.refresh_rules()
     except Exception:
         logger.warning("Failed to refresh match-replace rules", exc_info=True)
 
@@ -99,7 +132,7 @@ async def create_rule(body: RuleCreate, request: Request, db: AsyncSession = Dep
     db.add(rule)
     await db.commit()
     await db.refresh(rule)
-    _refresh_match_replace(request)
+    await _refresh_match_replace(request)
     return rule
 
 
@@ -120,7 +153,7 @@ async def update_rule(
         setattr(rule, key, value)
     await db.commit()
     await db.refresh(rule)
-    _refresh_match_replace(request)
+    await _refresh_match_replace(request)
     return rule
 
 
@@ -134,7 +167,7 @@ async def delete_rule(rule_id: uuid.UUID, request: Request, db: AsyncSession = D
         raise HTTPException(404, detail="Rule not found")
     await db.delete(rule)
     await db.commit()
-    _refresh_match_replace(request)
+    await _refresh_match_replace(request)
 
 
 @router.patch("/{rule_id}/toggle", response_model=RuleResponse)
@@ -148,7 +181,7 @@ async def toggle_rule(rule_id: uuid.UUID, request: Request, db: AsyncSession = D
     rule.enabled = not rule.enabled
     await db.commit()
     await db.refresh(rule)
-    _refresh_match_replace(request)
+    await _refresh_match_replace(request)
     return rule
 
 
@@ -170,8 +203,94 @@ async def reorder_rules(
     await db.commit()
     for rule in updated:
         await db.refresh(rule)
-    _refresh_match_replace(request)
+    await _refresh_match_replace(request)
     return updated
+
+
+@router.get("/trace")
+async def rule_trace(
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    direction: str | None = Query(None, pattern="^(request|response)?$"),
+    rule_id: uuid.UUID | None = Query(None),
+    q: str | None = Query(None, max_length=512),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persisted rule applications, newest first, with before/after values."""
+    filters = []
+    if direction:
+        filters.append(MatchReplaceTrace.direction == direction)
+    if rule_id:
+        filters.append(MatchReplaceTrace.rule_id == rule_id)
+    if q:
+        needle = f"%{q}%"
+        filters.append(
+            or_(
+                MatchReplaceTrace.rule_name.ilike(needle),
+                MatchReplaceTrace.url.ilike(needle),
+                MatchReplaceTrace.method.ilike(needle),
+            )
+        )
+
+    count_stmt = select(func.count()).select_from(MatchReplaceTrace)
+    rows_stmt = select(MatchReplaceTrace)
+    if filters:
+        count_stmt = count_stmt.where(*filters)
+        rows_stmt = rows_stmt.where(*filters)
+    total = int((await db.execute(count_stmt)).scalar_one())
+    rows = (
+        await db.execute(
+            rows_stmt.order_by(MatchReplaceTrace.created_at.desc()).offset(offset).limit(limit)
+        )
+    ).scalars().all()
+    return {
+        "items": [_trace_entry(row) for row in rows],
+        "total": total,
+        "limit": settings.MATCH_REPLACE_TRACE_LIMIT,
+        "retention_days": settings.MATCH_REPLACE_TRACE_RETENTION_DAYS,
+    }
+
+
+@router.get("/trace/export")
+async def export_trace(
+    limit: int = Query(1000, ge=1, le=10_000),
+    db: AsyncSession = Depends(get_db),
+):
+    """Download the trace as JSON before clearing it or moving the database."""
+    rows = (
+        await db.execute(
+            select(MatchReplaceTrace)
+            .order_by(MatchReplaceTrace.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    payload = {
+        "exported_at": datetime.now().astimezone().isoformat(),
+        "count": len(rows),
+        "items": [_trace_entry(row) for row in rows],
+    }
+    return JSONResponse(
+        content=json.loads(json.dumps(payload, default=str)),
+        headers={
+            "Content-Disposition": 'attachment; filename="nyx-match-replace-trace.json"'
+        },
+    )
+
+
+@router.delete("/trace", status_code=204)
+async def clear_trace(db: AsyncSession = Depends(get_db)):
+    await db.execute(delete(MatchReplaceTrace))
+    await db.commit()
+
+
+@router.post("/preview", response_model=TestResult)
+async def preview_rule(body: PreviewInput):
+    from modules.match_replace.engine import MatchReplaceEngine
+
+    result = MatchReplaceEngine.preview(
+        body.match_pattern, body.replacement, body.is_regex, body.input_text
+    )
+    return TestResult(**result)
 
 
 @router.put("/{rule_id}/test", response_model=TestResult)

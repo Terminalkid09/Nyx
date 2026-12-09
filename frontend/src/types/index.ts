@@ -6,9 +6,16 @@ export interface NyxRequest {
   url: string
   host: string
   path: string
+  query?: string | null
+  scheme?: string | null
+  port?: number | null
+  source?: string
+  parent_id?: string | null
   http_version: string
+  response_http_version?: string | null
   request_headers: Record<string, string>
   request_body: string | null
+  raw_request?: string | null
   response_status: number | null
   response_reason: string | null
   response_headers: Record<string, string> | null
@@ -16,6 +23,12 @@ export interface NyxRequest {
   response_content_type: string | null
   response_size_bytes: number | null
   response_time_ms: number | null
+  raw_response?: string | null
+  redirect_chain?: { url: string; status: number | null; location: string | null }[] | null
+  set_cookie?: string[] | null
+  timing?: Record<string, unknown> | null
+  proxy_used?: string | null
+  tls_alpn?: string | null
   is_flagged: boolean
   tags: string[]
   api_type: 'rest' | 'graphql' | 'grpc' | null
@@ -41,6 +54,11 @@ export interface NyxFinding {
   cvss_vector?: string | null
   url?: string
   param?: string
+  location?: string | null
+  payload?: string | null
+  confidence?: string | null
+  evidence_request_id?: string | null
+  details?: Record<string, unknown> | null
 }
 
 export interface NyxSession {
@@ -68,9 +86,15 @@ export interface InterceptorRule {
 
 export interface InterceptedItem {
   id: string
-  request_id: string
+  request_id?: string
   created_at: string
+  kind?: 'http' | 'websocket'
   direction: string
+  is_binary?: boolean
+  body_encoding?: 'text' | 'hex'
+  payload?: string | null
+  payload_size?: number
+  ws_message_index?: number
   status: string
   method: string | null
   url: string | null
@@ -84,6 +108,7 @@ export interface InterceptedItem {
   response_body: string | null
   modified_method: string | null
   modified_url: string | null
+  modified_status: number | null
   modified_headers: Record<string, string> | null
   modified_body: string | null
   action: string | null

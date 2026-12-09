@@ -114,7 +114,7 @@ export function PassiveFindings() {
         headers: req.request_headers,
         body: req.request_body,
       })
-      navigate('/repeater')
+      navigate('/workbench?tool=repeater')
     } catch {
       // silently fail
     }
@@ -267,7 +267,7 @@ export function PassiveFindings() {
                             if (req) {
                               const body = req.request_body ? `\r\n${req.request_body}` : ''
                               setFuzzerTarget(req.id, `${req.method || 'GET'} ${req.path || f.url} HTTP/1.1\r\nHost: ${req.host || 'localhost'}\r\n${body}`)
-                              navigate('/fuzzer')
+                              navigate('/workbench?tool=intruder')
                             }
                           }}
                         >
@@ -293,6 +293,20 @@ export function PassiveFindings() {
                       </div>
                     )}
                   </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono">
+                  {f.location && <span className="px-1.5 py-0.5 rounded bg-sky-900/30 text-sky-300">location: {f.location}</span>}
+                  {f.param && <span className="px-1.5 py-0.5 rounded bg-purple-900/30 text-purple-300">param: {f.param}</span>}
+                  {f.confidence && (
+                    <span className={`px-1.5 py-0.5 rounded ${
+                      f.confidence === 'confirmed'
+                        ? 'bg-emerald-900/30 text-emerald-300'
+                        : 'bg-amber-900/30 text-amber-300'
+                    }`}>
+                      {f.confidence}
+                    </span>
+                  )}
+                  {f.payload && <span className="px-1.5 py-0.5 rounded bg-gray-800 text-gray-300 truncate max-w-[240px]" title={f.payload}>payload: {f.payload}</span>}
                 </div>
                 <p className="text-xs text-gray-400">{f.description}</p>
                 {f.evidence && (

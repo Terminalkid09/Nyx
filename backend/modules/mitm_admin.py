@@ -15,6 +15,7 @@ import os
 import platform
 import subprocess
 
+from core.proc import run_hidden
 from core.proxy.engine import setup_transparent_redirect
 from modules.ndp_spoof import is_ipv6
 
@@ -44,7 +45,7 @@ def ensure_windows_firewall(port: int, protocol: str = "TCP", rule_prefix: str =
         return True
     rule_name = f"{rule_prefix} {protocol} {port}"
     try:
-        check = subprocess.run(
+        check = run_hidden(
             ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
             capture_output=True, text=True, timeout=20,
         )
@@ -52,7 +53,7 @@ def ensure_windows_firewall(port: int, protocol: str = "TCP", rule_prefix: str =
         if f"Rule Name:\n{rule_name}".replace("\0", "") in check.stdout or rule_name in check.stdout:
             logger.info("Firewall rule '%s' already present", rule_name)
             return True
-        result = subprocess.run(
+        result = run_hidden(
             [
                 "netsh", "advfirewall", "firewall", "add", "rule",
                 f"name={rule_name}",
@@ -65,7 +66,7 @@ def ensure_windows_firewall(port: int, protocol: str = "TCP", rule_prefix: str =
             logger.warning("Firewall rule failed (rc=%d): %s", result.returncode, result.stderr.strip()[:200])
             return False
         # Transactional: verify the rule now exists; roll back if not.
-        verify = subprocess.run(
+        verify = run_hidden(
             ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
             capture_output=True, text=True, timeout=20,
         )
@@ -85,7 +86,7 @@ def remove_windows_firewall(proxy_port: int, protocol: str = "TCP", rule_prefix:
         return
     rule_name = f"{rule_prefix} {protocol} {proxy_port}"
     try:
-        subprocess.run(
+        run_hidden(
             ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_name}"],
             capture_output=True, text=True, timeout=20,
         )

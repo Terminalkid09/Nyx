@@ -63,18 +63,34 @@ Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=12
 ```bash
 cd backend && python -m pytest -q && python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
-cd desktop && npm ci
+cd desktop && npm ci && node e2e/run.mjs   # real Electron + backend + proxy + local target
+cd desktop && npm run demo:quick           # ~1 minute: raw WebM + screenshots
+cd desktop && npm run demo:tour            # ~3-minute full tour
 ```
 
 CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 
 ---
 
+## Demos
+
+![Workbench history](docs/assets/demo/tour/01-history.png)
+
+[![Animated preview of the Nyx quick tour](docs/assets/demo/nyx-quick.gif)](docs/assets/demo/nyx-quick.mp4)
+
+[▶ Quick tour — 36s MP4](docs/assets/demo/nyx-quick.mp4) · [▶ Full tour — 2m24 MP4](docs/assets/demo/nyx-tour.mp4) · [all tour screenshots](docs/DEMO.md#screenshot-gallery) · [diagram sources and rendered diagrams](docs/DIAGRAMS.md)
+
+Both tours run the real Electron shell, backend and proxy. The quick cut shows capture, Repeater and testfire.net; the full tour adds Intruder, HTTP/WebSocket interception, Match & Replace, SQLi/XSS, Triage, Verifier, Auto Exploit, A/B, Import API, MITM, Network and RoE. The videos are H.264 MP4 so browsers and mobile devices can play them; GitHub shows the animated GIF inline, and the MP4 links open the full recording. The older deterministic/browser-only demos and the installed CDP smoke remain in [docs/DEMO.md](docs/DEMO.md).
+
+---
+
 ## Features
 
+- **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, reliable `source=browser` tagging, one shared **Send to** menu that carries method/URL/headers/body and request/session IDs into Repeater, Scanner, Intruder, Verifier, A/B Test and Sequencer, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
 - **Traffic**: intercepting proxy, HTTPS, WebSockets, Site Map, HAR, PCAP, LAN capture, activity monitor.
 - **MITM**: regular/transparent, ARP/DHCP/NDP/DNS spoofing, CA portal, QUIC blocking, WiFi AP, WinDivert. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-- **Scanning**: 210+ passive, ~150 active checks, custom regex, content discovery, Playwright crawler, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
+- **Scanning**: 210+ passive, ~150 active checks, normalized query/form/JSON/XML/cookie/header/path context, baseline/control confirmation, shared wordlist catalog, crawler resume + Site Map handoff, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
+- **Burp-style control**: interceptor queue with request/response editing, diff, forward-all/drop-all, TTL; Match & Replace preview, trace and response rewrite.
 - **Tools**: Repeater, Fuzzer, Interceptor, Match&Replace, Sequencer, Comparer, Decoder, API inspector, session handling, A/B, auth tester.
 - **Automation**: scheduled scans, webhooks, auto-report, auto-exploit, recommendations, scan policies/templates, OAST collaborator.
 - **Reporting**: JSON/HTML/Markdown, OWASP/PCI-DSS/GDPR/NIS2/ISO, triage, evidence.
@@ -87,6 +103,10 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 | Doc | Use |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
+| [docs/DEMO.md](docs/DEMO.md) | quick/full tours, screenshots, real E2E and installer smoke |
+| [docs/DIAGRAMS.md](docs/DIAGRAMS.md) | draw.io sources, rendered diagrams and editing |
+| [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | delivered depth, acceptance checklist and remaining limits |
+| [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |
 | [docs/TESTING.md](docs/TESTING.md) | Track 1/2/3, test targets |
 | [docs/TESTING_MITM.md](docs/TESTING_MITM.md) | MITM simulation + CA on/off |
@@ -97,13 +117,14 @@ CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
 | [docs/threat-model.md](docs/threat-model.md) | threat model |
 | [docs/NYX_USER_GUIDE.md](docs/NYX_USER_GUIDE.md) | per-tab guide |
 | [docs/NYX_TEST_MATRIX.md](docs/NYX_TEST_MATRIX.md) | API coverage matrix |
-| [docs/REFERENCE.md](docs/REFERENCE.md) | full original long reference |
+| [docs/FEATURES.md](docs/FEATURES.md) | every feature, how it works, and its limits |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | how to contribute |
 | [CHANGELOG.md](CHANGELOG.md) | user-visible changes |
 
 ---
 
 ## Environment
 
-`DATABASE_URL`, `NYX_HOME`, `PROXY_HOST`, `PROXY_PORT`, `API_HOST`, `API_PORT`, `MAX_BODY_SIZE_BYTES`, `NYX_SQLCIPHER_KEY`, `API_REQUIRE_SESSION_TOKEN`, `PLAYWRIGHT_BROWSERS_PATH`, `NYX_FRONTEND_DIST`. Full table in `docs/REFERENCE.md`. `API_HOST=127.0.0.1`; `PROXY_HOST=127.0.0.1` recommended.
+`DATABASE_URL`, `NYX_HOME`, `PROXY_HOST`, `PROXY_PORT`, `API_HOST`, `API_PORT`, `MAX_BODY_SIZE_BYTES`, `NYX_SQLCIPHER_KEY`, `API_REQUIRE_SESSION_TOKEN`, `PLAYWRIGHT_BROWSERS_PATH`, `NYX_FRONTEND_DIST`. Full table in `docs/FEATURES.md#14-environment-variables`. `API_HOST=127.0.0.1`; `PROXY_HOST=127.0.0.1` recommended.
 
 MIT.

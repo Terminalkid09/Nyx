@@ -56,11 +56,25 @@ class Request(Base):
     url: Mapped[str] = mapped_column(Text)
     host: Mapped[str] = mapped_column(String(512), index=True)
     path: Mapped[str] = mapped_column(Text)
+    query: Mapped[str | None] = mapped_column(Text)
+    scheme: Mapped[str | None] = mapped_column(String(8))
+    port: Mapped[int | None] = mapped_column(Integer)
+
+    # Where this row came from: proxy capture, Repeater, Intruder, Scanner.
+    # Active tools link back to the captured request they were built from via
+    # parent_id (soft reference: SQLite cannot add a self-FK in place).
+    source: Mapped[str] = mapped_column(
+        String(16), default="proxy", server_default="proxy", nullable=False
+    )
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
+
     http_version: Mapped[str] = mapped_column(String(8), default="HTTP/1.1")
+    response_http_version: Mapped[str | None] = mapped_column(String(8))
     request_headers: Mapped[dict] = mapped_column(JSON, default=dict)
     request_body: Mapped[str | None] = mapped_column(Text)
     request_body_binary: Mapped[bytes | None] = mapped_column(LargeBinary)
     is_body_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    raw_request: Mapped[str | None] = mapped_column(Text)
 
     response_status: Mapped[int | None] = mapped_column(Integer, index=True)
     response_reason: Mapped[str | None] = mapped_column(String(128))
@@ -70,6 +84,7 @@ class Request(Base):
     response_content_type: Mapped[str | None] = mapped_column(String(256))
     response_size_bytes: Mapped[int | None] = mapped_column(Integer)
     response_time_ms: Mapped[int | None] = mapped_column(Integer)
+    raw_response: Mapped[str | None] = mapped_column(Text)
 
     is_flagged: Mapped[bool] = mapped_column(Boolean, default=False)
     tags: Mapped[dict] = mapped_column(JSON, default=list)
@@ -78,6 +93,16 @@ class Request(Base):
 
     tls_version: Mapped[str | None] = mapped_column(String(16))
     tls_cipher: Mapped[str | None] = mapped_column(String(128))
+    tls_alpn: Mapped[str | None] = mapped_column(String(32))
+    tls_sni: Mapped[str | None] = mapped_column(String(255))
+    proxy_used: Mapped[str | None] = mapped_column(String(255))
+
+    # Active-tool metadata. ``timing`` is a small dict instead of a dozen
+    # mostly-null columns; ``redirect_chain`` keeps the hop-by-hop story that
+    # the final status alone hides.
+    timing: Mapped[dict | None] = mapped_column(JSON)
+    redirect_chain: Mapped[list | None] = mapped_column(JSON)
+    set_cookie: Mapped[list | None] = mapped_column(JSON)
 
     session: Mapped["Session"] = relationship(back_populates="requests")
     findings: Mapped[list["Finding"]] = relationship(back_populates="request")
@@ -85,6 +110,7 @@ class Request(Base):
     __table_args__ = (
         Index("ix_requests_session_timestamp", "session_id", "timestamp"),
         Index("ix_requests_host_method", "host", "method"),
+        Index("ix_requests_source_timestamp", "source", "timestamp"),
         # Headers are JSON: a btree index over the blob never served a query and
         # Postgres refuses it outright ("data type json has no default operator
         # class"), which made the Docker stack impossible to start.
@@ -106,6 +132,21 @@ class Finding(Base):
     evidence: Mapped[str | None] = mapped_column(Text)
     remediation: Mapped[str | None] = mapped_column(Text)
     cwe: Mapped[str | None] = mapped_column(String(32))
+    # First-class finding context. Without these a result says "XSS" but not
+    # which input proved it, so two different locations collapse into one and
+    # triage cannot replay the evidence. ``details`` holds check-specific data
+    # (JSON pointer, header name, probe/baseline status) without adding a
+    # sparse column for every check.
+    location: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    param: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    confidence: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    evidence_request_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Cross-scan identity: module + weakness + parameter + URL. Unlike the
+    # in-run set, this survives a restart and stops the same finding from being
+    # stored again by every queued scan of the same endpoint.
+    dedupe_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     cvss_score: Mapped[float | None] = mapped_column(nullable=True)
     cvss_vector: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
@@ -126,6 +167,8 @@ class Finding(Base):
 
     __table_args__ = (
         Index("ix_findings_session_severity", "session_id", "severity"),
+        Index("ix_findings_session_dedupe", "session_id", "dedupe_key"),
+        Index("ix_findings_session_location", "session_id", "location"),
     )
 
 
@@ -168,6 +211,34 @@ class MatchReplaceRule(Base):
     order: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class MatchReplaceTrace(Base):
+    """One Match & Replace application, persisted so it survives a restart.
+
+    The trace is evidence: a rule that silently rewrote live traffic must stay
+    auditable after the proxy process exits. Rows are bounded by
+    ``MATCH_REPLACE_TRACE_LIMIT`` and ``MATCH_REPLACE_TRACE_RETENTION_DAYS`` so
+    "permanent" does not mean "unbounded".
+    """
+
+    __tablename__ = "match_replace_traces"
+    __table_args__ = (
+        Index("ix_match_replace_traces_created_at", "created_at"),
+        Index("ix_match_replace_traces_rule_id", "rule_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # Soft reference: deleting a rule must not erase the audit of what it did.
+    rule_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    rule_name: Mapped[str] = mapped_column(String(255), default="")
+    scope: Mapped[str] = mapped_column(String(32), default="")
+    direction: Mapped[str] = mapped_column(String(16), default="request")
+    method: Mapped[str] = mapped_column(String(16), default="")
+    url: Mapped[str] = mapped_column(Text, default="")
+    changes: Mapped[dict] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class FuzzJob(Base):
     __tablename__ = "fuzz_jobs"
 
@@ -183,6 +254,9 @@ class FuzzJob(Base):
     positions: Mapped[dict] = mapped_column(JSON, default=list)
     grep_matches: Mapped[dict] = mapped_column(JSON, default=list)
     extractors: Mapped[dict] = mapped_column(JSON, default=list)
+    # Per-attack transport policy: redirects, TLS verification, HTTP version,
+    # proxy, timeout, concurrency, jitter, cookie jar and stop-on-match.
+    options: Mapped[dict | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(16), default="pending")
     total_requests: Mapped[int] = mapped_column(Integer, default=0)
     completed_requests: Mapped[int] = mapped_column(Integer, default=0)
@@ -273,6 +347,7 @@ class InterceptedItem(Base):
     status: Mapped[str] = mapped_column(String(16), default="paused")
     modified_method: Mapped[str | None] = mapped_column(String(16))
     modified_url: Mapped[str | None] = mapped_column(Text)
+    modified_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     modified_headers: Mapped[dict | None] = mapped_column(JSON)
     modified_body: Mapped[str | None] = mapped_column(Text)
     action: Mapped[str | None] = mapped_column(String(16))

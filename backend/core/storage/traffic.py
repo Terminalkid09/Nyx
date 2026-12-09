@@ -3,6 +3,8 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
+from urllib.parse import urlsplit
+
 from sqlalchemy import delete, select, func
 from sqlalchemy.exc import IntegrityError
 
@@ -12,6 +14,13 @@ from core.storage.models import Request, Session
 from core.config import settings
 
 DEFAULT_SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+KNOWN_CAPTURE_SOURCES = {"proxy", "browser"}
+
+
+def _source(event: dict) -> str:
+    """Capture provenance from the proxy logger; never trust arbitrary values."""
+    source = str(event.get("source") or "proxy").lower()
+    return source if source in KNOWN_CAPTURE_SOURCES else "proxy"
 # Dedicated session for MITM-captured traffic. MITM start stamps the proxy
 # with this fixed ID and the frontend switches the active session to it, so
 # intercepted traffic is always visible in the Proxy tab — independent of
@@ -20,6 +29,41 @@ DEFAULT_SESSION_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 # Default Session).
 MITM_SESSION_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 logger = logging.getLogger(__name__)
+
+
+def _raw_request(event: dict) -> str:
+    """Readable request view for records captured by the proxy.
+
+    The proxy hands us the parsed fields, not the original bytes. Rebuilding the
+    request line and headers still gives history a stable representation (and
+    keeps active-tool records in the same shape).
+    """
+    parsed = urlsplit(event.get("url") or "")
+    path = event.get("path") or parsed.path or "/"
+    query = event.get("query")
+    if query:
+        path = f"{path}?{query}"
+    headers = {str(k): str(v) for k, v in (event.get("request_headers") or {}).items()}
+    if not any(k.lower() == "host" for k in headers) and parsed.netloc:
+        headers["Host"] = parsed.netloc
+    version = event.get("http_version") or "HTTP/1.1"
+    body = event.get("request_body") or ""
+    lines = [f"{event.get('method', 'GET')} {path} {version}"]
+    lines.extend(f"{k}: {v}" for k, v in headers.items())
+    return "\r\n".join(lines) + "\r\n\r\n" + body
+
+
+def _raw_response(event: dict) -> str:
+    status = event.get("status")
+    if status is None:
+        return ""
+    reason = event.get("reason") or ""
+    version = event.get("http_version") or "HTTP/1.1"
+    headers = {str(k): str(v) for k, v in (event.get("headers") or {}).items()}
+    body = event.get("body") or ""
+    lines = [f"{version} {status}{f' {reason}' if reason else ''}"]
+    lines.extend(f"{k}: {v}" for k, v in headers.items())
+    return "\r\n".join(lines) + "\r\n\r\n" + body
 
 
 class TrafficStorageService:
@@ -120,12 +164,33 @@ class TrafficStorageService:
         if not request_id:
             return
         body, truncated = self._body(event.get("request_body"))
+        parsed = urlsplit(event.get("url") or "")
         async with AsyncSessionLocal() as db:
             existing = await db.get(Request, request_id)
             if existing:
                 return
             try:
-                db.add(Request(id=request_id, session_id=self._uuid(event.get("session_id"), DEFAULT_SESSION_ID), method=event.get("method", "GET")[:16], url=event.get("url", ""), host=event.get("host", "")[:512], path=event.get("path", ""), request_headers=event.get("request_headers") or {}, request_body=body, is_body_truncated=truncated))
+                db.add(Request(
+                    id=request_id,
+                    session_id=self._uuid(event.get("session_id"), DEFAULT_SESSION_ID),
+                    source=_source(event),
+                    method=(event.get("method") or "GET")[:16],
+                    url=event.get("url") or "",
+                    host=(event.get("host") or "")[:512],
+                    path=event.get("path") or parsed.path or "/",
+                    query=event.get("query") or parsed.query or None,
+                    scheme=event.get("scheme") or parsed.scheme or None,
+                    port=event.get("port") or parsed.port,
+                    http_version=event.get("http_version") or "HTTP/1.1",
+                    request_headers=event.get("request_headers") or {},
+                    request_body=body,
+                    is_body_truncated=truncated,
+                    raw_request=_raw_request(event),
+                    tls_version=event.get("tls_version"),
+                    tls_cipher=event.get("tls_cipher"),
+                    tls_alpn=event.get("tls_alpn"),
+                    tls_sni=event.get("tls_sni") or event.get("host") or None,
+                ))
                 await db.commit()
             except IntegrityError:
                 await db.rollback()
@@ -139,7 +204,27 @@ class TrafficStorageService:
             request = await db.get(Request, request_id)
             if not request:
                 try:
-                    request = Request(id=request_id, session_id=self._uuid(event.get("session_id"), DEFAULT_SESSION_ID), method=event.get("method", "GET")[:16], url=event.get("url", ""), host=event.get("host", "")[:512], path=event.get("path", ""), request_headers=event.get("request_headers") or {}, request_body=event.get("request_body"))
+                    parsed = urlsplit(event.get("url") or "")
+                    request = Request(
+                        id=request_id,
+                        session_id=self._uuid(event.get("session_id"), DEFAULT_SESSION_ID),
+                        source=_source(event),
+                        method=(event.get("method") or "GET")[:16],
+                        url=event.get("url") or "",
+                        host=(event.get("host") or "")[:512],
+                        path=event.get("path") or parsed.path or "/",
+                        query=event.get("query") or parsed.query or None,
+                        scheme=event.get("scheme") or parsed.scheme or None,
+                        port=event.get("port") or parsed.port,
+                        http_version=event.get("http_version") or "HTTP/1.1",
+                        request_headers=event.get("request_headers") or {},
+                        request_body=event.get("request_body"),
+                        raw_request=_raw_request(event),
+                        tls_version=event.get("tls_version"),
+                        tls_cipher=event.get("tls_cipher"),
+                        tls_alpn=event.get("tls_alpn"),
+                        tls_sni=event.get("tls_sni") or event.get("host") or None,
+                    )
                     db.add(request)
                     await db.commit()
                     await db.refresh(request)
@@ -149,11 +234,15 @@ class TrafficStorageService:
                     if not request:
                         return
             request.response_status = event.get("status")
+            request.response_reason = event.get("reason")
             request.response_headers = event.get("headers") or {}
             request.response_body = body
             request.response_content_type = event.get("content_type")
             request.response_size_bytes = event.get("size_bytes")
             request.response_time_ms = event.get("response_time_ms")
+            request.raw_response = _raw_response(event)
+            request.response_http_version = event.get("http_version") or request.http_version
+            request.timing = {"total_ms": event.get("response_time_ms") or 0}
             request.is_body_truncated = request.is_body_truncated or truncated
             await db.commit()
 

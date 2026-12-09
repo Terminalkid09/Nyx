@@ -17,7 +17,7 @@ class TestActiveCheckBasics:
             cache_deception, cors_misconfig_active, csrf_active,
             host_header_injection, hpp, idor, jwt_none_active,
             ldap_injection_active, nosqli, oauth_misconfig, open_redirect,
-            parameter_pollution, race_condition, request_smuggling,
+            race_condition, request_smuggling,
             session_fixation, ssti, xpath_injection_active, xst,
         )
         checks = [
@@ -37,7 +37,6 @@ class TestActiveCheckBasics:
             nosqli.NoSqlInjectionCheck(),
             oauth_misconfig.OAuthMisconfigCheck(),
             open_redirect.OpenRedirectCheck(),
-            parameter_pollution.ParameterPollutionCheck(),
             race_condition.RaceConditionCheck(),
             request_smuggling.RequestSmugglingCheck(),
             session_fixation.SessionFixationCheck(),

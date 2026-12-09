@@ -9,6 +9,7 @@ from core.events.bus import EventBus
 from modules.scanner.base_check import BaseCheck
 from core.storage.finding_events import persist_results
 from modules.scanner.cvss_mapper import get_cvss_for_cwe
+from modules.scanner.finding_metadata import derive_finding_metadata
 from modules.scanner.passive.checks.alapca import AlapcaCheck
 from modules.scanner.passive.checks.auth_account_lockout import AuthAccountLockoutCheck
 from modules.scanner.passive.checks.auth_default_creds import AuthDefaultCredsCheck
@@ -535,13 +536,21 @@ class PassiveScanner:
                 unique_results = []
                 for result in results:
                     if result.triggered:
+                        # Give every passive check the same structured context:
+                        # evidence text often names the parameter but the check
+                        # never set it, which made two locations collapse into
+                        # one finding and left triage without a replay target.
+                        derive_finding_metadata(result, event)
                         # Findings are per session: the same URL captured in a
                         # second session must still produce its own finding,
                         # otherwise a new session silently shows nothing for
-                        # endpoints already seen elsewhere.
+                        # endpoints already seen elsewhere. Non-query locations
+                        # are part of the identity (same name, different place).
+                        location = (result.location or "").lower()
+                        location_key = "" if location in ("", "query") else f"|{location}|{result.param or ''}"
                         dedup_key = (
                             f"{event.get('session_id')}|{result.cwe}|"
-                            f"{result.title}|{event.get('url', '')}"
+                            f"{result.title}|{event.get('url', '')}{location_key}"
                         )
                         if dedup_key in self.seen_findings:
                             continue

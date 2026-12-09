@@ -26,6 +26,15 @@ async def test_profile_roundtrip_and_validation():
             assert changed.status_code == 200
             assert changed.json()["profile"] == "paranoid"
 
+            preview = await client.post(
+                "/api/stealth/preview", json={"headers": {"X-Test": "1"}}
+            )
+            assert preview.status_code == 200
+            body = preview.json()
+            assert body["headers"]["X-Test"] == "1"
+            assert body["headers"]["User-Agent"].startswith("Mozilla/5.0")
+            assert "X-Test" not in body["added"]
+
             invalid = await client.put("/api/stealth", json={"profile": "aggressive"})
             assert invalid.status_code == 422
             assert stealth.snapshot()["profile"] == "paranoid"

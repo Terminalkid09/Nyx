@@ -12,6 +12,8 @@ import { RequestDetail } from './RequestDetail'
 import { useFuzzerStore } from '../../store/useFuzzerStore'
 import { useAutoExploitStore } from '../../store/useAutoExploitStore'
 import { useSessionStore } from '../../store/useSessionStore'
+import { HandoffMenu } from '../HandoffMenu'
+import type { RequestSeed } from '../../utils/requestHandoff'
 
 const STATUS_COLOR: Record<number, string> = {
   2: 'text-green-400',
@@ -62,7 +64,8 @@ export function ProxyLog() {
     setCaptureActive(next)
     apiClient.post('/api/proxy/capture', { active: next }).catch(() => setCaptureActive(!next))
     if ((window as any).nyxDesktop) {
-      (window as any).nyxDesktop.setProxyCapture(next)
+      const result = (window as any).nyxDesktop.setProxyCapture(next)
+      if (result?.catch) result.catch(() => {})
     }
   }
 
@@ -79,7 +82,7 @@ export function ProxyLog() {
         },
       })
       setSendingToRepeater(null)
-      navigate(`/repeater?tab=${res.data.id}`)
+      navigate(`/workbench?tool=repeater&tab=${res.data.id}`)
     } catch (err) {
       setSendingToRepeater(null)
       console.error('[sendToRepeater] Failed:', err)
@@ -304,7 +307,7 @@ export function ProxyLog() {
                   zIndex: 9999,
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-40 bg-gray-800 border border-gray-700 rounded shadow-xl flex flex-col py-1 text-xs"
+                className="w-48 bg-gray-800 border border-gray-700 rounded shadow-xl flex flex-col py-1 text-xs"
               >
                 <button
                   className="text-left px-3 py-1.5 hover:bg-gray-700 text-gray-200 flex items-center justify-between"
@@ -323,7 +326,7 @@ export function ProxyLog() {
                     setOpenMenuId(null)
                     const body = menuReq.request_body ? `\r\n${menuReq.request_body}` : ''
                     setFuzzerTarget(menuReq.id, `${menuReq.method} ${menuReq.path} HTTP/1.1\r\nHost: ${menuReq.host}\r\n${body}`)
-                    navigate('/fuzzer')
+                    navigate('/workbench?tool=intruder')
                   }}
                 >
                   Send to Fuzzer
@@ -343,6 +346,23 @@ export function ProxyLog() {
                 >
                   Send to Auto-Exploit
                 </button>
+                <div className="mt-1 border-t border-gray-700 px-2 pb-1 pt-1">
+                  <HandoffMenu
+                    align="left"
+                    className="[&>button]:w-full"
+                    seed={{
+                      method: menuReq.method,
+                      url: menuReq.url,
+                      headers: menuReq.request_headers,
+                      body: menuReq.request_body || '',
+                      host: menuReq.host,
+                      path: menuReq.path,
+                      requestId: menuReq.id,
+                      requestSessionId: menuReq.session_id,
+                      parentId: menuReq.id,
+                    } satisfies RequestSeed}
+                  />
+                </div>
               </div>
             )
           })(),

@@ -17,6 +17,7 @@ interface FuzzResultsProps {
   grepMatchNames: string[]
   extractorNames: string[]
   loading?: boolean
+  onSendToRepeater?: (row: ResultRow) => void
 }
 
 type SortKey = 'index' | 'status' | 'size' | 'time_ms'
@@ -35,7 +36,7 @@ function getStatusColor(status: number | null): string {
   return STATUS_COLORS[prefix] || 'bg-gray-500/10 text-gray-400 border-gray-500/20'
 }
 
-export function FuzzResults({ results, grepMatchNames, extractorNames, loading }: FuzzResultsProps) {
+export function FuzzResults({ results, grepMatchNames, extractorNames, loading, onSendToRepeater }: FuzzResultsProps) {
   const [sortKey, setSortKey] = useState<SortKey>('index')
   const [sortAsc, setSortAsc] = useState(true)
   const [statusFilter, setStatusFilter] = useState<string>('all')
@@ -132,6 +133,39 @@ export function FuzzResults({ results, grepMatchNames, extractorNames, loading }
     )
   }
 
+  const download = (format: 'json' | 'csv') => {
+    let content: string
+    let mime: string
+    if (format === 'json') {
+      content = JSON.stringify(results, null, 2)
+      mime = 'application/json'
+    } else {
+      const columns = ['seq', 'payload', 'status', 'size', 'time_ms', 'error', ...grepMatchNames, ...extractorNames]
+      const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
+      const lines = [columns.join(',')]
+      results.forEach((row, index) => {
+        lines.push([
+          index + 1,
+          JSON.stringify(row.payload || {}),
+          row.status ?? '',
+          row.size,
+          row.time_ms,
+          row.error ?? '',
+          ...grepMatchNames.map((name) => row.grep_results[name] ?? ''),
+          ...extractorNames.map((name) => row.extracted[name] ?? ''),
+        ].map(escape).join(','))
+      })
+      content = lines.join('\n')
+      mime = 'text/csv'
+    }
+    const url = URL.createObjectURL(new Blob([content], { type: mime }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `intruder-results.${format}`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
   const statusSummary = useMemo(() => {
     const counts: Record<string, number> = { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0, error: 0 }
     for (const r of results) {
@@ -184,6 +218,18 @@ export function FuzzResults({ results, grepMatchNames, extractorNames, loading }
           </>
         )}
         <div className="flex-1" />
+        <button
+          className="text-gray-400 hover:text-gray-200 px-1.5 py-0.5 rounded border border-gray-700"
+          onClick={() => download('csv')}
+        >
+          CSV
+        </button>
+        <button
+          className="text-gray-400 hover:text-gray-200 px-1.5 py-0.5 rounded border border-gray-700"
+          onClick={() => download('json')}
+        >
+          JSON
+        </button>
         <label className="text-gray-500">Filter:</label>
         <select
           className="bg-gray-800 border border-gray-700 rounded px-2 py-0.5 text-xs text-gray-200"
@@ -279,9 +325,19 @@ export function FuzzResults({ results, grepMatchNames, extractorNames, loading }
         <div className="bg-gray-900 border border-gray-800 rounded p-3 text-xs font-mono">
           <div className="flex items-center justify-between mb-2">
             <span className="text-gray-400">Request #{expandedIndex}</span>
-            <button className="text-purple-400 hover:text-purple-300" onClick={() => setExpandedIndex(null)}>
-              Close
-            </button>
+            <div className="flex items-center gap-3">
+              {onSendToRepeater && (
+                <button
+                  className="text-purple-400 hover:text-purple-300"
+                  onClick={() => onSendToRepeater(results[expandedIndex])}
+                >
+                  Send to Repeater
+                </button>
+              )}
+              <button className="text-gray-400 hover:text-gray-200" onClick={() => setExpandedIndex(null)}>
+                Close
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>

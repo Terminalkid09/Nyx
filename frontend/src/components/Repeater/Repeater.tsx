@@ -1,8 +1,15 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSearchParams, useLocation } from 'react-router-dom'
-import { Plus, X, History } from 'lucide-react'
+import { Copy, Plus, X, History, Settings2, Radio } from 'lucide-react'
 import { RequestEditor } from './RequestEditor'
-import { sendRequest, fetchTabs, closeTab, fetchTabHistory } from '../../api/endpoints/repeater'
+import { OastPanel } from '../Workbench/OastPanel'
+import {
+  sendRequest,
+  fetchTabs,
+  closeTab,
+  fetchTabHistory,
+  type RequestOptions,
+} from '../../api/endpoints/repeater'
 import { useSessionStore } from '../../store/useSessionStore'
 
 interface TabData {
@@ -17,6 +24,18 @@ interface TabData {
   history: any[]
   loading: boolean
   error: string | null
+  options: RequestOptions
+}
+
+const DEFAULT_OPTIONS: RequestOptions = {
+  http_version: 'auto',
+  follow_redirects: false,
+  verify_tls: false,
+  timeout: 30,
+  proxy: '',
+  impersonate: '',
+  use_cookies: true,
+  stealth: false,
 }
 
 let tabCounter = 1
@@ -40,6 +59,7 @@ function freshTab(url?: string, method?: string, headers?: string, body?: string
     history: [],
     loading: false,
     error: null,
+    options: { ...DEFAULT_OPTIONS },
   }
 }
 
@@ -54,11 +74,28 @@ export function Repeater() {
   const prefillMethod = navState.method || ''
   const prefillHeaders = navState.headers || ''
   const prefillBody = navState.body || ''
+  const parentRecordId = navState.parentId as string | undefined
   const [tabs, setTabs] = useState<TabData[]>([freshTab(prefillUrl, prefillMethod, prefillHeaders, prefillBody)])
   const [activeId, setActiveId] = useState<string>(tabs[0].id)
   const [editingTabId, setEditingTabId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [historyOpen, setHistoryOpen] = useState<string | null>(null)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [oastOpen, setOastOpen] = useState(false)
+  const navKey = useRef(location.key)
+
+  // The panel survives tool switches now, so a new "Send to Repeater" must
+  // open a fresh tab instead of relying on a remount to read location.state.
+  useEffect(() => {
+    if (navKey.current === location.key) return
+    navKey.current = location.key
+    if (!prefillUrl && !prefillMethod && !prefillHeaders && !prefillBody) return
+    const tab = freshTab(prefillUrl, prefillMethod, prefillHeaders, prefillBody)
+    setTabs((current) => [...current, tab])
+    setActiveId(tab.id)
+    // Prefill values belong to the navigation identified by location.key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
 
   useEffect(() => {
     fetchTabs().then((backendTabs) => {
@@ -86,6 +123,7 @@ export function Repeater() {
             history,
             loading: false,
             error: null,
+            options: { ...DEFAULT_OPTIONS },
           } as TabData
         })
         // If this tab was opened with prefill data (e.g. "Send to Repeater"
@@ -114,6 +152,22 @@ export function Repeater() {
     setTabs((prev) => [...prev, tab])
     setActiveId(tab.id)
   }, [])
+
+  const handleDuplicateTab = useCallback(() => {
+    if (!activeTab) return
+    const tab: TabData = {
+      ...activeTab,
+      id: crypto.randomUUID?.() || Math.random().toString(36).slice(2, 10),
+      name: `${activeTab.name} copy`,
+      response: null,
+      history: [],
+      loading: false,
+      error: null,
+      options: { ...activeTab.options },
+    }
+    setTabs((prev) => [...prev, tab])
+    setActiveId(tab.id)
+  }, [activeTab])
 
   const handleCloseTab = useCallback((id: string) => {
     setTabs((prev) => {
@@ -152,6 +206,7 @@ export function Repeater() {
         hdrs,
         activeTab.body || undefined,
         activeSessionId,
+        { ...activeTab.options, parent_id: parentRecordId },
       )
       const entry = {
         method: activeTab.method,
@@ -163,12 +218,15 @@ export function Repeater() {
         response_body: result.body,
         time_ms: result.time_ms,
         timestamp: new Date().toISOString(),
+        record_id: result.record_id,
+        http_version: result.http_version,
+        redirect_chain: result.redirect_chain,
       }
       updateTab(activeTab.id, { response: result, loading: false, history: [...activeTab.history, entry] })
     } catch (err: any) {
       updateTab(activeTab.id, { loading: false, error: err.message || 'Request failed' })
     }
-  }, [activeTab, updateTab])
+  }, [activeTab, parentRecordId, updateTab])
 
   const handleLoadHistory = useCallback(async (tabId: string) => {
     try {
@@ -231,6 +289,13 @@ export function Repeater() {
   const handleUrlChange = useCallback((val: string) => updateTab(activeId, { url: val }), [activeId])
   const handleHeadersChange = useCallback((val: string) => updateTab(activeId, { headers: val }), [activeId])
   const handleBodyChange = useCallback((val: string) => updateTab(activeId, { body: val }), [activeId])
+  const updateOptions = useCallback(
+    (patch: Partial<RequestOptions>) => {
+      if (!activeTab) return
+      updateTab(activeTab.id, { options: { ...activeTab.options, ...patch } })
+    },
+    [activeTab, updateTab],
+  )
 
   return (
     <div className="flex flex-col h-full bg-gray-900">
@@ -296,6 +361,13 @@ export function Repeater() {
           </button>
           <button
             className="p-1 rounded hover:bg-gray-700 text-gray-400 hover:text-gray-200 transition-colors"
+            onClick={handleDuplicateTab}
+            title="Duplicate this tab"
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+          <button
+            className="p-1 rounded hover:bg-gray-700 text-gray-400 hover:text-gray-200 transition-colors"
             onClick={handleAddTab}
             title="New tab (Ctrl+Shift+N)"
           >
@@ -325,7 +397,137 @@ export function Repeater() {
           )}
         </div>
       )}
+      <div className="flex items-center gap-2 px-2 py-1 border-b border-gray-800 bg-gray-900 text-[11px] text-gray-500">
+        <button
+          className="flex items-center gap-1 hover:text-gray-200 transition-colors"
+          onClick={() => setOptionsOpen((v) => !v)}
+          aria-expanded={optionsOpen}
+          title="Request options"
+        >
+          <Settings2 className="w-3 h-3" />
+          Options
+        </button>
+        <button
+          className={`flex items-center gap-1 transition-colors ${oastOpen ? 'text-purple-300' : 'hover:text-gray-200'}`}
+          onClick={() => setOastOpen((value) => !value)}
+          aria-expanded={oastOpen}
+          title="OAST payloads and interactions"
+        >
+          <Radio className="w-3 h-3" />
+          OAST
+        </button>
+        <span className="text-gray-700">|</span>
+        <span className="font-mono">{activeTab.options.http_version === 'auto' ? 'HTTP auto' : `HTTP/${activeTab.options.http_version}`}</span>
+        {activeTab.options.follow_redirects && <span className="text-purple-400">follow redirects</span>}
+        {!activeTab.options.verify_tls && <span className="text-yellow-500">TLS verify off</span>}
+        {activeTab.options.proxy && <span className="truncate max-w-40">proxy: {activeTab.options.proxy}</span>}
+        {activeTab.options.impersonate && <span className="text-purple-400">TLS: {activeTab.options.impersonate}</span>}
+        <span className="ml-auto font-mono">{activeTab.options.timeout ?? 30}s timeout</span>
+      </div>
+      {optionsOpen && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2 border-b border-gray-800 bg-gray-800/40 text-[11px] text-gray-400">
+          <label className="flex items-center gap-1.5">
+            HTTP
+            <select
+              aria-label="HTTP version"
+              className="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-gray-200"
+              value={activeTab.options.http_version || 'auto'}
+              onChange={(e) => updateOptions({ http_version: e.target.value as RequestOptions['http_version'] })}
+            >
+              <option value="auto">Auto</option>
+              <option value="1.1">1.1</option>
+              <option value="2">2</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!activeTab.options.follow_redirects}
+              onChange={(e) => updateOptions({ follow_redirects: e.target.checked })}
+            />
+            Follow redirects
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!activeTab.options.verify_tls}
+              onChange={(e) => updateOptions({ verify_tls: e.target.checked })}
+            />
+            Verify TLS
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={activeTab.options.use_cookies ?? true}
+              onChange={(e) => updateOptions({ use_cookies: e.target.checked })}
+            />
+            Tab cookies
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!activeTab.options.stealth}
+              onChange={(e) => updateOptions({ stealth: e.target.checked })}
+            />
+            Stealth headers
+          </label>
+          <label className="flex items-center gap-1.5">
+            Timeout
+            <input
+              type="number"
+              min={1}
+              max={600}
+              className="w-16 bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-gray-200"
+              value={activeTab.options.timeout ?? 30}
+              onChange={(e) => updateOptions({ timeout: Number(e.target.value) || 30 })}
+            />
+            s
+          </label>
+          <label className="flex items-center gap-1.5">
+            TLS profile
+            <select
+              className="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-gray-200"
+              value={activeTab.options.impersonate || ''}
+              onChange={(e) => updateOptions({ impersonate: e.target.value })}
+            >
+              <option value="">Default (httpx)</option>
+              <option value="chrome">Chrome</option>
+              <option value="safari">Safari</option>
+              <option value="firefox">Firefox</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 flex-1 min-w-48">
+            Proxy
+            <input
+              className="flex-1 bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-gray-200 font-mono"
+              placeholder="http://127.0.0.1:8080 (optional)"
+              value={activeTab.options.proxy || ''}
+              onChange={(e) => updateOptions({ proxy: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+      {oastOpen && activeTab && (
+        <OastPanel
+          onUse={(payload) =>
+            updateTab(activeTab.id, {
+              body: activeTab.body ? `${activeTab.body}\n${payload}` : payload,
+            })
+          }
+          onClose={() => setOastOpen(false)}
+        />
+      )}
       <RequestEditor
+        previousResponse={
+          activeTab.history.length > 1
+            ? {
+                status: activeTab.history[activeTab.history.length - 2].response_status,
+                headers: activeTab.history[activeTab.history.length - 2].response_headers,
+                body: activeTab.history[activeTab.history.length - 2].response_body,
+                time_ms: activeTab.history[activeTab.history.length - 2].time_ms,
+              }
+            : null
+        }
         method={activeTab.method}
         scheme={activeTab.scheme}
         url={activeTab.url}

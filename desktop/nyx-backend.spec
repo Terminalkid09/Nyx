@@ -7,6 +7,15 @@ import site
 ROOT = Path(os.getcwd())
 BACKEND = ROOT / "backend"
 
+# curl_cffi is the optional TLS/HTTP2 impersonation backend. Its compiled
+# ``_wrapper.pyd`` is loaded lazily, so PyInstaller cannot discover it from the
+# imports in executor.py. Collect the package explicitly or the packaged backend
+# silently reports impersonation as unavailable.
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
+
+_CURL_CFFI_HIDDEN = collect_submodules("curl_cffi")
+_CURL_CFFI_BINARIES = collect_dynamic_libs("curl_cffi")
+
 
 def _modules_in(package_rel: str, prefix: str) -> list[str]:
     """Every top-level module in a package, for PyInstaller hiddenimports.
@@ -60,7 +69,7 @@ a = Analysis(
     pathex=[str(BACKEND)],
     binaries=(
         [(_asyncpg_pgproto_pyd, "asyncpg/pgproto")] if _asyncpg_pgproto_pyd else []
-    ) + _pydivert_binaries,
+    ) + _pydivert_binaries + _CURL_CFFI_BINARIES,
     datas=[
         # NOTE: backend/data/ is intentionally NOT bundled. It is gitignored
         # (contains nyx.secret and machine-local state) and every consumer
@@ -85,6 +94,8 @@ a = Analysis(
         "sqlalchemy.dialects.sqlite",
         "aiosqlite",
         "httpx",
+        "curl_cffi",
+        "curl_cffi.requests",
         "pydantic",
         "pydantic_settings",
         "jinja2",
@@ -103,6 +114,11 @@ a = Analysis(
         "modules.scanner.passive.scanner",
         "modules.scanner.active.scanner",
         "modules.scanner.scan_depth",
+        "modules.scanner.context",
+        "modules.scanner.finding_metadata",
+        "modules.scanner.active.matrix",
+        "modules.crawler.checkpoints",
+        "modules.wordlists.catalog",
         "modules.scanner.active.checks.active_oast",
         "modules.scanner.active.checks.active_xss_context",
         "modules.scanner.active.checks.active_sqli_blind",
@@ -163,7 +179,8 @@ a = Analysis(
     # ``pkgutil.iter_modules`` at runtime; list every module explicitly so the
     # packaged backend ships every check, not just the hand-picked ones above.
     + _modules_in("modules/scanner/active/checks", "modules.scanner.active.checks")
-    + _modules_in("modules/scanner/passive/checks", "modules.scanner.passive.checks"),
+    + _modules_in("modules/scanner/passive/checks", "modules.scanner.passive.checks")
+    + _CURL_CFFI_HIDDEN,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -22,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUIREMENTS = ROOT / "backend" / "requirements.txt"
+STEALTH_REQUIREMENTS = ROOT / "backend" / "requirements-stealth.txt"
 DEV_REQUIREMENTS = ROOT / "backend" / "requirements-dev.txt"
 TORNADO_VERSION = "6.6.1"
 
@@ -52,11 +53,21 @@ def patch_mitmproxy_metadata(site_packages: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-dev", action="store_true")
+    parser.add_argument(
+        "--without-stealth",
+        action="store_true",
+        help="skip curl_cffi; the executor then falls back to httpx",
+    )
     parser.add_argument("--skip-pip-check", action="store_true")
     args = parser.parse_args()
 
     pip = [sys.executable, "-m", "pip"]
+    # Release builds and CI ship curl_cffi: the packaged backend must expose
+    # TLS/HTTP2 impersonation, not just the dev environment. Opt out only for
+    # minimal installs where the optional wheel is unwanted.
     reqs = [str(REQUIREMENTS)]
+    if not args.without_stealth:
+        reqs.append(str(STEALTH_REQUIREMENTS))
     if not args.no_dev:
         reqs.append(str(DEV_REQUIREMENTS))
 

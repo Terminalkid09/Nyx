@@ -17,6 +17,12 @@ class FindingResponse(BaseModel):
     evidence: str | None
     remediation: str | None
     cwe: str | None
+    location: str | None = None
+    param: str | None = None
+    payload: str | None = None
+    confidence: str | None = None
+    evidence_request_id: uuid.UUID | None = None
+    details: dict | None = None
     cvss_score: float | None
 
     model_config = {"from_attributes": True}

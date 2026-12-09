@@ -7,16 +7,33 @@
 ```yaml
 on:
   push:
-    branches: ['**']
+    branches: [main, dev, dev-web, dev-network]
   pull_request:
-    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 ```
 
-CI runs on **any branch** and PRs to any target. No skipped base.
+Feature branches are gated by their pull request; pushes to the integration
+branches and tags still run CI directly. A newer push to the same ref cancels
+the previous run, so a PR does not pay for two identical matrices.
 
 ## Gates
 
-Backend full pytest, unit subset, compileall, Windows fresh install, Python 3.12/3.14/3.15, frontend type/lint/test/build, desktop npm ci + Node syntax + electron-builder. Python primary 3.15; supports 3.12–3.15.
+Backend full pytest, unit subset, compileall, Windows fresh install, Windows
+DB/migration/evidence/AB smoke tests, Python 3.12/3.14/3.15, frontend
+type/lint/test/build, desktop npm ci + Node syntax + electron-builder. Python
+primary 3.15; supports 3.12–3.15.
+
+There are two isolated Windows desktop jobs: the quick tour and the real
+Electron E2E. They run in parallel because each Electron session leaves its own
+firewall/proxy state; running them in one job made the second session flaky.
+The hosted runner runs the tour without video capture, because Playwright's
+recorder can hang the hidden Electron window there. The `demo-real` release job
+refreshes screenshots; the MP4s published with a release are the reviewed
+recordings committed to the repo.
 
 ## Dependency install
 

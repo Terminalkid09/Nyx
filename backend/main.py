@@ -116,6 +116,18 @@ async def lifespan(app: FastAPI):
     app.state.event_bus = event_bus
     app.state.proxy_engine = proxy_engine
 
+    # Intruder jobs survive a restart as paused rows; the UI can resume them
+    # from the persisted template, positions and options.
+    from modules.fuzzer.service import FuzzerService
+    fuzzer_service = FuzzerService(event_bus, wordlists_dir=Path(__file__).parent / "wordlists")
+    app.state.fuzzer_service = fuzzer_service
+    try:
+        recovered = await fuzzer_service.recover_jobs()
+        if recovered:
+            logger.info("Recovered %d interrupted Intruder job(s) as paused", recovered)
+    except Exception as e:
+        logger.error("Intruder job recovery failed: %s", e)
+
     from modules.interceptor.engine import InterceptorEngine
     from modules.session_handling.engine import SessionHandlingEngine
     from modules.automation.engine import AutoScanEngine
@@ -144,6 +156,20 @@ async def lifespan(app: FastAPI):
     init_passive_scanner(passive_scanner)
     active_scanner = ActiveScanner(event_bus)
     app.state.active_scanner = active_scanner
+
+    # One sequential queue owns active scans. Pending work survives a backend
+    # restart; per-finding dedupe is enforced when results are persisted.
+    from modules.scanner.queue import ScanQueue
+    scan_queue = ScanQueue(active_scanner)
+    app.state.scan_queue = scan_queue
+    try:
+        recovered_scans = await scan_queue.recover()
+        await scan_queue.start()
+        if recovered_scans:
+            logger.info("Recovered %d interrupted scan job(s)", recovered_scans)
+    except Exception as e:
+        logger.error("Active scan queue startup failed: %s", e)
+
     from api.routes.auth_scan import init_auth_scanner
 
     api_inspector = ApiInspector(event_bus)
@@ -175,6 +201,13 @@ async def lifespan(app: FastAPI):
     app.state.pipeline_service = pipeline_service
 
     loop = asyncio.get_event_loop()
+    # The Match & Replace addon runs on the mitmproxy thread; give it the
+    # FastAPI loop so each applied change can be written to the durable trace.
+    match_replace_engine.attach_loop(loop)
+    try:
+        await match_replace_engine.prune_now()
+    except Exception as e:
+        logger.warning("Match & Replace trace pruning failed: %s", e)
     proxy_engine.current_session_id = str(DEFAULT_SESSION_ID)
     ok, msg = proxy_engine.start(fastapi_loop=loop)
     if not ok:
@@ -326,6 +359,10 @@ async def lifespan(app: FastAPI):
     # whole backend lifetime, not just until "Stop" is pressed.
     from api.routes.mitm import shutdown_mitm
     await shutdown_mitm()
+    try:
+        await scan_queue.stop()
+    except Exception as e:
+        logger.warning("Active scan queue shutdown failed: %s", e)
     proxy_engine.stop()
     # Dispose the SQLAlchemy async engine pool — without this, repeated
     # restarts accumulate file descriptors until the OS runs out.
@@ -557,7 +594,7 @@ async def traffic_websocket(ws: WebSocket):
 
 
 from api.routes.sessions import router as sessions_router
-from api.routes.requests import router as requests_router
+from api.routes.workbench import router as workbench_router
 from api.routes.repeater import router as repeater_router, service as repeater_service
 from api.routes.scanner import router as scanner_router
 from api.routes.decoder import router as decoder_router
@@ -584,6 +621,7 @@ from api.routes.projects import router as projects_router
 from api.routes.scan_jobs import router as scan_jobs_router
 from api.routes.automation import router as automation_router
 from api.routes.content_discovery import router as content_discovery_router
+from api.routes.wordlists import router as wordlists_router
 from api.routes.organizer import router as organizer_router
 from api.routes.inspector import router as inspector_router
 from api.routes.clickbandit import router as clickbandit_router
@@ -621,7 +659,7 @@ else:
     FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
 
 app.include_router(sessions_router)
-app.include_router(requests_router)
+app.include_router(workbench_router)
 app.include_router(repeater_router)
 app.include_router(scanner_router)
 app.include_router(decoder_router)
@@ -648,6 +686,7 @@ app.include_router(projects_router)
 app.include_router(scan_jobs_router)
 app.include_router(automation_router)
 app.include_router(content_discovery_router)
+app.include_router(wordlists_router)
 app.include_router(organizer_router)
 app.include_router(inspector_router)
 app.include_router(clickbandit_router)
@@ -671,14 +710,32 @@ app.include_router(compliance_router)
 app.include_router(network_router)
 
 from api.routes.backup import router as backup_router
+from api.routes.session_tokens import router as session_tokens_router
 app.include_router(backup_router)
+app.include_router(session_tokens_router)
 
 init_mitm(proxy_engine)
 init_proxy(proxy_engine)
 
 
+class SPAStaticFiles(StaticFiles):
+    """Static mount with BrowserRouter fallback.
+
+    ``createBrowserRouter`` uses real paths (``/workbench?tool=repeater``).
+    Plain ``StaticFiles`` answers those with its own 404 before FastAPI's
+    exception handler can return index.html, so a reload or a deep link showed
+    "Not Found". Serve the shell for unknown non-API paths instead.
+    """
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 404:
+            return await super().get_response("index.html", scope)
+        return response
+
+
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
 
 if __name__ == "__main__":
     import uvicorn

@@ -164,56 +164,9 @@ def _is_admin() -> bool:
         return False
 
 
-def _ensure_windows_firewall(port: int, protocol: str = "TCP", rule_prefix: str = "Nyx Proxy") -> bool:
-    """Open a port for LAN devices if Windows Firewall would block it.
-
-    Windows Firewall silently drops inbound connections on public/private
-    profiles to ports that aren't explicitly allowed â€” the #1 reason a phone
-    on the same Wi-Fi "sees" the proxy but nothing is ever intercepted.
-    """
-    if platform.system().lower() != "windows":
-        return True
-    rule_name = f"{rule_prefix} {protocol} {port}"
-    try:
-        check = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
-            capture_output=True, text=True, timeout=20,
-        )
-        # Rule may not exist â€” query by name only finds it if present.
-        if f"Rule Name:\n{rule_name}".replace("\0", "") in check.stdout or rule_name in check.stdout:
-            logger.info("Firewall rule '%s' already present", rule_name)
-            return True
-        result = subprocess.run(
-            [
-                "netsh", "advfirewall", "firewall", "add", "rule",
-                f"name={rule_name}",
-                "dir=in", "action=allow", "protocol=" + protocol, f"localport={port}",
-                "profile=any", "enable=yes",
-            ],
-            capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode == 0:
-            logger.info("Added firewall rule '%s' (port %d)", rule_name, port)
-            return True
-        logger.warning("Firewall rule failed (rc=%d): %s", result.returncode, result.stderr.strip()[:200])
-        return False
-    except Exception as e:
-        logger.warning("Firewall rule error: %s", e)
-        return False
-
-
-def _remove_windows_firewall(proxy_port: int, protocol: str = "TCP", rule_prefix: str = "Nyx Proxy"):
-    if platform.system().lower() != "windows":
-        return
-    rule_name = f"{rule_prefix} {protocol} {proxy_port}"
-    try:
-        subprocess.run(
-            ["netsh", "advfirewall", "firewall", "delete", "rule", f"name={rule_name}"],
-            capture_output=True, text=True, timeout=20,
-        )
-        logger.info("Removed firewall rule '%s'", rule_name)
-    except Exception as e:
-        logger.warning("Firewall rule removal error: %s", e)
+# Firewall helpers live in modules.mitm_admin (single implementation, hidden
+# console window and transactional verification). Re-exported here only to keep
+# the route's existing patch points stable.
 
 
 def _exec_admin_redirect(proxy_port: int, enable: bool) -> list[str]:

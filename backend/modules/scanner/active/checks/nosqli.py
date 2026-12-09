@@ -20,7 +20,9 @@ NOSQLI_PAYLOADS = [
 
 
 class NoSqlInjectionCheck(BaseCheck):
-    name = "nosqli"
+    # This is the canonical NoSQL check: it covers query and JSON bodies,
+    # compares against the original response and injects a missing parameter.
+    name = "active_nosql_injection"
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results = []

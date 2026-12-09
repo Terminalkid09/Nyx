@@ -6,8 +6,27 @@ All notable, user-visible changes to Nyx. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- The sidebar now filters all 37 entries by name, keeps the matching groups expanded, shows a match count and has an explicit empty state. Reports is now a navigation entry, grouped with Triage, Compliance and Metrics under **Reporting**.
+- Release installers now ship a per-OS `SHA256SUMS-<OS>.txt` manifest, and `npm run packaging:check` verifies the installer, MSI/DMG/AppImage, update metadata and unpacked backend/frontend resources before upload.
+
+### Changed
+
+- CI no longer runs the full matrix twice for a pull request: pushes are gated to the integration branches, a newer run cancels the previous one, and a Windows job runs the database, migration, evidence and A/B tests where the OS is actually Windows. The demo tour and the Electron E2E now run as separate Windows jobs because they leave different proxy/firewall state.
+
 ### Fixed
 
+- The first WebSocket frames are no longer lost when mitmproxy delivers the upgrade before the request hook. The upgrade itself is captured as the parent request, and frame inserts wait up to two seconds for that parent row instead of silently failing the foreign key.
+- The desktop shell now authenticates `POST /api/shutdown` with the boot token, so token-enforcing builds stop the backend gracefully instead of waiting for a timeout and force-killing it. The shell UI also loads through a direct session, so a stale system proxy cannot block the first window, and the exit handler no longer throws on a clean quit.
+- Tour route changes are in-app SPA transitions, including Workbench `?tool=` switches; the recordings no longer flash through a blank reload between segments.
+- Tour holds are 2–3 seconds, with longer waits only while a real operation is still running.
+- Demo recordings are published as H.264 MP4 with a small animated GIF preview, so GitHub and mobile browsers play them instead of downloading an unplayable WebM.
+- Browser-originated proxy traffic is now stored as `source=browser` instead of `source=proxy`. The shell injects a per-boot token into the browser partition, the logger validates it and strips it before storage, so the Browser filter is reliable without trusting a spoofable client header.
+- Pause capture now stops the manual proxy logger but leaves transparent MITM capture running; resuming a browser tab no longer re-enables capture on every navigation.
+- Match & Replace response scopes now rewrite the response body/headers instead of falling through to the request branch.
+- The installed desktop shell no longer flashes a PowerShell window after the UAC prompt. Backend and helper subprocesses use hidden Windows process helpers, and the Electron shell launches child processes with `windowsHide: true`.
+- Updated the DHCP subnet-mask and secrets-permission tests to patch the new hidden process helpers instead of `subprocess`.
 - The collaborator no longer exits when its HTTP, DNS or API port is taken. Each
   listener falls back to the next free port (DNS: 53 → 5353 → 15353), reports
   the port it actually owns, and a failure in one listener keeps the other
@@ -29,9 +48,78 @@ All notable, user-visible changes to Nyx. Format follows
   (`channel="msedge"`/`channel="chrome"`), then falls back to plain-HTTP BFS
   instead of marking the job failed. `PLAYWRIGHT_BROWSERS_PATH` can point at a
   bundled browser directory.
+- The docked browser now uses the explicit proxy for loopback targets, sends the per-boot `X-Nyx-Token`, enables capture before the first navigation, and shows the `PROXIED` / `DIRECT` badge.
+- Browser tabs and Workbench tool state survive switching tools; the other workbench panels stay mounted.
+- The browser demo captures a WebM of the real Electron flow and saves it under `docs/assets/demo/`.
+- The proxy logger now records local targets on ports other than the proxy listener and no longer drops the proxy's own listener.
+- The local Acme demo target now serves its stylesheet correctly, so the recorded browser pages are styled instead of falling back to browser defaults.
+
+### Added
+
+- A screenshot gallery is now linked from the README and documented in `docs/DEMO.md`.
+- `CONTRIBUTING.md` now describes the workflow, required checks and commit style.
+- Normalized request context for query, form, multipart, JSON, XML, cookie, header and path parameters, plus finding `location`, `param`, `payload`, `confidence`, `evidence_request_id` and `details` fields with an additive Alembic migration.
+- Active scan matrix with baseline, benign control, confirmation and scope/RoE/stealth gates for XSS, SQLi, SSTI, LFI and open redirect families; passive findings now carry the same context metadata.
+- Shared wordlist catalog (`/api/wordlists` and a reusable picker) with category, source/license, SHA-256, line/duplicate counts, line-numbered preview, compose, dedupe and request estimate; Intruder and Content Discovery use it.
+- Crawler canonical URLs, durable checkpoints/resume, SPA/network endpoint inventory, Site Map review with selected-branch scan handoff, and a Resume control.
+- Interceptor response editing with status/headers/body, original-vs-edited diff, forward-all/drop-all and a matched-rule reason; Match & Replace preview before saving and a before/after rule trace.
+- Added the real browser demo recording (`browser-demo.webm`) and asserted `source=browser`; the demo now fails instead of silently accepting the old proxy tag.
+- Added the real browser demo (`npm run demo:browser`): it starts a local target, launches the source Electron shell in token mode, verifies that the browser request is captured into unified history, and checks that the webview survives a History → Browser tool switch.
+- Added draw.io diagram sources and rendered SVG/PNG under `docs/diagrams/`, with `docs/DIAGRAMS.md`, `docs/DEMO.md` and the next-phase plan `docs/NEXT_PHASES.md`.
+- A unified workbench history now stores proxy, Repeater, Intruder, Scanner and
+  browser traffic as the same record type, with source, parent record, raw
+  HTTP, timing, redirect chain and TLS details. Repeater and Intruder results
+  can be replayed or sent to another tool without rebuilding the request.
+- Repeater supports per-tab HTTP/1.1–HTTP/2 selection, redirect policy, cookie
+  jar, proxy override, timeout, client certificates and TLS impersonation, plus
+  response diff against the previous send, tab duplication, `Content-Length`
+  repair, `.http` export and copy as curl.
+- Intruder attacks accept per-job transport and pacing options, pause/resume and
+  early stop on a grep match; results can be replayed in Repeater or exported as
+  CSV/JSON.
+- The shell has a single workbench navigation, pinned/recent workspace tabs and
+  a `Ctrl/Cmd+K` command palette for routes and workbench tools.
+- The desktop browser is available as a docked, proxy-aware `<webview>` that
+  shares the standalone browser partition and applies the current capture and
+  TLS-MITM state.
+- Optional stealth transport through `curl_cffi` with browser TLS impersonation,
+  installable from `backend/requirements-stealth.txt`. Release builds now include
+  it by default (`install_deps.py`, PyInstaller, Docker, release CI).
+- The docked browser now keeps up to 8 tabs with independent URL/loading state,
+  captures the page DOM and a screenshot, and sends the current URL to
+  Workbench history with the `Browser` source.
+- Repeater and Intruder embed the OAST collaborator panel: generate a token,
+  copy an HTTP/DNS/SSRF/JNDI payload, insert it at the cursor, and watch
+  interactions without leaving the tool.
+- Intruder attacks resume after a backend restart. Completed payloads are
+  skipped, the DB cursor is rebuilt when the in-memory event is gone, and jobs
+  left `running` at boot return to `paused`.
+- Active scans now go through a persistent queue with per-check progress,
+  cancellation, restart recovery and bounded stored results. Findings are
+  deduplicated by module/CWE/parameter/URL across scans.
+- Workbench history is virtualized and supports 100/250/500 rows per page, so a
+  100k-row session renders only the visible window.
+- Stealth profiles now send `Sec-CH-UA`, `Sec-CH-UA-Mobile` and
+  `Sec-CH-UA-Platform` consistent with the chosen Chromium UA (Firefox profiles
+  send none). `POST /api/stealth/preview` and a Settings preview button show the
+  exact headers the profile adds without touching explicit operator headers.
+- The release workflow captures Playwright screenshots of history, Repeater and
+  the stealth preview on every `v*` tag and attaches them to the release.
 
 ### Changed
 
+- The startup onboarding and dashboard tutorial are removed; the dashboard is the entry point.
+- Workspace tabs now show human labels (for example `WebSocket Messages`) instead of raw routes such as `/ws-messages`.
+- `Request` records gained additive fields for query/scheme/port, source and
+  parent link, raw HTTP, timing, redirect chain, cookies and TLS metadata;
+  migrations run automatically on existing SQLite databases.
+- Legacy cleanup: the `/api/requests` router and the standalone `/proxy`,
+  `/repeater`, `/fuzzer` and `/scanner/active` frontend routes are gone. HAR and
+  sitemap export live under `/api/workbench`, and every in-app link points at
+  `/workbench?tool=...`.
+- `backend/scripts/install_deps.py` installs `curl_cffi` by default; pass
+  `--without-stealth` for a minimal httpx-only install. The PyInstaller spec,
+  Docker image and release CI all carry the optional backend.
 - CI now runs on **every branch** (`push.branches=['**']`) and on pull
   requests to any target branch, so a PR can't skip the full backend/frontend/
   desktop gates just because the base is `dev-web`, `dev-network`, a feature

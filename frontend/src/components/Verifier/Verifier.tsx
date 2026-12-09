@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import {
   AlertTriangle,
   BadgeCheck,
@@ -126,6 +127,8 @@ function VerdictResult({ result }: { result: VerifyVerdict }) {
 export function Verifier() {
   const { activeSessionId } = useSessionStore()
   const { addToast } = useToast()
+  const location = useLocation()
+  const appliedNav = useRef('')
 
   const [url, setUrl] = useState('')
   const [method, setMethod] = useState('GET')
@@ -136,6 +139,18 @@ export function Verifier() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<VerifyVerdict | null>(null)
+
+  useEffect(() => {
+    if (appliedNav.current === location.key) return
+    appliedNav.current = location.key
+    const state = (location.state || {}) as { url?: string; method?: string; headers?: string; body?: string }
+    if (!state.url) return
+    setUrl(state.url)
+    setMethod(state.method || 'GET')
+    setHeaders(state.headers || '')
+    setBody(state.body || '')
+    setResult(null)
+  }, [location.key, location.state])
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
