@@ -8,11 +8,12 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- The sidebar now filters all 41 features by name, keeps the matching groups expanded, shows a match count and has an explicit empty state. Reports is now a navigation entry, grouped with Triage, Compliance and Metrics under **Reporting**.
 - Release installers now ship a per-OS `SHA256SUMS-<OS>.txt` manifest, and `npm run packaging:check` verifies the installer, MSI/DMG/AppImage, update metadata and unpacked backend/frontend resources before upload.
 
 ### Changed
 
-- CI no longer runs the full matrix twice for a pull request: pushes are gated to the integration branches, a newer run cancels the previous one, and a Windows job runs the database, migration, evidence and A/B tests where the OS is actually Windows.
+- CI no longer runs the full matrix twice for a pull request: pushes are gated to the integration branches, a newer run cancels the previous one, and a Windows job runs the database, migration, evidence and A/B tests where the OS is actually Windows. The demo tour and the Electron E2E now run as separate Windows jobs because they leave different proxy/firewall state.
 
 ### Fixed
 
