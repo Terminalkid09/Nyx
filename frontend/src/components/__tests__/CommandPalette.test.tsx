@@ -25,4 +25,20 @@ describe('CommandPalette', () => {
     expect(navigate).toHaveBeenCalledWith('/workbench?tool=browser')
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).not.toBeInTheDocument()
   })
+
+  it('includes tools that are not in the sidebar', async () => {
+    const { CommandPalette } = await import('../Layout/CommandPalette')
+    render(
+      <MemoryRouter>
+        <CommandPalette />
+      </MemoryRouter>,
+    )
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent.change(screen.getByPlaceholderText('Search routes and actions…'), {
+      target: { value: 'clickbandit' },
+    })
+
+    expect(screen.getByText('Clickbandit')).toBeInTheDocument()
+  })
 })

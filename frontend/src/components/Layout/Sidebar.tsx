@@ -159,6 +159,13 @@ export function Sidebar() {
           })
         )}
       </nav>
+
+      {!collapsed && (
+        <div className="flex items-center justify-between border-t border-gray-800 px-3 py-2 text-[10px] text-gray-600">
+          <span>Command palette</span>
+          <kbd className="rounded border border-gray-700 bg-gray-900 px-1 py-0.5 font-mono text-[9px] text-gray-500">Ctrl K</kbd>
+        </div>
+      )}
     </aside>
   )
 }

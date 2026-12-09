@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
+import { navGroups } from './navigation'
 
 interface Command {
   label: string
@@ -22,22 +23,39 @@ export function CommandPalette() {
       setOpen(false)
       setQuery('')
     }
-    return [
+    const workbench: Command[] = [
       { label: 'Workbench history', hint: 'All proxy and active-tool records', group: 'Workbench', run: go('/workbench?tool=history') },
       { label: 'Proxy capture', hint: 'Live traffic and intercept', group: 'Workbench', run: go('/workbench?tool=traffic') },
       { label: 'Repeater', hint: 'Edit and resend a request', group: 'Workbench', run: go('/workbench?tool=repeater') },
       { label: 'Intruder', hint: 'Payload positions and attacks', group: 'Workbench', run: go('/workbench?tool=intruder') },
       { label: 'Scanner', hint: 'Active checks and evidence', group: 'Workbench', run: go('/workbench?tool=scanner') },
       { label: 'Browser', hint: 'Docked proxy-aware browser', group: 'Workbench', run: go('/workbench?tool=browser') },
-      { label: 'Dashboard', hint: 'Engagement overview', group: 'Navigate', run: go('/dashboard') },
-      { label: 'Findings', hint: 'Passive and active findings', group: 'Navigate', run: go('/scanner') },
-      { label: 'Site Map', hint: 'Hosts and paths from history', group: 'Navigate', run: go('/sitemap') },
-      { label: 'Network', hint: 'Packets, MITM and diagnostics', group: 'Navigate', run: go('/network') },
-      { label: 'Triage', hint: 'Group and retest findings', group: 'Navigate', run: go('/triage') },
-      { label: 'Reports', hint: 'Generate and export', group: 'Navigate', run: go('/reporter') },
-      { label: 'Rules of Engagement', hint: 'Scope and signed profiles', group: 'Settings', run: go('/roe') },
-      { label: 'Settings', hint: 'Stealth, proxy and storage', group: 'Settings', run: go('/settings') },
     ]
+
+    // Every sidebar entry and every tool reachable from a page belongs in the
+    // palette. Keeping this derived from the navigation map means a new screen
+    // cannot silently stay keyboard-invisible.
+    const navigation: Command[] = navGroups.flatMap((group) =>
+      group.items.map((item) => ({
+        label: item.label,
+        hint: group.name,
+        group: 'Navigate',
+        run: go(item.to),
+      })),
+    )
+
+    const extraTools: Command[] = [
+      { label: 'New scan', hint: 'Pipeline builder', group: 'Actions', run: go('/scan/new') },
+      { label: 'Target scope', hint: 'Include and exclude rules', group: 'Actions', run: go('/scope') },
+      { label: 'Crawler', hint: 'Crawl and resume a target', group: 'Tools', run: go('/crawler') },
+      { label: 'Decoder', hint: 'Encode and decode payloads', group: 'Tools', run: go('/decoder') },
+      { label: 'API inspector', hint: 'Inspect captured API calls', group: 'Tools', run: go('/api-inspector') },
+      { label: 'Sequencer', hint: 'Token and session analysis', group: 'Tools', run: go('/sequencer') },
+      { label: 'Clickbandit', hint: 'Clickjacking proof of concept', group: 'Tools', run: go('/clickbandit') },
+      { label: 'Custom checks', hint: 'Scanner check editor', group: 'Tools', run: go('/scanner/custom') },
+    ]
+
+    return [...workbench, ...navigation, ...extraTools]
   }, [navigate])
 
   const filtered = useMemo(() => {
