@@ -242,6 +242,7 @@ jobs:
         working-directory: desktop
         env:
           NYX_E2E_DEBUG: '1'
+          NYX_TOUR_NO_VIDEO: '1'
         run: node demo/tour.mjs --quick
 
       - name: Real Electron E2E

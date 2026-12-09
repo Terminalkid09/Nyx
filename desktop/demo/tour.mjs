@@ -149,7 +149,10 @@ async function openBrowser(app, url) {
 async function main() {
   const targetPort = await freePort(8099)
   const target = await startTarget(targetPort)
-  const app = await launchApp({ recordVideo: true, width: 1280, height: 720 })
+  // Video capture is optional: CI can run the same tour without recording when
+  // the hosted runner cannot attach Playwright's recorder to the hidden window.
+  const recordVideo = process.env.NYX_TOUR_NO_VIDEO !== '1'
+  const app = await launchApp({ recordVideo, width: 1280, height: 720 })
   let externalRoe = null
   let interceptorRule = null
   let matchRule = null
