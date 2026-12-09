@@ -6,6 +6,14 @@ All notable, user-visible changes to Nyx. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- Release installers now ship a per-OS `SHA256SUMS-<OS>.txt` manifest, and `npm run packaging:check` verifies the installer, MSI/DMG/AppImage, update metadata and unpacked backend/frontend resources before upload.
+
+### Changed
+
+- CI no longer runs the full matrix twice for a pull request: pushes are gated to the integration branches, a newer run cancels the previous one, and a Windows job runs the database, migration, evidence and A/B tests where the OS is actually Windows.
+
 ### Fixed
 
 - The desktop shell now authenticates `POST /api/shutdown` with the boot token, so token-enforcing builds stop the backend gracefully instead of waiting for a timeout and force-killing it. The shell UI also loads through a direct session, so a stale system proxy cannot block the first window, and the exit handler no longer throws on a clean quit.

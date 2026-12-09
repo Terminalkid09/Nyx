@@ -19,7 +19,9 @@
         "demo:installed": "node demo/installed-smoke.mjs",
         "demo:tour": "node demo/tour.mjs",
         "demo:quick": "node demo/tour.mjs --quick",
-        "e2e": "node e2e/run.mjs"
+        "e2e": "node e2e/run.mjs",
+        "packaging:check": "node scripts/package-check.mjs",
+        "packaging:checksums": "node scripts/checksums.mjs"
     },
     "build": {
         "appId": "com.nyx.desktop",
