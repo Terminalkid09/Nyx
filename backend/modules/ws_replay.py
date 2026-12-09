@@ -6,6 +6,7 @@ The ws URL is converted to http(s) and checked by the same scope checker used
 by the active scanner before any connection is opened.
 """
 import asyncio
+import inspect
 import ssl
 import time
 from urllib.parse import urlparse
@@ -18,6 +19,10 @@ MAX_FRAMES = 50
 MAX_FRAME_CHARS = 64 * 1024
 MAX_TOTAL_CHARS = 512 * 1024
 MAX_REPLIES = 100
+
+# websockets renamed extra_headers -> additional_headers and added the proxy
+# argument in newer releases; CI still runs Python 3.10 with the older API.
+_CONNECT_PARAMS = inspect.signature(websockets.connect).parameters
 
 
 def _scope_url(ws_url: str) -> str:
@@ -60,19 +65,24 @@ async def replay_frames(
         ssl_context.check_hostname = False
         ssl_context.verify_mode = ssl.CERT_NONE
 
+    connect_kwargs = {
+        "ssl": ssl_context,
+        "open_timeout": min(10.0, read_timeout * 5),
+        "close_timeout": 2,
+        "max_size": 1024 * 1024,
+    }
+    if "additional_headers" in _CONNECT_PARAMS:
+        connect_kwargs["additional_headers"] = headers or None
+    elif "extra_headers" in _CONNECT_PARAMS:
+        connect_kwargs["extra_headers"] = headers or None
+    if "proxy" in _CONNECT_PARAMS:
+        connect_kwargs["proxy"] = None
+
     started = time.monotonic()
     replies: list[str] = []
     errors: list[str] = []
     try:
-        async with websockets.connect(
-            ws_url,
-            additional_headers=headers or None,
-            ssl=ssl_context,
-            open_timeout=min(10.0, read_timeout * 5),
-            close_timeout=2,
-            max_size=1024 * 1024,
-            proxy=None,
-        ) as socket:
+        async with websockets.connect(ws_url, **connect_kwargs) as socket:
             for frame in frames:
                 await socket.send(frame)
                 await asyncio.sleep(max(0, delay_ms) / 1000)
