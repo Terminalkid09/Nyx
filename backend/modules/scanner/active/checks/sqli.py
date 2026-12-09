@@ -20,6 +20,11 @@ SQLI_ERROR_PATTERNS = [
     (r"pg_query\(\): Query failed", "PostgreSQL"),
     (r"Microsoft OLE DB Provider for SQL Server", "MSSQL"),
     (r"sqlite3\.OperationalError", "SQLite"),
+    # Juice Shop and other SQLite services return the raw driver prefix in an
+    # HTML error page (e.g. SQLITE_ERROR: near "UNION": syntax error), not the
+    # Python sqlite3 exception name.
+    (r"SQLITE_ERROR", "SQLite"),
+    (r"SQLITE_CONSTRAINT", "SQLite"),
     (r"Unclosed quotation mark after", "MSSQL"),
     (r"quoted string not properly terminated", "Oracle"),
     (r"SQLSTATE\[", "PDO"),
