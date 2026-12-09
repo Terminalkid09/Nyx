@@ -205,8 +205,14 @@ async function main() {
     for (const [route, expected] of routeSmoke) {
       await gotoRoute(app, route)
       // Pages are lazy-loaded; wait for the screen's own text instead of
-      // sampling the body while React is still resolving the chunk.
-      await app.page.getByText(expected, { exact: false }).first().waitFor({ timeout: 20_000 })
+      // sampling the body while React is still resolving the chunk. Use the
+      // visible body text, not a locator: a hidden previous panel can match
+      // the same word and make the assertion race the route transition.
+      await app.page.waitForFunction(
+        (needle) => (document.body.innerText || '').includes(needle),
+        expected,
+        { timeout: 20_000 },
+      )
       const text = await app.page.locator('body').innerText()
       assert.ok(!text.includes('Something went wrong'), `${route} hit the error boundary`)
       assert.ok(!text.includes('Failed to load Dashboard'), `${route} failed to load`)
