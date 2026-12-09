@@ -20,6 +20,12 @@ class ActiveScanRequest(BaseModel):
     # Optional tightening of the depth profile's safety limits.
     check_timeout: float | None = Field(default=None, gt=0, le=3600)
     total_budget: float | None = Field(default=None, gt=0, le=86400)
+    # Bounded parallel checks for this host. 1 = previous sequential engine.
+    max_concurrent_checks: int = Field(default=4, ge=1, le=16)
+    # Shared launch-rate cap for the scan (0 = unlimited).
+    rate_limit_per_second: float = Field(default=0.0, ge=0.0, le=100.0)
+    # Resume support: checks already completed by a previous run are skipped.
+    completed_checks: list[str] | None = None
 
 
 class ActiveScanResponse(BaseModel):
@@ -32,6 +38,8 @@ class ActiveScanResponse(BaseModel):
     checks_run: int = 0
     checks_total: int = 0
     elapsed_seconds: float = 0.0
+    completed_checks: list[str] = []
+    skipped_checks: int = 0
 
 
 @router.post("/run", response_model=ActiveScanResponse)
@@ -49,6 +57,9 @@ async def run_active_scan(body: ActiveScanRequest, request: Request):
             scope_checker=scope_checker,
             check_timeout=body.check_timeout,
             total_budget=body.total_budget,
+            completed_checks=body.completed_checks,
+            max_concurrent_checks=body.max_concurrent_checks,
+            rate_limit_per_second=body.rate_limit_per_second,
         )
         return ActiveScanResponse(
             results=outcome.results,
@@ -58,6 +69,8 @@ async def run_active_scan(body: ActiveScanRequest, request: Request):
             checks_run=outcome.checks_run,
             checks_total=outcome.checks_total,
             elapsed_seconds=outcome.elapsed_seconds,
+            completed_checks=outcome.completed_checks,
+            skipped_checks=outcome.skipped_checks,
         )
     except ScopeViolation as e:
         raise HTTPException(403, detail=str(e))

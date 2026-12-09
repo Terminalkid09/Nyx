@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 from core.events.bus import EventBus
 from core.scope import ScopeViolation
@@ -181,6 +181,35 @@ class ScanOutcome:
     checks_run: int = 0
     checks_total: int = 0
     elapsed_seconds: float = 0.0
+    # Checks that finished successfully (safe to skip when resuming a scan)
+    # and checks that were skipped because they were already completed.
+    completed_checks: list[str] = field(default_factory=list)
+    skipped_checks: int = 0
+
+
+class _HostRateLimiter:
+    """Spaces check starts against one host.
+
+    Per-request throttling inside every check would require changing each
+    check's HTTP client; this shared limiter bounds how often checks are
+    launched (and therefore how fast bursts hit the host), while the
+    semaphore bounds how many run at once.
+    """
+
+    def __init__(self, per_second: float):
+        self._interval = 1.0 / per_second if per_second and per_second > 0 else 0.0
+        self._next = 0.0
+        self._lock = asyncio.Lock()
+
+    async def wait(self) -> None:
+        if self._interval <= 0:
+            return
+        async with self._lock:
+            now = time.monotonic()
+            delay = max(0.0, self._next - now)
+            self._next = max(now, self._next) + self._interval
+        if delay:
+            await asyncio.sleep(delay)
 
 
 class ActiveScanner:
@@ -401,6 +430,9 @@ class ActiveScanner:
         scope_checker=None,
         check_timeout: float | None = None,
         total_budget: float | None = None,
+        completed_checks: list[str] | None = None,
+        max_concurrent_checks: int = 1,
+        rate_limit_per_second: float = 0.0,
     ) -> ScanOutcome:
         # Scope is a security barrier, not a report filter: the target must be
         # accepted before the first probe leaves the machine. Callers that can
@@ -428,6 +460,10 @@ class ActiveScanner:
         )
         if scan_budget <= 0 or per_check_timeout <= 0:
             raise ValueError("check_timeout and total_budget must be positive")
+        if max_concurrent_checks < 1:
+            raise ValueError("max_concurrent_checks must be at least 1")
+        if rate_limit_per_second < 0:
+            raise ValueError("rate_limit_per_second must be non-negative")
 
         checks_to_run = self.checks
 
@@ -456,96 +492,130 @@ class ActiveScanner:
         outcome = ScanOutcome(results=[], checks_total=len(checks_to_run))
         started = time.monotonic()
 
-        for check in checks_to_run:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                outcome.truncated = True
-                logger.warning(
-                    "Active scan budget of %.1fs exhausted after %d/%d checks; "
-                    "returning partial results",
-                    scan_budget, outcome.checks_run, outcome.checks_total,
-                )
-                break
+        completed = set(completed_checks or ())
+        pending_checks = [c for c in checks_to_run if c.name not in completed]
+        outcome.skipped_checks = len(checks_to_run) - len(pending_checks)
 
-            # Per-check deadline: a probe that hangs (tarpit, slow-drip target,
-            # blocking socket) is cancelled instead of stalling the scan. The
-            # whole-scan budget can shorten the last allowed checks.
-            timeout = min(per_check_timeout, remaining)
-            outcome.checks_run += 1
-            try:
-                # Cap parameters for heavy (slow/blind/OAST) checks
-                check_is_heavy = any(p in check.name for p in (
-                    "time_blind", "sqli_blind", "oast", "race", "log4shell",
-                ))
-                params_for_check = target_params
-                if check_is_heavy and len(target_params) > max_payloads:
-                    params_for_check = target_params[:max_payloads]
+        semaphore = asyncio.Semaphore(max(1, int(max_concurrent_checks)))
+        rate_limiter = _HostRateLimiter(rate_limit_per_second)
+        persist_lock = asyncio.Lock()
 
-                results = await asyncio.wait_for(
-                    check.run(base_request, params_for_check), timeout=timeout
-                )
-                
-                # Apply CVSS and Deduplication
-                unique_results = []
-                for r in results:
-                    if r.triggered:
-                        # Deduplication key: check + CWE + Title + Param. The
-                        # parameter is what keeps two vulnerable parameters on
-                        # the same endpoint from collapsing into one finding;
-                        # the check name avoids collisions between checks.
-                        dedup_key = (check.name, r.cwe, r.title, r.param or "")
-                        if dedup_key in seen_findings:
-                            suppressed += 1
-                            logger.debug(
-                                "Active scan: deduplicated %s %r param=%r from %s",
-                                r.cwe, r.title, r.param, check.name,
-                            )
-                            continue
-                        seen_findings.add(dedup_key)
-                        
-                        # Add CVSS data
-                        cvss_info = get_cvss_for_cwe(r.cwe) if r.cwe else None
-                        if cvss_info:
-                            r.cvss_score = cvss_info["score"]
-                            r.cvss_vector = cvss_info["vector"]
-                            if not hasattr(r, 'severity') or r.severity == "info":
-                                r.severity = cvss_info["severity"]
-                        
-                        unique_results.append(r)
-                
-                persisted_results = unique_results
-                if unique_results and self.event_bus:
-                    persisted_results = await persist_results(
-                        self.event_bus, unique_results, event or base_request,
-                        check.name, source="active",
+        async def _run_one(check) -> None:
+            nonlocal suppressed
+            async with semaphore:
+                # Re-check the budget after waiting for a worker slot: queued
+                # checks must not start after the whole-scan deadline.
+                if deadline - time.monotonic() <= 0:
+                    outcome.truncated = True
+                    return
+                await rate_limiter.wait()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    outcome.truncated = True
+                    return
+
+                # Per-check deadline: a probe that hangs (tarpit, slow-drip
+                # target, blocking socket) is cancelled instead of stalling the
+                # scan. The whole-scan budget can shorten the last checks.
+                timeout = min(per_check_timeout, remaining)
+                outcome.checks_run += 1
+                try:
+                    # Cap parameters for heavy (slow/blind/OAST) checks
+                    check_is_heavy = any(p in check.name for p in (
+                        "time_blind", "sqli_blind", "oast", "race", "log4shell",
+                    ))
+                    params_for_check = target_params
+                    if check_is_heavy and len(target_params) > max_payloads:
+                        params_for_check = target_params[:max_payloads]
+
+                    results = await asyncio.wait_for(
+                        check.run(base_request, params_for_check), timeout=timeout
                     )
 
-                for r in persisted_results:
-                    outcome.results.append({
-                        "check": check.name,
-                        "severity": r.severity,
-                        "title": r.title,
-                        "description": r.description,
-                        "evidence": r.evidence,
-                        "remediation": r.remediation,
-                        "cwe": r.cwe,
-                        "param": r.param,
-                        "cvss_score": getattr(r, 'cvss_score', None),
-                        "cvss_vector": getattr(r, 'cvss_vector', None),
-                    })
-                    logger.info("Active check %s: %s (CVSS: %s)", check.name, r.title, getattr(r, 'cvss_score', 'N/A'))
-            except asyncio.TimeoutError:
-                outcome.timed_out = True
-                logger.warning(
-                    "Active check %s exceeded its %.1fs deadline; continuing",
-                    check.name, timeout,
-                )
-            except asyncio.CancelledError:
-                # Never swallow cancellation: shutdown and caller cancels must
-                # propagate, not be reported as a failed check.
-                raise
-            except Exception as e:
-                logger.error("Active check %s failed: %s", check.name, e)
+                    # Apply CVSS and Deduplication
+                    unique_results = []
+                    for r in results:
+                        if r.triggered:
+                            # Deduplication key: check + CWE + Title + Param. The
+                            # parameter is what keeps two vulnerable parameters
+                            # on the same endpoint from collapsing into one
+                            # finding; the check name avoids collisions between
+                            # checks.
+                            dedup_key = (check.name, r.cwe, r.title, r.param or "")
+                            if dedup_key in seen_findings:
+                                suppressed += 1
+                                logger.debug(
+                                    "Active scan: deduplicated %s %r param=%r from %s",
+                                    r.cwe, r.title, r.param, check.name,
+                                )
+                                continue
+                            seen_findings.add(dedup_key)
+
+                            # Add CVSS data
+                            cvss_info = get_cvss_for_cwe(r.cwe) if r.cwe else None
+                            if cvss_info:
+                                r.cvss_score = cvss_info["score"]
+                                r.cvss_vector = cvss_info["vector"]
+                                if not hasattr(r, "severity") or r.severity == "info":
+                                    r.severity = cvss_info["severity"]
+
+                            unique_results.append(r)
+
+                    if unique_results:
+                        # Persist/emit under a lock: parallel checks must not
+                        # interleave their findings writes or UI events.
+                        async with persist_lock:
+                            persisted_results = unique_results
+                            if self.event_bus:
+                                persisted_results = await persist_results(
+                                    self.event_bus, unique_results,
+                                    event or base_request, check.name,
+                                    source="active",
+                                )
+
+                            for r in persisted_results:
+                                outcome.results.append({
+                                    "check": check.name,
+                                    "severity": r.severity,
+                                    "title": r.title,
+                                    "description": r.description,
+                                    "evidence": r.evidence,
+                                    "remediation": r.remediation,
+                                    "cwe": r.cwe,
+                                    "param": r.param,
+                                    "cvss_score": getattr(r, "cvss_score", None),
+                                    "cvss_vector": getattr(r, "cvss_vector", None),
+                                })
+                                logger.info(
+                                    "Active check %s: %s (CVSS: %s)",
+                                    check.name, r.title,
+                                    getattr(r, "cvss_score", "N/A"),
+                                )
+
+                    # Only successful checks are resumable: a timed-out/failed
+                    # check must run again on the next attempt.
+                    outcome.completed_checks.append(check.name)
+                except asyncio.TimeoutError:
+                    outcome.timed_out = True
+                    logger.warning(
+                        "Active check %s exceeded its %.1fs deadline; continuing",
+                        check.name, timeout,
+                    )
+                except asyncio.CancelledError:
+                    # Never swallow cancellation: shutdown and caller cancels
+                    # must propagate, not be reported as a failed check.
+                    raise
+                except Exception as e:
+                    logger.error("Active check %s failed: %s", check.name, e)
+
+        await asyncio.gather(*(_run_one(c) for c in pending_checks))
+
+        if outcome.truncated:
+            logger.warning(
+                "Active scan budget of %.1fs exhausted after %d/%d checks; "
+                "returning partial results",
+                scan_budget, outcome.checks_run, outcome.checks_total,
+            )
 
         outcome.elapsed_seconds = round(time.monotonic() - started, 3)
         if suppressed:
