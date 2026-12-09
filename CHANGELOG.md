@@ -17,6 +17,7 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- The first WebSocket frames are no longer lost when mitmproxy delivers the upgrade before the request hook. The upgrade itself is captured as the parent request, and frame inserts wait up to two seconds for that parent row instead of silently failing the foreign key.
 - The desktop shell now authenticates `POST /api/shutdown` with the boot token, so token-enforcing builds stop the backend gracefully instead of waiting for a timeout and force-killing it. The shell UI also loads through a direct session, so a stale system proxy cannot block the first window, and the exit handler no longer throws on a clean quit.
 - Tour route changes are in-app SPA transitions, including Workbench `?tool=` switches; the recordings no longer flash through a blank reload between segments.
 - Tour holds are 2–3 seconds, with longer waits only while a real operation is still running.

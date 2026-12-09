@@ -1,4 +1,6 @@
 """Unit tests for proxy addons."""
+import asyncio
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -58,6 +60,72 @@ def _flow(client_ip="192.168.1.163", host="example.com"):
 
 def _failed(data):
     return TlsFailTracker(SimpleNamespace()).tls_failed_client(data)
+
+
+class TestWebSocketCapture:
+    def test_websocket_start_captures_the_upgrade_request_once(self):
+        engine = _engine()
+        addon = LoggerAddon(engine)
+        flow = _request_flow()
+
+        # The upgrade hooks can run before mitmproxy calls request().
+        addon.websocket_start(flow)
+        addon.request(flow)
+        addon.websocket_start(flow)
+
+        captured = [event for event in engine.events if event["type"] == "request.captured"]
+        assert len(captured) == 1
+        assert flow.metadata["nyx_request_id"] == str(captured[0]["request_id"])
+        assert flow.metadata["nyx_request_captured"] is True
+
+
+class TestWebSocketPersistence:
+    def test_frame_waits_for_the_parent_request_before_insert(self, monkeypatch):
+        import core.storage.database as database
+        from core.storage.models import WebSocketMessage
+
+        class FakeSession:
+            def __init__(self):
+                self.get_calls = 0
+                self.added = []
+                self.committed = False
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def get(self, model, key):
+                self.get_calls += 1
+                # The request hook commits after two polls in this test.
+                return SimpleNamespace(id=key) if self.get_calls >= 3 else None
+
+            def add(self, item):
+                self.added.append(item)
+
+            async def commit(self):
+                self.committed = True
+
+        db = FakeSession()
+        monkeypatch.setattr(database, "AsyncSessionLocal", lambda: db)
+
+        asyncio.run(
+            LoggerAddon(_engine())._save_websocket_message(
+                request_id=uuid.uuid4(),
+                session_id="00000000-0000-0000-0000-000000000001",
+                direction="sent",
+                payload="hello",
+                is_binary=False,
+                payload_size=5,
+                timestamp=1_800_000_000.0,
+            )
+        )
+
+        assert db.get_calls == 3
+        assert len(db.added) == 1
+        assert isinstance(db.added[0], WebSocketMessage)
+        assert db.committed is True
 
 
 class TestLoggerSelfTraffic:

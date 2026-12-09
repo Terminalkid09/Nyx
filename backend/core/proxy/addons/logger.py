@@ -153,6 +153,11 @@ class LoggerAddon:
         return True
 
     def request(self, flow: http.HTTPFlow):
+        # A WebSocket upgrade can reach ``websocket_start`` before mitmproxy
+        # calls this hook. ``websocket_start`` then captures the upgrade itself;
+        # this guard keeps a later request hook from emitting the same flow twice.
+        if flow.metadata.get("nyx_request_captured"):
+            return
         if self._is_self_traffic(flow):
             return
         if self._is_noise(flow):
@@ -183,7 +188,11 @@ class LoggerAddon:
             self._request_start_times = {
                 k: v for k, v in self._request_start_times.items() if v >= cutoff
             }
-        request_id = uuid.uuid4()
+        existing_id = flow.metadata.get("nyx_request_id")
+        try:
+            request_id = uuid.UUID(str(existing_id)) if existing_id else uuid.uuid4()
+        except (TypeError, ValueError):
+            request_id = uuid.uuid4()
         flow.metadata["nyx_request_id"] = str(request_id)
         flow.metadata["nyx_session_id"] = self.engine.current_session_id
 
@@ -218,21 +227,21 @@ class LoggerAddon:
             "is_body_truncated": truncated,
             **_tls_metadata(flow),
         }
+        flow.metadata["nyx_request_captured"] = True
         self.engine.emit_event(event)
 
     def websocket_start(self, flow: http.HTTPFlow) -> None:
-        """Guarantee provenance for the WebSocket upgrade.
+        """Guarantee a parent request for the WebSocket upgrade.
 
         mitmproxy can hand the upgrade to the WebSocket layer without the
-        regular ``request`` hook having populated the metadata (the exact
-        ordering depends on the version). Without an id every frame was
-        silently skipped, so the viewer stayed empty. The request hook still
-        wins when it ran; this is only the fallback.
+        regular ``request`` hook having run (the exact ordering depends on the
+        version). Assigning only an id was not enough: the frame insert has a
+        foreign key to ``requests``, so on a slower machine the first frames
+        were silently dropped. Capture the upgrade through the same path as a
+        normal request; a later request hook is a no-op.
         """
         if not flow.metadata.get("nyx_request_id"):
-            flow.metadata["nyx_request_id"] = str(uuid.uuid4())
-            flow.metadata["nyx_session_id"] = self.engine.current_session_id
-            flow.metadata["nyx_source"] = "browser"
+            self.request(flow)
 
     def websocket_message(self, flow: http.HTTPFlow) -> None:
         """Persist every WebSocket frame, independently of interception.
@@ -305,7 +314,24 @@ class LoggerAddon:
         if parsed_session is None:
             return
         try:
+            from core.storage.models import Request
+
             async with AsyncSessionLocal() as db:
+                # The request hook persists the parent asynchronously. A frame
+                # can reach this coroutine first; inserting immediately used to
+                # fail the foreign key and lose the frame for good.
+                parent = None
+                for _ in range(40):
+                    parent = await db.get(Request, request_id)
+                    if parent is not None:
+                        break
+                    await asyncio.sleep(0.05)
+                if parent is None:
+                    logger.warning(
+                        "WebSocket frame dropped: parent request %s was not stored within 2s",
+                        request_id,
+                    )
+                    return
                 db.add(
                     WebSocketMessage(
                         session_id=parsed_session,
