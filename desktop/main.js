@@ -899,6 +899,13 @@ app.whenReady().then(async () => {
   await applyBrowserProxy(browserSession, browserProxyState);
   console.log('[nyx] startup: browser proxy applied');
 
+  // The shell UI is served from loopback and must never inherit a corporate
+  // or stale system proxy. The browser partition above keeps its own proxy.
+  await session.defaultSession.setProxy({ proxyRules: 'direct://' }).catch((error) => {
+    console.error('Failed to force the shell UI direct:', error);
+  });
+  console.log('[nyx] startup: shell UI direct');
+
   createMainWindow();
   console.log('[nyx] startup: main window created');
 
