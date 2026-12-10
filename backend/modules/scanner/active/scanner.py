@@ -351,6 +351,7 @@ class ActiveScanner:
                 {**base_request, "session_id": str(session_id) if session_id else None},
                 checks_filter=checks_filter,
                 locations=non_query,
+                target_params=target_params,
             )
             if matrix_results:
                 completed.append((SimpleNamespace(name="active_matrix"), matrix_results))

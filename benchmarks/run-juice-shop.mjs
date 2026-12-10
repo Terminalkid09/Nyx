@@ -20,15 +20,19 @@ import path from 'node:path'
 import {
   DEFAULT_SESSION_ID,
   configureEngagement,
+  freePort,
   launchApp,
+  startTarget,
 } from '../desktop/e2e/harness.mjs'
 
 const baseUrl = (process.env.JUICE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '')
 const output = path.resolve(process.env.BENCHMARK_OUT || 'benchmarks/results/juice-shop.json')
 
+const localTarget = await startTarget(await freePort(8190))
+
 const cases = [
   {
-    id: 'search-sqli',
+    id: 'juice-search-sqli',
     description: 'Product search query is used in a SQL statement',
     method: 'GET',
     url: `${baseUrl}/rest/products/search?q=apple`,
@@ -38,7 +42,7 @@ const cases = [
     expectDetection: true,
   },
   {
-    id: 'search-xss-control',
+    id: 'juice-search-xss-control',
     description: 'JSON search response is not a reflected HTML sink (negative control)',
     method: 'GET',
     url: `${baseUrl}/rest/products/search?q=apple`,
@@ -46,6 +50,16 @@ const cases = [
     check: 'xss',
     expectedCwe: 'CWE-79',
     expectDetection: false,
+  },
+  {
+    id: 'local-reflected-xss',
+    description: 'Deliberately vulnerable local echo page reflects q into HTML (positive control)',
+    method: 'GET',
+    url: `${localTarget.target}/search?q=hello`,
+    param: 'q',
+    check: 'xss',
+    expectedCwe: 'CWE-79',
+    expectDetection: true,
   },
 ]
 
@@ -123,6 +137,7 @@ try {
   )
   const report = {
     target: baseUrl,
+    positive_control: `${localTarget.target}/search?q=hello`,
     product: 'Nyx',
     version: '2.0.0',
     started_at: new Date(started).toISOString(),
@@ -130,7 +145,7 @@ try {
     cases: results,
     persisted_findings: persisted.total ?? 0,
     limitations: [
-      'Two known Juice Shop inputs, not the full OWASP Benchmark.',
+      'Two known Juice Shop inputs plus one local positive control, not the full OWASP Benchmark.',
       'A detection is evidence that the check fired; a miss is not proof the product is blind, because the payload/depth may differ.',
       'No Burp or ZAP comparison is recorded in this file.',
     ],
@@ -141,4 +156,5 @@ try {
   if (results.some((item) => item.error || !item.passed)) process.exitCode = 1
 } finally {
   await app.close().catch(() => {})
+  await localTarget.stop().catch(() => {})
 }

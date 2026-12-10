@@ -159,3 +159,34 @@ async def test_matrix_confirms_json_ssti_and_cookie_sqli():
     await client.aclose()
     assert len(results) == 1
     assert results[0].location == "cookie"
+
+
+@pytest.mark.asyncio
+async def test_matrix_scans_an_explicit_non_standard_header_and_cmdi():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.headers.get("X-Benchmark", "")
+        if "where cmd" in value:
+            return httpx.Response(200, headers={"content-type": "text/html"}, text="cmd.exe")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text="ok")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {
+            "method": "GET",
+            "url": "https://target.test/a/42",
+            "headers": {"X-Benchmark": "benchmark"},
+        },
+        checks_filter=["cmdi"],
+        locations={"header", "path"},
+        target_params=["X-Benchmark"],
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].location == "header"
+    assert results[0].cwe == "CWE-78"
+    assert results[0].payload == "& where cmd"

@@ -35,6 +35,25 @@ _SQL_ERROR_PATTERNS = (
     r"Unclosed quotation mark after",
     r"quoted string not properly terminated",
     r"SQLSTATE\[",
+    r"SQLSyntaxErrorException",
+    r"SQLITE_ERROR",
+    r"Unexpected token",
+)
+
+_LDAP_ERROR_PATTERNS = (
+    r"LDAPException",
+    r"javax\.naming",
+    r"Invalid DN",
+    r"LDAP error",
+    r"Protocol error",
+)
+
+_XPATH_ERROR_PATTERNS = (
+    r"XPathException",
+    r"javax\.xml\.xpath",
+    r"Invalid XPath",
+    r"XPathExpressionException",
+    r"org\.apache\.xpath",
 )
 
 _HEADER_ONLY = {"header"}
@@ -91,14 +110,56 @@ def _families(token: str) -> list[Family]:
         ),
         Family(
             "lfi",
-            ("lfi", "traversal"),
+            ("lfi", "traversal", "path"),
             (
                 "../../../../etc/passwd",
                 "....//....//....//etc/passwd",
+                "..\\..\\..\\..\\windows\\win.ini",
             ),
             "CWE-22",
             "high",
             "Local File Inclusion detected",
+        ),
+        Family(
+            "cmdi",
+            ("cmdi", "command"),
+            (
+                "& where cmd",
+                "& ver",
+                "; uname",
+                "| where cmd",
+                "; echo $((937*3))",
+                "| echo $((937*3))",
+                "& echo $((937*3))",
+                "; printf 28%s 11",
+            ),
+            "CWE-78",
+            "critical",
+            "Command injection detected",
+        ),
+        Family(
+            "ldap",
+            ("ldap",),
+            (
+                "*)(uid=*))(|(uid=*",
+                "*)(objectClass=*",
+                "admin*",
+            ),
+            "CWE-90",
+            "high",
+            "LDAP injection detected",
+        ),
+        Family(
+            "xpath",
+            ("xpath",),
+            (
+                "' or '1'='1",
+                "1 or 1=1",
+                "' or count(/*)>0 or '",
+            ),
+            "CWE-643",
+            "high",
+            "XPath injection detected",
         ),
         Family(
             "open_redirect",
@@ -150,6 +211,7 @@ class MatrixScanner:
         base_request: dict,
         checks_filter: list[str] | None = None,
         locations: set[str] | None = None,
+        target_params: list[str] | None = None,
     ) -> list[CheckResult]:
         token = uuid.uuid4().hex[:8]
         families = selected_families(checks_filter, token)
@@ -160,8 +222,26 @@ class MatrixScanner:
         refs = context.parameters(locations)
         # Headers are numerous and mostly transport metadata; the context
         # already removed Host/Content-Length/Connection. Cap the number of
-        # header probes so one request cannot explode into 30 tests.
-        filtered = [ref for ref in refs if ref.location != "header" or _interesting_header(ref.name)]
+        # header probes so one request cannot explode into 30 tests. Never
+        # discard an explicitly selected header: a benchmark or a manual scan
+        # may legitimately use a non-standard input header.
+        selected_names = set(target_params or [])
+        if selected_names:
+            # A caller that names the input under test (the OWASP adapter, a
+            # manual "scan this parameter" action) must not spend its budget on
+            # every other path segment or transport header first.
+            selected_refs = [
+                ref for ref in refs
+                if ref.name in selected_names or (ref.pointer or "") in selected_names
+            ]
+            if selected_refs:
+                refs = selected_refs
+        filtered = [
+            ref for ref in refs
+            if ref.location != "header"
+            or _interesting_header(ref.name)
+            or ref.name in selected_names
+        ]
         refs = (filtered or refs)[: self.max_targets]
         if not refs:
             return []
@@ -331,10 +411,35 @@ def _evaluate(
         return "template expression evaluated to a value absent from baseline/control"
 
     if family == "lfi":
-        signature = "root:x:0:0"
-        if signature not in body or signature in baseline_body or signature in control_body:
+        signature = next(
+            (item for item in ("root:x:0:0", "[fonts]", "[extensions]") if item in body),
+            None,
+        )
+        if not signature or signature in baseline_body or signature in control_body:
             return None
         return "file contents returned only for the traversal probe"
+
+    if family == "cmdi":
+        marker = _cmdi_marker(payload)
+        if not marker or marker not in body or marker in baseline_body or marker in control_body:
+            return None
+        return f"command output marker '{marker}' returned only for the probe"
+
+    if family == "ldap":
+        signature = next((pattern for pattern in _LDAP_ERROR_PATTERNS if re.search(pattern, body, re.I)), None)
+        if not signature:
+            return None
+        if re.search(signature, baseline_body, re.I) or re.search(signature, control_body, re.I):
+            return None
+        return f"LDAP error signature matched ({signature})"
+
+    if family == "xpath":
+        signature = next((pattern for pattern in _XPATH_ERROR_PATTERNS if re.search(pattern, body, re.I)), None)
+        if not signature:
+            return None
+        if re.search(signature, baseline_body, re.I) or re.search(signature, control_body, re.I):
+            return None
+        return f"XPath error signature matched ({signature})"
 
     if family == "open_redirect":
         location = probe.headers.get("location") or ""
@@ -353,7 +458,7 @@ def _has_independent_signal(family: str, probe: httpx.Response, token: str) -> b
     An evaluated template or a real redirect is a direct effect and counts as
     confirmed.
     """
-    if family in ("ssti", "lfi", "open_redirect"):
+    if family in ("ssti", "lfi", "open_redirect", "cmdi", "ldap", "xpath"):
         return True
     if family == "sqli":
         return bool(re.search(r"(SQLSTATE\[|ORA-\d{5}|syntax)", probe.text or "", re.I))
@@ -367,4 +472,19 @@ def _remediation(family: str) -> str:
         "ssti": "Do not build templates from user input; use a sandboxed engine.",
         "lfi": "Canonicalise paths against an allow-list and never concatenate user input.",
         "open_redirect": "Allow-list redirect destinations and reject absolute/protocol-relative URLs.",
+        "cmdi": "Never build shell commands from input. Use an argument array and an allowlist.",
+        "ldap": "Escape LDAP filter metacharacters and use a fixed filter template.",
+        "xpath": "Use parameterised XPath queries and do not concatenate input.",
     }.get(family, "Validate and encode the affected input on the server.")
+
+
+def _cmdi_marker(payload: str) -> str | None:
+    if "uname" in payload:
+        return "Linux"
+    if "where cmd" in payload:
+        return "cmd.exe"
+    if "& ver" in payload:
+        return "Microsoft Windows"
+    if "937" in payload or "printf" in payload:
+        return "2811"
+    return None
