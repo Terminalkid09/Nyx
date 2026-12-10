@@ -40,6 +40,17 @@ if (!Number.isFinite(minutes) || minutes <= 0) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Playwright page.evaluate() and Electron's getAppMetrics() do not always
+// honour a timeout when the renderer/main process is wedged. Without this
+// watchdog a soak can sit on one route for hours and never report why.
+function withTimeout(promise, ms, label) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
 const target = await startTarget(await freePort(8099))
 const app = await launchApp()
 const started = Date.now()
@@ -59,18 +70,26 @@ try {
     const [route, expected] = routes[index % routes.length]
     index += 1
     try {
-      await gotoRoute(app, route)
-      await app.page.getByText(expected, { exact: false }).first().waitFor({ timeout: 20_000 })
-      const body = await app.page.locator('body').innerText()
+      await withTimeout(gotoRoute(app, route), 30_000, `${route} navigation`)
+      await withTimeout(
+        app.page.getByText(expected, { exact: false }).first().waitFor({ timeout: 20_000 }),
+        25_000,
+        `${route} content`,
+      )
+      const body = await withTimeout(app.page.locator('body').innerText(), 15_000, `${route} body`)
       if (body.includes('Something went wrong')) failures.push(`${route}: error boundary`)
 
-      const health = await app.api('GET', '/health')
-      const proxy = await app.api('GET', '/api/proxy/capture')
-      const metrics = await app.app.evaluate(({ app: electronApp }) =>
-        electronApp.getAppMetrics().reduce(
-          (total, metric) => total + (metric.memory?.workingSetSize || 0),
-          0,
+      const health = await withTimeout(app.api('GET', '/health'), 65_000, `${route} health`)
+      const proxy = await withTimeout(app.api('GET', '/api/proxy/capture'), 65_000, `${route} capture`)
+      const metrics = await withTimeout(
+        app.app.evaluate(({ app: electronApp }) =>
+          electronApp.getAppMetrics().reduce(
+            (total, metric) => total + (metric.memory?.workingSetSize || 0),
+            0,
+          ),
         ),
+        15_000,
+        `${route} metrics`,
       )
       const sample = {
         at: new Date().toISOString(),
@@ -125,6 +144,6 @@ try {
     console.log(`[soak] PASS ${samples.length} samples`)
   }
 } finally {
-  await app.close().catch(() => {})
+  await withTimeout(app.close(), 30_000, 'app close').catch(() => {})
   await target.stop().catch(() => {})
 }
