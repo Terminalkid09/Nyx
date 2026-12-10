@@ -169,7 +169,7 @@ jobs:
           # Hosted Windows runners have no usable GPU; Chromium aborts with
           # "GPU process isn't usable. Goodbye." unless software rendering is
           # requested. This flag is only for the clean-install smoke.
-          Start-Process -FilePath $exe -ArgumentList @('--remote-debugging-port=9222', '--disable-gpu', '--disable-gpu-sandbox', '--enable-logging', "--log-file=$logFile") -Verb RunAs
+          Start-Process -FilePath $exe -ArgumentList @('--remote-debugging-port=9222', '--remote-allow-origins=*', '--disable-gpu', '--disable-gpu-sandbox', '--enable-logging', "--log-file=$logFile") -Verb RunAs
           $deadline = (Get-Date).AddMinutes(2)
           do {
             Start-Sleep -Seconds 3
@@ -244,7 +244,7 @@ jobs:
           APP_BIN="$APP_BIN" xvfb-run -a bash -c '
             # GitHub runners do not provide a usable Chromium sandbox; this
             # flag is only for the clean-install smoke, not the product.
-            "$APP_BIN" --no-sandbox --disable-gpu --remote-debugging-port=9222 > ../.tmp/installed-linux.log 2>&1 &
+            "$APP_BIN" --no-sandbox --disable-gpu --remote-allow-origins='*' --remote-debugging-port=9222 > ../.tmp/installed-linux.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             for i in $(seq 1 40); do
@@ -256,7 +256,11 @@ jobs:
               cat ../.tmp/installed-linux.log >&2 || true
               exit 1
             fi
-            node demo/installed-smoke.mjs
+            if ! node demo/installed-smoke.mjs; then
+              echo "installed smoke failed; app log:" >&2
+              cat ../.tmp/installed-linux.log >&2 || true
+              exit 1
+            fi
           '
       - name: Quit Nyx
         if: always()
