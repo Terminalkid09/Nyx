@@ -226,14 +226,26 @@ jobs:
           NYX_INSTALLED_SCREENSHOT: ../.tmp/installed-linux.png
         run: |
           mkdir -p ../.tmp
-          xvfb-run -a bash -c '
-            /opt/Nyx/nyx-desktop --remote-debugging-port=9222 > ../.tmp/installed-linux.log 2>&1 &
+          APP_BIN="$(dpkg -L nyx-desktop | grep -E '^/opt/.*/(nyx-desktop|Nyx)$' | head -1)"
+          if [ -z "$APP_BIN" ]; then
+            echo 'installed executable not found in the .deb payload' >&2
+            dpkg -L nyx-desktop | tail -40 >&2
+            exit 1
+          fi
+          echo "launching $APP_BIN"
+          APP_BIN="$APP_BIN" xvfb-run -a bash -c '
+            "$APP_BIN" --remote-debugging-port=9222 > ../.tmp/installed-linux.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             for i in $(seq 1 40); do
               if curl -fsS http://127.0.0.1:9222/json/version >/dev/null; then break; fi
               sleep 3
             done
+            if ! curl -fsS http://127.0.0.1:9222/json/version >/dev/null; then
+              echo "installed app did not open CDP; log:" >&2
+              cat ../.tmp/installed-linux.log >&2 || true
+              exit 1
+            fi
             node demo/installed-smoke.mjs
           '
       - name: Quit Nyx
