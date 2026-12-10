@@ -158,9 +158,14 @@ jobs:
         run: |
           $installer = Get-ChildItem packages -Filter '*.exe' | Select-Object -First 1
           Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
-          $exe = Join-Path $env:LOCALAPPDATA 'Programs\nyx-desktop\Nyx.exe'
-          if (-not (Test-Path $exe)) { throw "installed executable not found: $exe" }
-          Start-Process -FilePath $exe -ArgumentList '--remote-debugging-port=9222'
+          $exe = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\nyx-desktop\Nyx.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Nyx\Nyx.exe')
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { throw 'installed executable not found under LocalAppData\Programs' }
+          # The app manifest requires administrator for capture; a plain
+          # Start-Process fails with "Permission denied" on the runner.
+          Start-Process -FilePath $exe -ArgumentList '--remote-debugging-port=9222' -Verb RunAs
           $deadline = (Get-Date).AddMinutes(2)
           do {
             Start-Sleep -Seconds 3
