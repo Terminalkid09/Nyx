@@ -187,6 +187,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force ../.tmp | Out-Null
           node demo/installed-smoke.mjs
+          if ($LASTEXITCODE -ne 0) {
+            Get-Process Nyx -ErrorAction SilentlyContinue | Select-Object Id,Path,CPU | Format-Table | Out-String | Write-Host
+            foreach ($name in @('nyx-backend.log', 'nyx-installed-main.log')) {
+              $path = Join-Path $env:TEMP $name
+              if (Test-Path $path) { Write-Host "--- $name ---"; Get-Content $path -Tail 120 }
+            }
+            exit 1
+          }
       - name: Quit Nyx
         if: always()
         shell: pwsh

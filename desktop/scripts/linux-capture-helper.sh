@@ -14,7 +14,7 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE="$SELF_DIR/backend/nyx-backend"
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  echo "Installs $SOURCE to $DEST/nyx-backend with CAP_NET_RAW/CAP_NET_ADMIN."
+  echo "Installs $SOURCE to $DEST/nyx-backend with CAP_NET_RAW/CAP_NET_ADMIN/CAP_SYS_PTRACE."
   echo "Run through pkexec; it accepts no arguments."
   exit 0
 fi
@@ -41,7 +41,9 @@ install -d -m 0755 -o root -g root "$DEST"
 TMP="$DEST/.nyx-backend.new.$$"
 trap 'rm -f "$TMP"' EXIT
 install -m 0755 -o root -g root "$SOURCE" "$TMP"
-setcap cap_net_raw,cap_net_admin+eip "$TMP"
+# cap_sys_ptrace lets the PyInstaller onefile child validate its parent's
+# /proc/<pid>/exe when the backend carries file capabilities.
+setcap cap_net_raw,cap_net_admin,cap_sys_ptrace+eip "$TMP"
 mv -f "$TMP" "$DEST/nyx-backend"
 trap - EXIT
 

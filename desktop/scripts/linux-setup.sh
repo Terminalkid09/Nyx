@@ -22,6 +22,9 @@ if [[ "$(id -u)" -ne 0 ]]; then
   exec sudo -- "$0" "$BIN"
 fi
 
-setcap cap_net_raw,cap_net_admin+eip "$BIN"
+# cap_sys_ptrace lets the PyInstaller onefile child validate its parent's
+# /proc/<pid>/exe. Without it, PyInstaller >= 6.22's security check rejects the
+# backend on modern Ubuntu when file capabilities are present.
+setcap cap_net_raw,cap_net_admin,cap_sys_ptrace+eip "$BIN"
 echo "Capabilities set on $BIN:"
 getcap "$BIN"
