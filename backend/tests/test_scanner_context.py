@@ -162,6 +162,344 @@ async def test_matrix_confirms_json_ssti_and_cookie_sqli():
 
 
 @pytest.mark.asyncio
+async def test_matrix_does_not_flag_html_escaped_reflection():
+    import html as html_module
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=f"<html>{html_module.escape(value)}</html>",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/search?q=hello"},
+        checks_filter=["xss"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_matrix_uses_paired_sqli_truth_values_without_an_error_page():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        if "1=2" in value:
+            body = "<html><p>no rows</p></html>"
+        else:
+            body = "<html><table>" + "<tr><td>row</td></tr>" * 20 + "</table></html>"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/search?q=benchmark"},
+        checks_filter=["sqli"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-89"
+    assert "TRUE/FALSE" in results[0].evidence
+
+
+@pytest.mark.asyncio
+async def test_blind_sqli_requires_a_calibrated_true_false_pair():
+    from unittest.mock import patch
+
+    from modules.scanner.active.checks.active_sqli_blind import ActiveSqliBlindCheck
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        if "1=2" in value:
+            body = "<html><p>no rows</p></html>"
+        else:
+            body = "<html><table>" + "<tr><td>row</td></tr>" * 20 + "</table></html>"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with patch(
+        "modules.scanner.active.checks.active_sqli_blind.httpx.AsyncClient",
+        return_value=client,
+    ):
+        results = await ActiveSqliBlindCheck().run(
+            {"method": "GET", "url": "https://target.test/search?q=alice"},
+            ["q"],
+        )
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-89"
+    assert "TRUE/FALSE" in results[0].evidence
+
+
+@pytest.mark.asyncio
+async def test_blind_sqli_ignores_a_status_only_split():
+    from unittest.mock import patch
+
+    from modules.scanner.active.checks.active_sqli_blind import ActiveSqliBlindCheck
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        if "1=2" in value:
+            return httpx.Response(500, text="error")
+        return httpx.Response(200, text="<html>ok</html>")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with patch(
+        "modules.scanner.active.checks.active_sqli_blind.httpx.AsyncClient",
+        return_value=client,
+    ):
+        results = await ActiveSqliBlindCheck().run(
+            {"method": "GET", "url": "https://target.test/search?q=alice"},
+            ["q"],
+        )
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_xpath_check_detects_a_parser_error_absent_from_baseline():
+    from unittest.mock import patch
+
+    from modules.scanner.active.checks.active_xpath_injection_ext import (
+        ActiveXpathInjectionExtCheck,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        if "'" in value:
+            return httpx.Response(200, text="Error parsing XPath input: invalid expression")
+        return httpx.Response(200, text="<html><p>one result</p></html>")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with patch(
+        "modules.scanner.active.checks.active_xpath_injection_ext.httpx.AsyncClient",
+        return_value=client,
+    ):
+        results = await ActiveXpathInjectionExtCheck().run(
+            {"method": "GET", "url": "https://target.test/items?q=alice"}, ["q"]
+        )
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-643"
+
+
+@pytest.mark.asyncio
+async def test_xpath_check_does_not_treat_a_timeout_as_injection():
+    from unittest.mock import patch
+
+    from modules.scanner.active.checks.active_xpath_injection_ext import (
+        ActiveXpathInjectionExtCheck,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with patch(
+        "modules.scanner.active.checks.active_xpath_injection_ext.httpx.AsyncClient",
+        return_value=client,
+    ):
+        results = await ActiveXpathInjectionExtCheck().run(
+            {"method": "GET", "url": "https://target.test/items?q=alice"}, ["q"]
+        )
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_ldap_check_detects_a_calibrated_wildcard_pair():
+    from unittest.mock import patch
+
+    from modules.scanner.active.checks.active_ldap_form_fields import (
+        ActiveLdapFormFieldsCheck,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("user", "")
+        if "nyxnosuchidentity" in value:
+            body = "<html><p>no results</p></html>"
+        else:
+            body = "<html><table>" + "<tr><td>user</td></tr>" * 20 + "</table></html>"
+        return httpx.Response(200, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with patch(
+        "modules.scanner.active.checks.active_ldap_form_fields.httpx.AsyncClient",
+        return_value=client,
+    ):
+        results = await ActiveLdapFormFieldsCheck().run(
+            {"method": "GET", "url": "https://target.test/lookup?user=alice"}, ["user"]
+        )
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-90"
+    assert "TRUE/FALSE" in results[0].evidence
+
+
+@pytest.mark.asyncio
+async def test_matrix_uses_paired_xpath_truth_values():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.headers.get("x-query", "")
+        if "1'='2" in value or "1 or 1=2" in value:
+            body = "<html><p>not found</p></html>"
+        else:
+            body = "<html><table>" + "<tr><td>row</td></tr>" * 20 + "</table></html>"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {
+            "method": "GET",
+            "url": "https://target.test/items",
+            "headers": {"X-Query": "alice"},
+        },
+        checks_filter=["xpath"],
+        locations={"header"},
+        target_params=["X-Query"],
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-643"
+    assert "TRUE/FALSE" in results[0].evidence
+
+
+@pytest.mark.asyncio
+async def test_matrix_uses_paired_ldap_wildcard_values():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("user", "")
+        if "nyxnosuchidentity" in value:
+            body = "<html><p>no results</p></html>"
+        else:
+            body = "<html><table>" + "<tr><td>user</td></tr>" * 20 + "</table></html>"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/lookup?user=alice"},
+        checks_filter=["ldap"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-90"
+    assert "TRUE/FALSE" in results[0].evidence
+
+
+@pytest.mark.asyncio
+async def test_matrix_does_not_flag_safe_boolean_shaped_xpath_input():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=f"<html>results for {value}</html>",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/items?q=alice"},
+        checks_filter=["xpath"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_matrix_does_not_flag_safe_search_result_variation_as_sqli():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            text=f"<html>results for {value}</html>",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/search?q=benchmark"},
+        checks_filter=["sqli"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert results == []
+
+
+@pytest.mark.asyncio
+async def test_matrix_reads_a_windows_file_with_traversal():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("file", "")
+        body = "[fonts]\n[extensions]\n" if "windows" in value else "not found"
+        return httpx.Response(200, headers={"content-type": "text/plain"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/file?file=readme.txt"},
+        checks_filter=["lfi"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-22"
+
+
+@pytest.mark.asyncio
+async def test_matrix_uses_a_unix_command_marker():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("cmd", "")
+        body = "uid=1000(nyx)" if ("id" in value and ";" in value) else "ok"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/run?cmd=ping"},
+        checks_filter=["cmdi"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-78"
+
+
+@pytest.mark.asyncio
 async def test_matrix_scans_an_explicit_non_standard_header_and_cmdi():
     def handler(request: httpx.Request) -> httpx.Response:
         value = request.headers.get("X-Benchmark", "")

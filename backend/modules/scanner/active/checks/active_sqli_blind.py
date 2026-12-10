@@ -1,19 +1,24 @@
-"""Boolean-blind SQL injection detection via differential analysis.
+"""Boolean-blind SQL injection detection via calibrated differential analysis.
 
-Sends paired TRUE and FALSE payloads and compares:
-  - Response size difference (>5% threshold)
-  - Content hash changes (TRUE page includes extra data)
-  - Status code divergence
+A blind pair is only reported when all of these hold:
 
-This catches blind SQLi that error-based scanners miss — no visible error
-message, just subtle response differences when the injected condition flips.
+* the TRUE and FALSE probes have the same status code (and neither is a 5xx);
+* their normalised bodies differ by more than page-level noise;
+* at least one branch still resembles the untouched baseline, so ordinary
+  search-result variation is not mistaken for a SQL predicate;
+* the injected values are removed from both bodies before comparing, so a
+  reflected payload cannot create the difference by itself.
+
+That is deliberately stricter than the old "any size/hash difference" check,
+which flagged ordinary dynamic pages (timestamps, CSRF tokens, ads).
 """
-import hashlib
-import httpx
+import copy
 import re
-from typing import Optional
-from modules.scanner.base_check import BaseCheck, CheckResult, cap_payloads
 from urllib.parse import urlparse, parse_qsl, urlencode
+
+import httpx
+
+from modules.scanner.base_check import BaseCheck, CheckResult, cap_payloads
 
 # Paired payloads: (TRUE, FALSE, operator)
 BLIND_PAIRS: list[tuple[str, str, str]] = [
@@ -26,8 +31,8 @@ BLIND_PAIRS: list[tuple[str, str, str]] = [
     ("1' AND SLEEP(0)='1", "1' AND SLEEP(0)='2", "string-equality"),
 ]
 
-# Heuristic patterns that indicate successful boolean-based SQLi
-# (extra rows in TRUE response leak into page content)
+# Supporting evidence only: extra rows make a paired difference more
+# convincing, but must never be the only reason for a finding.
 _EXTRA_DATA_PATTERNS = [
     re.compile(r"<tr[^>]*>", re.IGNORECASE),
     re.compile(r"<li[^>]*>", re.IGNORECASE),
@@ -36,21 +41,47 @@ _EXTRA_DATA_PATTERNS = [
 ]
 
 
+def _normalise(text: str, values: tuple[str, ...]) -> str:
+    for value in sorted((value for value in values if value), key=len, reverse=True):
+        text = text.replace(value, "[input]")
+    return re.sub(r"\s+", " ", text).strip()
+
+
 class ActiveSqliBlindCheck(BaseCheck):
-    """Boolean-blind SQL injection — differential analysis."""
+    """Boolean-blind SQL injection — calibrated differential analysis."""
 
     name = "active_sqli_blind"
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results: list[CheckResult] = []
         async with httpx.AsyncClient(verify=False, timeout=10) as client:
+            try:
+                baseline = await client.request(**self._build(base_request))
+            except Exception:
+                return results
+            if baseline is None or baseline.status_code >= 500:
+                return results
+            baseline_text = baseline.text or ""
+            baseline_norm = _normalise(baseline_text, ())
+            if not baseline_norm:
+                return results
+
             for param in target_params:
-                for true_p, false_p, operator in cap_payloads(BLIND_PAIRS):
+                for true_payload, false_payload, operator in cap_payloads(BLIND_PAIRS):
                     try:
-                        result = await self._test_pair(client, base_request, param, true_p, false_p, operator)
+                        result = await self._test_pair(
+                            client,
+                            base_request,
+                            param,
+                            true_payload,
+                            false_payload,
+                            operator,
+                            baseline,
+                            baseline_norm,
+                        )
                         if result:
                             results.append(result)
-                            break  # Found one blind vector, move to next param
+                            break  # One confirmed pair per parameter is enough
                     except Exception:
                         continue
         return results
@@ -63,72 +94,88 @@ class ActiveSqliBlindCheck(BaseCheck):
         true_payload: str,
         false_payload: str,
         operator: str,
-    ) -> Optional[CheckResult]:
-        # Send TRUE request
-        true_req = self._inject_payload(base, param, true_payload)
-        true_resp = await client.request(**true_req)
+        baseline: httpx.Response,
+        baseline_norm: str,
+    ) -> CheckResult | None:
+        true_resp = await client.request(
+            **self._inject_payload(base, param, true_payload)
+        )
+        false_resp = await client.request(
+            **self._inject_payload(base, param, false_payload)
+        )
 
-        # Send FALSE request
-        false_req = self._inject_payload(base, param, false_payload)
-        false_resp = await client.request(**false_req)
-
-        # ── Analysis ──────────────────────────────────────────────────
-        evidence_parts: list[str] = []
-
-        # 1. Response size divergence (>5%)
-        size_diff_pct = 0.0
-        if false_resp.status_code == 200:
-            f_len = len(false_resp.text or "")
-            t_len = len(true_resp.text or "")
-            if f_len > 0:
-                size_diff_pct = abs(t_len - f_len) / f_len * 100.0
-                if size_diff_pct > 5:
-                    evidence_parts.append(
-                        f"Size divergence: TRUE={t_len}B, FALSE={f_len}B ({size_diff_pct:.1f}%)"
-                    )
-
-        # 2. Content hash difference (TRUE page contains extra rows/data)
-        t_hash = hashlib.md5((true_resp.text or "").encode(), usedforsecurity=False).hexdigest()
-        f_hash = hashlib.md5((false_resp.text or "").encode(), usedforsecurity=False).hexdigest()
-        hash_diff = t_hash != f_hash
-        if hash_diff:
-            # Check if TRUE response has extra list/table items
-            t_extra = sum(1 for p in _EXTRA_DATA_PATTERNS if p.search(true_resp.text or ""))
-            f_extra = sum(1 for p in _EXTRA_DATA_PATTERNS if p.search(false_resp.text or ""))
-            if t_extra > f_extra:
-                evidence_parts.append(
-                    f"TRUE response contains {t_extra - f_extra} more data rows ({t_extra} vs {f_extra})"
-                )
-
-        # 3. Status code divergence
+        # A status split is not a SQL predicate: a 500 on the FALSE branch is
+        # an error-handling difference, and comparing a 200 with a 404 would
+        # flag every importable parameter. Error-based checks own that space.
         if true_resp.status_code != false_resp.status_code:
-            evidence_parts.append(
-                f"Status divergence: TRUE={true_resp.status_code}, FALSE={false_resp.status_code}"
+            return None
+        if true_resp.status_code >= 500:
+            return None
+
+        true_norm = _normalise(
+            true_resp.text or "", (param, true_payload, false_payload)
+        )
+        false_norm = _normalise(
+            false_resp.text or "", (param, true_payload, false_payload)
+        )
+        if true_norm == false_norm:
+            return None
+
+        threshold = max(40, int(min(len(true_norm), len(false_norm)) * 0.08))
+        if abs(len(true_norm) - len(false_norm)) <= threshold:
+            return None
+
+        # One branch must still look like the untouched page. Without this,
+        # two equally different pages (A/B tests, pagination, randomized ads)
+        # would be reported as injection.
+        near = max(80, int(len(baseline_norm) * 0.05))
+        if min(
+            abs(len(true_norm) - len(baseline_norm)),
+            abs(len(false_norm) - len(baseline_norm)),
+        ) > near:
+            return None
+
+        evidence = [
+            f"TRUE/FALSE bodies differ: TRUE={len(true_norm)}B, "
+            f"FALSE={len(false_norm)}B, baseline={len(baseline_norm)}B"
+        ]
+        true_rows = sum(1 for pattern in _EXTRA_DATA_PATTERNS if pattern.search(true_resp.text or ""))
+        false_rows = sum(1 for pattern in _EXTRA_DATA_PATTERNS if pattern.search(false_resp.text or ""))
+        if true_rows > false_rows:
+            evidence.append(
+                f"TRUE response contains {true_rows - false_rows} more data-row patterns"
             )
 
-        if evidence_parts:
-            return CheckResult(
-                triggered=True,
-                severity="high",
-                title=f"Boolean-blind SQL Injection ({operator})",
-                description=(
-                    f"Parameter '{param}' responds differently to TRUE vs FALSE "
-                    f"SQL conditions — consistent with boolean-blind SQL injection."
-                ),
-                evidence="\n".join(evidence_parts),
-                remediation=(
-                    "Use parameterized queries / prepared statements. "
-                    "Never concatenate user input into SQL."
-                ),
-                cwe="CWE-89",
-                param=param,
-            )
+        return CheckResult(
+            triggered=True,
+            severity="high",
+            title=f"Boolean-blind SQL Injection ({operator})",
+            description=(
+                f"Parameter '{param}' responds differently to TRUE vs FALSE "
+                f"SQL conditions, while both branches stay close to the baseline."
+            ),
+            evidence="\n".join(evidence),
+            remediation=(
+                "Use parameterized queries / prepared statements. "
+                "Never concatenate user input into SQL."
+            ),
+            cwe="CWE-89",
+            param=param,
+            confidence="firm",
+            payload=true_payload,
+        )
 
-        return None
+    def _build(self, base: dict) -> dict:
+        request = copy.deepcopy(base)
+        return {
+            "method": str(request.get("method") or "GET").upper(),
+            "url": request.get("url", ""),
+            "headers": request.get("headers") or {},
+            **({"content": request["body"]} if request.get("body") is not None else {}),
+        }
 
     def _inject_payload(self, base: dict, param: str, payload: str) -> dict:
-        import copy
-        req = copy.deepcopy(base)
+        req = self._build(base)
         parsed = urlparse(req["url"])
         params = dict(parse_qsl(parsed.query))
         params[param] = payload
