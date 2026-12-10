@@ -165,13 +165,18 @@ jobs:
           if (-not $exe) { throw 'installed executable not found under LocalAppData\Programs' }
           # The app manifest requires administrator for capture; a plain
           # Start-Process fails with "Permission denied" on the runner.
-          Start-Process -FilePath $exe -ArgumentList '--remote-debugging-port=9222' -Verb RunAs
+          $logFile = Join-Path $env:TEMP 'nyx-installed-main.log'
+          Start-Process -FilePath $exe -ArgumentList @('--remote-debugging-port=9222', '--enable-logging', "--log-file=$logFile") -Verb RunAs
           $deadline = (Get-Date).AddMinutes(2)
           do {
             Start-Sleep -Seconds 3
             try { $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9222/json/version -TimeoutSec 3; break } catch {}
           } while ((Get-Date) -lt $deadline)
-          if (-not $r) { throw 'Nyx did not open its CDP endpoint' }
+          if (-not $r) {
+            Get-Process Nyx -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,Path | Format-Table | Out-String | Write-Host
+            if (Test-Path $logFile) { Get-Content $logFile -Tail 80 }
+            throw 'Nyx did not open its CDP endpoint'
+          }
       - name: Verify the installed renderer
         working-directory: desktop
         env:
@@ -234,7 +239,9 @@ jobs:
           fi
           echo "launching $APP_BIN"
           APP_BIN="$APP_BIN" xvfb-run -a bash -c '
-            "$APP_BIN" --remote-debugging-port=9222 > ../.tmp/installed-linux.log 2>&1 &
+            # GitHub runners do not provide a usable Chromium sandbox; this
+            # flag is only for the clean-install smoke, not the product.
+            "$APP_BIN" --no-sandbox --disable-gpu --remote-debugging-port=9222 > ../.tmp/installed-linux.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             for i in $(seq 1 40); do
