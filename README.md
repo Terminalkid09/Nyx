@@ -31,9 +31,9 @@
 
 Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43 · FastAPI + mitmproxy · SQLite/PostgreSQL · Go collaborator.
 
-> **Production-readiness status.** The 2.0.0 builds are **unsigned**. Windows
-> and Ubuntu clean-VM installs, the 72-hour soak and moderated UX sessions are
-> release gates, not completed claims; see
+> **Production-readiness status.** The 2.0.0 builds are **unsigned** and this
+> branch is a release candidate. Windows/Ubuntu clean-install jobs and the
+> 72-hour soak are release gates, not completed claims; see
 > [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). Nyx is an
 > evidence-first, local-first workbench, **not a Burp feature-parity clone**.
 
@@ -45,7 +45,7 @@ Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43
 
 Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI, macOS DMG, Linux AppImage/deb. No Python required. The builds are unsigned: verify the SHA256 before running; Windows may show SmartScreen.
 
-The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). On Linux, live capture needs the `.deb` plus `desktop/scripts/linux-setup.sh`; file capabilities do not persist inside an AppImage. See [docs/PACKAGING.md](docs/PACKAGING.md).
+The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). On Linux, regular proxy capture works out of the box. Transparent/LAN capture needs either the `.deb` plus `desktop/scripts/linux-setup.sh`, or the AppImage's one-time polkit helper (Settings → Linux capture), which installs a root-owned copy of the backend in `/opt/nyx`. See [docs/PACKAGING.md](docs/PACKAGING.md).
 
 ### Source
 
@@ -62,7 +62,7 @@ cd ../frontend && npm ci && npm run dev   # http://127.0.0.1:5173, proxies API t
 cd ../desktop && npm ci && npm start
 ```
 
-Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=127.0.0.1` to bind loopback.** Never expose the proxy to untrusted networks.
+Proxy: `127.0.0.1:8080`. **The proxy binds loopback by default.** Set `PROXY_HOST=0.0.0.0` only when you deliberately want LAN devices to reach it, and never expose it to untrusted networks.
 
 ### Quality gates
 
@@ -114,9 +114,10 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
 | [docs/DEMO.md](docs/DEMO.md) | quick/full tours, screenshots, real E2E and installer smoke |
 | [docs/DIAGRAMS.md](docs/DIAGRAMS.md) | draw.io sources, rendered diagrams and editing |
-| [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | production-readiness gates, clean-VM/soak/testers, go/no-go |
+| [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | production-readiness gates, clean-install/soak/benchmark, go/no-go |
 | [docs/UX_AUDIT.md](docs/UX_AUDIT.md) | heuristic audit, five core tasks, open UX findings |
-| [benchmarks/README.md](benchmarks/README.md) | Juice Shop, ZAP baseline and the OWASP Benchmark status |
+| [docs/ROUTES.md](docs/ROUTES.md) | every sidebar route and workbench tool, one line each |
+| [benchmarks/README.md](benchmarks/README.md) | Juice Shop, ZAP baseline/full and the scored OWASP Benchmark adapter |
 | [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | delivered depth, acceptance checklist and remaining limits |
 | [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |

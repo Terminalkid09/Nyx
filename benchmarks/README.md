@@ -42,11 +42,13 @@ active SQLi/XSS checks. Record it as a baseline, not as a winner.
 ## OWASP Benchmark
 
 The OWASP Benchmark is a Java/Tomcat application with 2,740 scored test cases.
-Running it correctly needs an adapter that maps each `/benchmark/<category>/BenchmarkTestNNNNN`
-case to the right request and payload, then writes the expected result file.
-Nyx does not have that adapter yet; a generic crawl is not a valid score.
+`run-owasp-benchmark.mjs` is a real adapter: it reads each case's declared
+input location (parameter, header, cookie or body), sends the request to the
+real active-scanner API, maps the returned findings only when they point at the
+same input, and writes the expected TPR/FPR/score report. A generic crawl is
+not used.
 
-The upstream runner is:
+Upstream runner and adapter:
 
 ```bash
 git clone --depth 1 https://github.com/OWASP-Benchmark/BenchmarkJava.git
@@ -54,15 +56,33 @@ cd BenchmarkJava
 mvn initialize
 mvn clean package cargo:run -Pdeploy
 # https://127.0.0.1:8443/benchmark/
+
+cd ../..
+OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
+  node benchmarks/run-owasp-benchmark.mjs
 ```
 
-During this pass `mvn -DskipTests package` succeeded (Tomcat 9 download, Java
-25) but a standalone `cargo:run` returned HTTP 500: the HSQLDB init is bound to
-the `package` phase and the database daemon must be alive for the web app. The
-upstream `runBenchmark.sh` combines `initialize`, `clean package` and
-`cargo:run`; that full startup was not completed here. **No OWASP score is
-claimed.** Two blockers remain: the case-to-request adapter/scorer and a
-verified full-stack startup.
+### Verified full run — 10 December 2026
+
+- Code: `f3c29be` (`feat/production-readiness`), Nyx 2.0.0.
+- Target: local OWASP Benchmark 1.2 on `https://127.0.0.1:8443` (Tomcat 9 /
+  HSQLDB), 2,740 cases, concurrency 8, duration 972 s.
+- Result: **score 14.77%**, TPR 14.77%, FPR 0.00%.
+- Confusion matrix: TP 209, FN 1,206, FP 0, TN 1,325.
+- Detections by category: SQLi 90, XSS 77, command injection 22, secure cookie
+  18, XPath injection 2.
+
+The score is low because the adapter deliberately counts **unsupported
+categories as false negatives** (hash, crypto, weak randomness, trust boundary,
+LDAP, and the path-traversal cases that cannot be exercised on this Windows
+host). It is not evidence of parity with a commercial scanner. The useful
+signal is that the checks it does claim produced **zero false positives** on
+1,325 safe cases; the full JSON is under `benchmarks/results/` (git-ignored).
+
+Limits: one run, one machine, one target version; no statistical confidence
+interval; the adapter is part of this repository, so its request mapping is
+reviewed as test code. The target address and lab setup are not reproducible
+from this repository alone.
 
 ## Reporting rules
 

@@ -4,16 +4,19 @@ All notable, user-visible changes to Nyx. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-10
+
+Release candidate. The version is final only after the clean-install, benchmark
+and soak gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) pass.
 
 ### Added
 
-- A first-run **Start here** checklist on an empty dashboard, with the authorized-testing warning and links to Scope/RoE, capture, scan, findings and report.
-- The command palette now derives every sidebar entry and adds the tools that had no keyboard path (new scan, scope, crawler, decoder, API inspector, sequencer, clickbandit, custom checks).
-- `npm run soak` runs the real Electron shell for minutes, samples `/health` and memory, and fails on an error boundary or unhealthy response; `.github/workflows/soak.yml` runs a short hosted soak.
-- A packaging dry-run workflow builds Windows and Ubuntu installers, inspects the AppImage and `.deb` payload, writes SHA256 manifests and never publishes.
-- `desktop/scripts/linux-setup.sh` sets the capabilities needed for Linux capture; the docs explain why an AppImage cannot persist them.
-- Reproducible Juice Shop and ZAP baseline harnesses under `benchmarks/`, with an honest statement that OWASP Benchmark has no scored adapter yet.
+- The command palette derives every sidebar entry and adds the tools that had no keyboard path (new scan, scope, crawler, decoder, API inspector, sequencer, clickbandit, custom checks). Every route now has a description, and the palette listens for the global `nyx:toggle-palette` event.
+- Eight configurable global keyboard actions with a Settings editor, conflict validation, reset-to-defaults and roving focus in the sidebar. The palette is reachable from the keyboard on every screen.
+- `npm run soak` runs the real Electron shell, samples `/health` and memory, and fails on an error boundary or unhealthy response. Nightly CI runs it for 60 minutes; the release gate is 72 hours.
+- The packaging workflow builds Windows and Ubuntu installers, inspects the AppImage/`.deb` payload, writes SHA256 manifests and, on a `v*` tag, creates a **draft** GitHub Release with the installers and checksums. Fresh Windows and Ubuntu runners install the package and smoke-test the installed renderer.
+- The AppImage includes a one-time `pkexec` helper that copies only the bundled backend to `/opt/nyx/backend/nyx-backend` and sets `cap_net_raw,cap_net_admin+eip`; Settings shows the status and offers installation. `.deb` packages keep using `linux-setup.sh` because `dpkg` can set capabilities at install time.
+- Reproducible Juice Shop, ZAP baseline and OWASP Benchmark harnesses under `benchmarks/`. The OWASP adapter reads each case's real input location, drives the real active-scanner API and writes an honest TPR/FPR/score report that counts unsupported categories as false negatives.
 - The sidebar now filters all 37 entries by name, keeps the matching groups expanded, shows a match count and has an explicit empty state. Reports is now a navigation entry, grouped with Triage, Compliance and Metrics under **Reporting**.
 - Release installers now ship a per-OS `SHA256SUMS-<OS>.txt` manifest, and `npm run packaging:check` verifies the installer, MSI/DMG/AppImage, update metadata and unpacked backend/frontend resources before upload.
 
@@ -23,6 +26,13 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- The DNS collaborator no longer panics on a truncated packet: it uses the offset returned by the name parser, validates QTYPE/QCLASS and recovers per datagram. A 13-byte regression test and `go vet` run in CI.
+- `/api/ws/intercept` and `/api/network/ws/live` now enforce both Origin and the per-boot session token before accepting; a local script without the token can no longer inject WebSocket messages or read live capture metadata.
+- The collaborator HTTP listener caps interaction bodies at 1 MiB, sets header/read timeouts and enforces `COLLAB_RATE_LIMIT` per source address, so a LAN host cannot exhaust its memory or storage.
+- Clickbandit escapes every label/URL/coordinate in the generated POC, rejects non-HTTP(S) frame URLs, adds a CSP and opens the blob with `noopener,noreferrer`; saved config URLs are validated on update and generation.
+- Startup rejects example `SECRET_KEY`/`COLLAB_SECRET` values. `.env.example` now defaults API and proxy to loopback and leaves secrets empty for generation.
+- Backup metadata uses the single `2.0.0` version source, omits the cookie jar unless explicitly requested, and redacts authorization/cookie/token headers. `backend/startup.err` is no longer tracked.
+- Custom regex checks run in a worker with input/pattern limits and a timeout, so catastrophic backtracking cannot freeze the API event loop.
 - Error-based SQLi now recognises `SQLITE_ERROR` and `SQLITE_CONSTRAINT` driver prefixes. The Juice Shop benchmark exposed the gap: the same request returned `SQLITE_ERROR: near "UNION": syntax error` and was missed before the fix.
 - The first WebSocket frames are no longer lost when mitmproxy delivers the upgrade before the request hook. The upgrade itself is captured as the parent request, and frame inserts wait up to two seconds for that parent row instead of silently failing the foreign key.
 - The desktop shell now authenticates `POST /api/shutdown` with the boot token, so token-enforcing builds stop the backend gracefully instead of waiting for a timeout and force-killing it. The shell UI also loads through a direct session, so a stale system proxy cannot block the first window, and the exit handler no longer throws on a clean quit.

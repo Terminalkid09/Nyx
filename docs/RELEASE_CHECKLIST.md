@@ -5,8 +5,11 @@ engagements on Windows 11 and Ubuntu 24.04**. It is not a Burp parity claim and
 it is not a promise that every feature has been exercised on every target.
 
 Launch is deferred until `feat/burp-style` (PR #13) is merged into `dev-web`,
-the follow-up branch is merged there, the integrated `dev` build passes this
-checklist, and `dev` is merged to `main`. Do not tag a release before that.
+the follow-up branch (PR #14) is merged there, the integrated `dev` build
+passes this checklist, and `dev` is merged to `main`. Do not tag a release
+before that. `dev-network` is owned by another contributor and is **not** part
+of this release; do not merge it from this branch. Its integration remains a
+separate risk recorded in the audit.
 
 ## 1. Code and CI
 
@@ -24,10 +27,11 @@ checklist, and `dev` is merged to `main`. Do not tag a release before that.
 - [ ] `npm run packaging:check` passes on both operating systems.
 - [ ] `SHA256SUMS-Windows.txt` and `SHA256SUMS-Linux.txt` generated and
       verified on the clean machines.
-- [ ] Windows clean-VM checklist in [PACKAGING.md](PACKAGING.md) completed,
-      including UAC, SmartScreen, reinstall, uninstall and data retention.
-- [ ] Ubuntu clean-VM checklist completed, including `linux-setup.sh` and live
-      capture.
+- [ ] Fresh-runner install jobs in `.github/workflows/packaging.yml` pass for
+      Windows and Ubuntu, including UAC/install, installed-renderer CDP smoke,
+      uninstall and data retention.
+- [ ] Ubuntu job sets `cap_net_raw,cap_net_admin+eip`, extracts the AppImage,
+      installs the capture helper and verifies `getcap`.
 - [ ] Unsigned-build warning and SHA256 verification are in the release notes.
 
 ## 3. Soak
@@ -48,28 +52,42 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 
 ## 4. UX
 
-- [ ] Four moderated sessions, five tasks from [UX_AUDIT.md](UX_AUDIT.md).
-- [ ] Task success, time and blockers recorded; P0/P1 issues fixed.
-- [ ] No external testers were available for the first pass, so the current
-      evidence is heuristic only. Do not mark this box without sessions.
+- [x] No external testers by explicit project decision. The automated
+      Playwright E2E, route walkthrough and live self-test on the real Electron
+      shell are the evidence instead.
+- [x] Every route has a description; the palette, sidebar filter and eight
+      configurable shortcuts have regression tests (74 frontend tests).
+- [x] No critical or high accessibility/blocker finding is open in the current
+      audit; see [UX_AUDIT.md](UX_AUDIT.md).
 
 ## 5. Security
 
+- [x] DNS collaborator malformed-packet panic fixed and covered by a Go test.
+- [x] WebSocket intercept/live endpoints require Origin and the per-boot token.
+- [x] Collaborator HTTP body cap, read timeouts and per-source rate limit active.
+- [x] Clickbandit escapes all interpolated values and opens the POC without an
+      opener; saved target URLs are revalidated.
+- [x] Startup rejects example secrets; API and proxy bind loopback by default.
+- [x] `backend/startup.err` removed from the index.
 - [ ] `pip-audit` and `npm audit --omit=dev` are clean at the release commit.
 - [ ] Threat model and scope/RoE enforcement reviewed against the release diff.
 - [ ] No secrets, local databases, installers or benchmark outputs committed.
-- [ ] External security review is scheduled or explicitly listed as a known
-      gap; "no known vulnerabilities" is not "secure".
+- [x] No external security review by explicit project decision; the local
+      audit, dependency scans and threat model are the evidence. "No known
+      vulnerabilities" is not "secure".
 
 ## 6. Benchmark evidence
 
 - [ ] Juice Shop harness runs from a clean Docker target and records its JSON.
 - [ ] ZAP baseline runs against the same target; the report states that ZAP
       baseline is passive and not directly comparable.
-- [ ] OWASP Benchmark has a case-to-request adapter and a scorer, or the release
-      notes say it is not scored. A generic crawl is not a score.
-- [ ] No detection rate is published without the target, commit, command and
-      false-positive definition.
+- [x] OWASP Benchmark has a case-to-request adapter and a scorer. Unsupported
+      categories are counted as false negatives; the report is not a generic
+      crawl.
+- [x] The 10 Dec 2026 full run records commit `f3c29be`, target, command,
+      confusion matrix and false-positive definition: score 14.77%, TP 209,
+      FN 1,206, FP 0, TN 1,325. This must be repeated on the final release
+      commit.
 
 ## 7. Documentation and rollback
 
@@ -85,18 +103,19 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 | Gate | Current state | Release requirement |
 |---|---|---|
 | CI | Green on PRs #13/#14 at the time of writing | Green on the integrated `dev` commit |
-| Windows clean VM | Not run in this repository | Pass the checklist |
-| Ubuntu clean VM | Not run in this repository | Pass the checklist |
-| 72h soak | Harness exists; only a 1-minute smoke run | 72h report |
-| UX testers | None available; heuristic audit done | Four sessions |
-| Juice Shop | SQLi detected after the SQLite signature fix | Repeat on the release commit |
-| OWASP Benchmark | Maven build succeeds; full app startup and scored adapter not verified | Adapter + score, or explicit non-claim |
+| Windows clean VM | Fresh-runner job added; not yet run on GitHub | Pass the job |
+| Ubuntu clean VM | Fresh-runner job added; not yet run on GitHub | Pass the job |
+| 72h soak | Harness exists; release run not yet archived | 72h report |
+| UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
+| Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
+| OWASP Benchmark | Full run on f3c29be: 14.77%, FP 0; not yet repeated on the release commit | Published TPR/FPR/score with limitations |
 | Signing | Unsigned by decision | Documented warning |
 
 ## What not to claim
 
 - "Burp alternative" without the qualifier **evidence-first, local-first
   workbench**. Feature parity is not there.
-- "Production-ready" before the clean-VM, 72h and tester gates pass.
+- "Production-ready" before the automated clean-install, benchmark and 72h
+  release gates pass.
 - "Signed" or "notarized"; the builds are unsigned.
 - A benchmark score from a smoke run.

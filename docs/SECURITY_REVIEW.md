@@ -9,7 +9,7 @@
 - `pip check` → no broken requirements.
 - `bandit -r backend` → noisy; triage below.
 - `go vet ./...` collaborator → clean.
-- Full backend **1396 passed, 1 skipped** after fixes.
+- Full backend **1487 passed, 1 skipped** after fixes.
 
 ## Fixed in this pass
 
