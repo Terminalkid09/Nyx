@@ -12,21 +12,34 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const output = process.env.NYX_INSTALLED_SCREENSHOT || path.join(here, 'screenshots', 'installed-workbench.png')
 
-async function main() {
-  const browser = await chromium.connectOverCDP(process.env.NYX_CDP_URL || 'http://127.0.0.1:9222')
-  // The packaged app opens its window immediately with a splash page and only
-  // navigates to the backend URL once startup finishes. CDP can be ready for
-  // several seconds before that page exists, so poll instead of failing on
-  // the first snapshot.
-  let page = null
+async function waitForRendererTarget(cdpUrl) {
+  // The packaged app exposes CDP while its window is still on the startup
+  // splash. Attaching Playwright at that point can leave it bound to the
+  // splash target and never discover the navigated renderer, so wait for the
+  // renderer target over the plain CDP HTTP endpoint first.
   const deadline = Date.now() + 60_000
-  while (!page && Date.now() < deadline) {
-    page = browser.contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith('http://127.0.0.1:')) || null
-    if (!page) await new Promise((resolve) => setTimeout(resolve, 500))
+  let targets = []
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${cdpUrl}/json/list`, { signal: AbortSignal.timeout(3_000) })
+      targets = await response.json()
+      if (targets.some((target) => target.type === 'page' && target.url.startsWith('http://127.0.0.1:'))) {
+        return
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 500))
   }
-  if (!page) throw new Error('Nyx renderer page not found over CDP')
+  throw new Error(`Nyx renderer page not found over CDP: ${JSON.stringify(targets)}`)
+}
+
+async function main() {
+  const cdpUrl = process.env.NYX_CDP_URL || 'http://127.0.0.1:9222'
+  await waitForRendererTarget(cdpUrl)
+  const browser = await chromium.connectOverCDP(cdpUrl)
+  const page = browser.contexts()
+    .flatMap((context) => context.pages())
+    .find((candidate) => candidate.url().startsWith('http://127.0.0.1:'))
+  if (!page) throw new Error('Nyx renderer page not found after CDP attach')
 
   await page.getByText('Workbench', { exact: true }).first().waitFor({ timeout: 30_000 })
   await page.getByText('Workbench', { exact: true }).first().click()
