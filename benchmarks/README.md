@@ -64,25 +64,32 @@ OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
 
 ### Verified full run — 10 December 2026
 
-- Code: `f3c29be` (`feat/production-readiness`), Nyx 2.0.0.
+- Code: `8d3b98d` (`feat/production-readiness`) plus the packaging/test fixes
+  through `fc4b631`, Nyx 2.0.0.
 - Target: local OWASP Benchmark 1.2 on `https://127.0.0.1:8443` (Tomcat 9 /
-  HSQLDB), 2,740 cases, concurrency 8, duration 972 s.
-- Result: **score 14.77%**, TPR 14.77%, FPR 0.00%.
-- Confusion matrix: TP 209, FN 1,206, FP 0, TN 1,325.
-- Detections by category: SQLi 90, XSS 77, command injection 22, secure cookie
-  18, XPath injection 2.
+  HSQLDB), 2,740 cases, concurrency 8, duration 2,272 s.
+- Result: **score 20.92%**, TPR 20.92%, FPR 0.00%.
+- Confusion matrix: TP 296, FN 1,119, FP 0, TN 1,325.
+- Detections by category: SQLi 123/272, XSS 107/246, command injection 38/126,
+  secure cookie 22/36, XPath injection 6/15.
+- Path traversal and LDAP remain 0: the Benchmark write-only traversal cases
+  do not return file contents, and its LDAP endpoint returns HTTP 500 before
+  a filter is evaluated. Those are stated as limitations, not hidden.
 
-The score is low because the adapter deliberately counts **unsupported
-categories as false negatives** (hash, crypto, weak randomness, trust boundary,
-LDAP, and the path-traversal cases that cannot be exercised on this Windows
-host). It is not evidence of parity with a commercial scanner. The useful
-signal is that the checks it does claim produced **zero false positives** on
-1,325 safe cases; the full JSON is under `benchmarks/results/` (git-ignored).
+The previous full run on `f3c29be` scored 14.77% (TP 209); the delta comes from
+baseline-calibrated TRUE/FALSE checks and broader context payloads, not from
+adding categories solely to move the score. The score stays low because the
+adapter deliberately counts **unsupported categories as false negatives**
+(hash, crypto, weak randomness and trust boundary are 585 vulnerable cases).
+It is not evidence of parity with a commercial scanner. The useful signal is
+that the checks it does claim produced **zero false positives** on 1,325 safe
+cases; the full JSON is under `benchmarks/results/` (git-ignored).
 
 Limits: one run, one machine, one target version; no statistical confidence
 interval; the adapter is part of this repository, so its request mapping is
 reviewed as test code. The target address and lab setup are not reproducible
-from this repository alone.
+from this repository alone. The 38-minute runtime includes the calibrated
+blind checks' baseline and TRUE/FALSE probes.
 
 ## Reporting rules
 

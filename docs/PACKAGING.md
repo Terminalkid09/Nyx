@@ -153,7 +153,11 @@ itself with `sudo` when needed and prints `getcap` afterwards.
 read-only squashfs. Nyx therefore ships `resources/linux-capture-helper.sh`.
 On the first AppImage start, or after an update, Settings → Linux capture asks
 once through polkit and installs a root-owned copy of the packaged backend at
-`/opt/nyx/backend/nyx-backend` with `cap_net_raw,cap_net_admin+eip`. The app
+`/opt/nyx/backend/nyx-backend` with
+`cap_net_raw,cap_net_admin,cap_sys_ptrace+eip`. The ptrace capability is
+required by PyInstaller's onefile parent validation when file capabilities are
+present; removing it makes the packaged backend exit with code 255 on modern
+Ubuntu. The app
 keeps running as the user; the helper accepts no source or destination argument,
 so it cannot be used to install an arbitrary binary. Regular proxy capture
 works without the helper; decline it if you only need HTTP/S through the proxy.

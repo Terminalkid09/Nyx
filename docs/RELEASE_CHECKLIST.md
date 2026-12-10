@@ -30,8 +30,10 @@ separate risk recorded in the audit.
 - [ ] Fresh-runner install jobs in `.github/workflows/packaging.yml` pass for
       Windows and Ubuntu, including UAC/install, installed-renderer CDP smoke,
       uninstall and data retention.
-- [ ] Ubuntu job sets `cap_net_raw,cap_net_admin+eip`, extracts the AppImage,
-      installs the capture helper and verifies `getcap`.
+- [ ] Ubuntu job sets `cap_net_raw,cap_net_admin,cap_sys_ptrace+eip`, extracts
+      the AppImage, installs the capture helper and verifies `getcap`.
+      `cap_sys_ptrace` is required by PyInstaller's onefile parent validation
+      when file capabilities are present.
 - [ ] Unsigned-build warning and SHA256 verification are in the release notes.
 
 ## 3. Soak
@@ -84,10 +86,10 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 - [x] OWASP Benchmark has a case-to-request adapter and a scorer. Unsupported
       categories are counted as false negatives; the report is not a generic
       crawl.
-- [x] The 10 Dec 2026 full run records commit `f3c29be`, target, command,
-      confusion matrix and false-positive definition: score 14.77%, TP 209,
-      FN 1,206, FP 0, TN 1,325. This must be repeated on the final release
-      commit.
+- [x] The 10 Dec 2026 full run records commit `8d3b98d`, target, command,
+      confusion matrix and false-positive definition: score 20.92%, TP 296,
+      FN 1,119, FP 0, TN 1,325. The previous `f3c29be` run scored 14.77%.
+      This must be repeated on the final release commit.
 
 ## 7. Documentation and rollback
 
@@ -108,7 +110,7 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 | 72h soak | Harness exists; release run not yet archived | 72h report |
 | UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
 | Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
-| OWASP Benchmark | Full run on f3c29be: 14.77%, FP 0; not yet repeated on the release commit | Published TPR/FPR/score with limitations |
+| OWASP Benchmark | Full run on 8d3b98d: 20.92%, FP 0; packaging/test fixes through fc4b631 do not change scanner code | Published TPR/FPR/score with limitations |
 | Signing | Unsigned by decision | Documented warning |
 
 ## What not to claim
