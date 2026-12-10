@@ -149,13 +149,14 @@ sudo ./desktop/scripts/linux-setup.sh /opt/Nyx/resources/backend/nyx-backend
 The helper defaults to that path, refuses to run without `setcap`, elevates
 itself with `sudo` when needed and prints `getcap` afterwards.
 
-**AppImage caveat:** file capabilities live on a file, and an AppImage is a
-read-only squashfs. Setting a capability on a path inside it does not survive
-an update. For capture, prefer the `.deb`. If you must use the AppImage, extract
-it (`./Nyx-*.AppImage --appimage-extract`), set the capability on
-`squashfs-root/resources/backend/nyx-backend`, and launch
-`squashfs-root/AppRun`; repeat after every update. Do not run the whole app as
-root unless you are in a disposable lab.
+**AppImage capture:** file capabilities live on a file, and an AppImage is a
+read-only squashfs. Nyx therefore ships `resources/linux-capture-helper.sh`.
+On the first AppImage start, or after an update, Settings → Linux capture asks
+once through polkit and installs a root-owned copy of the packaged backend at
+`/opt/nyx/backend/nyx-backend` with `cap_net_raw,cap_net_admin+eip`. The app
+keeps running as the user; the helper accepts no source or destination argument,
+so it cannot be used to install an arbitrary binary. Regular proxy capture
+works without the helper; decline it if you only need HTTP/S through the proxy.
 
 ### Ubuntu 24.04 clean-machine checklist
 
@@ -171,8 +172,9 @@ Run this on a fresh VM with no Node, Python, Git or previous Nyx install.
 6. Reinstall over the previous version; confirm the data directory survives.
 7. Uninstall; confirm the program files are removed and the data directory is
    retained. Confirm `dpkg -l | grep -i nyx` is clean.
-8. Repeat the launch with the AppImage. Record that capture only works from the
-extracted `AppRun`, not directly from the read-only image.
+8. Repeat the launch with the AppImage. Accept the one-time polkit helper and
+   confirm `getcap /opt/nyx/backend/nyx-backend` before testing transparent
+   capture. Decline it once and confirm regular proxy capture still works.
 
 The CI packaging workflow proves the artifacts build and contain the expected
 payload; it does not prove capture works on a real distro. That is what this
@@ -197,8 +199,8 @@ Get-FileHash .\Nyx-Setup-2.0.0.exe -Algorithm SHA256
   this repository; the checklist above is the release gate.
 - macOS is unsigned and not notarized.
 - Auto-update has not been tested end to end; `latest.yml` is generated.
-- Linux capture requires the `.deb` plus `linux-setup.sh`; AppImage capabilities
-  do not survive an update.
+- Linux capture requires either the `.deb` plus `linux-setup.sh` or the
+  AppImage one-time helper; the helper is re-prompted after an update.
 - The hosted Windows runner runs the tour without video capture; the published
   MP4s are recorded locally and reviewed before the release.
 - No SBOM is published yet.

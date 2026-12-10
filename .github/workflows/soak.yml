@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: 'Soak duration in minutes (15-120)'
+        description: 'Soak duration in minutes (15-360; 72h is the local release gate)'
         required: false
-        default: '15'
+        default: '60'
   schedule:
-    # Weekly short soak on the real Windows shell. The 72-hour gate is run
-    # locally before a release; hosted jobs are capped well below that.
-    - cron: '0 3 * * 0'
+    # Nightly one-hour leak check on the real Windows shell. The 72-hour run is
+    # the release gate and needs a machine that stays up; hosted jobs are
+    # capped well below that.
+    - cron: '0 3 * * *'
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
   soak:
     name: Electron soak
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 390
     steps:
       - uses: actions/checkout@v4
 
@@ -58,7 +59,7 @@ jobs:
         working-directory: desktop
         env:
           NYX_E2E_DEBUG: '1'
-          NYX_SOAK_MINUTES: ${{ github.event.inputs.minutes || '15' }}
+          NYX_SOAK_MINUTES: ${{ github.event.inputs.minutes || '60' }}
         run: node scripts/soak.mjs
 
       - name: Upload soak report
@@ -68,4 +69,4 @@ jobs:
           name: nyx-soak-report
           path: desktop/soak-report.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 30
