@@ -12,7 +12,7 @@ Nyx is a local-first web security testing platform.
 
 ## Request flow
 
-1. Browser/client uses Nyx proxy (`PROXY_HOST:PROXY_PORT`, default `0.0.0.0:8080`; **set `PROXY_HOST=127.0.0.1` to bind loopback**; README historically said 127.0.0.1 but code defaults to `0.0.0.0`).
+1. Browser/client uses Nyx proxy (`PROXY_HOST:PROXY_PORT`, default `127.0.0.1:8080`; set `PROXY_HOST=0.0.0.0` only for deliberate LAN capture).
 2. `core.proxy.engine` forwards traffic, emits events, stores requests/responses in `nyx.db`, applies match-replace/interceptor/session-handling/stealth, and captures WebSockets.
 3. Passive scanner analyzes captured traffic without sending probes (`modules.scanner.passive`).
 4. Manual tools use the shared HTTP executor (`core.http.executor.HttpExecutor`): `httpx` by default, optional `curl_cffi` for browser TLS impersonation. It normalizes redirects, cookies, timing, TLS metadata, raw HTTP and error kinds. Workbench, Repeater and record replay call it; every result is saved through `core.workbench.records.save_execution` with `source` and `parent_id`. Release builds install `curl_cffi` through `backend/requirements-stealth.txt`; `install_deps.py` includes it unless `--without-stealth` is passed, and the PyInstaller spec collects its lazy `_wrapper` module explicitly.

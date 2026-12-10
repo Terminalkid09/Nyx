@@ -162,13 +162,21 @@ class TestSQLiCheck:
 
     @pytest.mark.asyncio
     async def test_sqli_detected(self, check):
-        mock_response = AsyncMock()
-        mock_response.text = "You have an error in your SQL syntax"
-        mock_response.status_code = 200
+        def respond(**kwargs):
+            response = AsyncMock()
+            response.status_code = 200
+            # The control must not already contain the database signature;
+            # otherwise the probe is not evidence (OWASP BenchmarkTest00052).
+            response.text = (
+                "normal page"
+                if "nyxcontrol" in kwargs.get("url", "")
+                else "You have an error in your SQL syntax"
+            )
+            return response
 
         mock_client = AsyncMock()
         mock_client.__aenter__.return_value = mock_client
-        mock_client.request.return_value = mock_response
+        mock_client.request.side_effect = respond
 
         with patch("httpx.AsyncClient", return_value=mock_client):
             results = await check.run(BASE_REQUEST, ["foo"])

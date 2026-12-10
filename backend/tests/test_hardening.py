@@ -101,6 +101,32 @@ class TestWsTokenValidation:
         ) is False
 
 
+def test_intercept_socket_rejects_a_missing_token(monkeypatch):
+    from starlette.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+    from core import api_auth
+    from main import app
+
+    monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+    client = TestClient(app, raise_server_exceptions=False)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/api/ws/intercept"):
+            pass
+
+
+def test_network_live_socket_rejects_a_missing_token(monkeypatch):
+    from starlette.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+    from core import api_auth
+    from main import app
+
+    monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+    client = TestClient(app, raise_server_exceptions=False)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/api/network/ws/live"):
+            pass
+
+
 # ── Scan job queue ordering (SQLite-portable) ────────────────────────────────
 
 @pytest_asyncio.fixture

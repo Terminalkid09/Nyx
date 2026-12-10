@@ -13,6 +13,7 @@ from core.storage.models import (
     MatchReplaceRule, InterceptorRule, SessionHandlingRule,
     CookieJar, Finding, FuzzJob, ScanJob, Plugin,
 )
+from core.version import VERSION
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -207,7 +208,7 @@ async def export_project(project_id: uuid.UUID, db: AsyncSession = Depends(get_d
         raise HTTPException(404, detail="Project not found")
 
     export_data = {
-        "nyx_version": "1.0.0",
+        "nyx_version": VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "project": {
             "name": project.name,

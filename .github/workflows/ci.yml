@@ -1,10 +1,10 @@
 name: CI
 
 on:
-  # Feature branches are gated by their pull request. Running the full matrix
-  # on every intermediate push duplicated every check (push + pull_request).
+  # Every branch push, including feat/*, is validated directly; pull requests
+  # get their own run as well. The concurrency group cancels the older run.
   push:
-    branches: [main, dev, dev-web, dev-network]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -115,6 +115,24 @@ jobs:
             backend/core/storage/encrypted.py \
             backend/api/routes/compliance.py \
             -q
+
+  collaborator:
+    name: Collaborator (Go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: collaborator/go.mod
+          cache-dependency-path: collaborator/go.sum
+
+      - name: Test and vet
+        working-directory: collaborator
+        run: |
+          go test ./...
+          go vet ./...
 
   backend-deps-windows:
     name: Backend Dependencies (Windows fresh install)

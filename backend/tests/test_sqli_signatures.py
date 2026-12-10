@@ -1,7 +1,10 @@
 """Regression coverage for SQL error signatures seen on real targets."""
 import re
 
-from modules.scanner.active.checks.sqli import SQLI_ERROR_PATTERNS
+import httpx
+import pytest
+
+from modules.scanner.active.checks.sqli import SQLI_ERROR_PATTERNS, SQLiCheck, _differential
 
 
 def test_sqlite_driver_prefix_is_detected():
@@ -24,3 +27,34 @@ def test_known_patterns_still_match():
             if re.search(pattern, body, re.IGNORECASE)
         ]
         assert db in matches, (body, matches)
+
+
+def test_hidden_error_page_is_a_differential_signal():
+    control = httpx.Response(200, text="normal page")
+    probe = httpx.Response(500, text="Error processing request.")
+    assert _differential(probe, control, "'", "nyxcontrol")
+
+
+def test_safe_reflection_is_not_a_differential_signal():
+    control = httpx.Response(200, text="search: nyxcontrol")
+    probe = httpx.Response(200, text="search: '")
+    assert not _differential(probe, control, "'", "nyxcontrol")
+
+
+@pytest.mark.asyncio
+async def test_database_error_already_in_control_is_not_a_finding(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="HSQLDB error in a generic error page")
+
+    original = httpx.AsyncClient
+
+    class Client(original):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    result = await SQLiCheck().run(
+        {"method": "GET", "url": "http://target.test/item?q=x"}, ["q"]
+    )
+    assert result == []

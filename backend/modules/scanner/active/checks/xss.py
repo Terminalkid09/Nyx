@@ -23,7 +23,17 @@ class XssCheck(BaseCheck):
                     modified = self._inject_payload(base_request, param, payload)
                     try:
                         resp = await client.request(**modified)
-                        if payload in resp.text and "text/html" in (resp.headers.get("content-type", "")):
+                        # A raw match is necessary but not sufficient: several
+                        # safe OWASP cases reflect escaped text or a JS string
+                        # without an HTML execution context. Only markup/event
+                        # payloads count; a bare "javascript:" string in text
+                        # is not executable by itself.
+                        executable = "<" in payload or "onerror=" in payload or "onmouseover=" in payload
+                        if (
+                            executable
+                            and payload in resp.text
+                            and "text/html" in (resp.headers.get("content-type", ""))
+                        ):
                             results.append(CheckResult(
                                 triggered=True,
                                 severity="high",

@@ -427,7 +427,7 @@ long-form table was folded into this document. The most important ones:
 |---|---|---|
 | `DATABASE_URL` | `sqlite+aiosqlite:///…/nyx.db` | SQLite or PostgreSQL connection |
 | `NYX_HOME` | app data dir | Database, CA, session token, wordlists, evidence |
-| `PROXY_HOST` / `PROXY_PORT` | `0.0.0.0` / `8080` | Proxy bind (set `127.0.0.1` unless doing LAN MITM) |
+| `PROXY_HOST` / `PROXY_PORT` | `127.0.0.1` / `8080` | Proxy bind (set `0.0.0.0` only for deliberate LAN capture) |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | API bind |
 | `API_REQUIRE_SESSION_TOKEN` | `false` | Packaged desktop sets `1` |
 | `SESSION_TOKEN_TTL_SECONDS` | `43200` | Child token lifetime |

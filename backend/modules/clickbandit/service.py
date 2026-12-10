@@ -1,3 +1,5 @@
+import html
+import math
 import re
 from urllib.parse import urlparse
 
@@ -7,15 +9,15 @@ class ClickbanditService:
         opacity_cycle = [0.1, 0.5, 1.0]
         layers_html = ""
         for i, layer in enumerate(layers):
-            url = layer.get("url", "")
-            opacity = layer.get("opacity", 1.0)
+            url = _safe_frame_url(layer.get("url", ""))
+            opacity = _number(layer.get("opacity", 1.0), 1.0)
             pos = layer.get("position", {})
             size = layer.get("size", {})
-            label = layer.get("label", f"Layer {i + 1}")
-            x = pos.get("x", 0)
-            y = pos.get("y", 0)
-            w = size.get("width", 300)
-            h = size.get("height", 200)
+            label = html.escape(str(layer.get("label", f"Layer {i + 1}")), quote=True)
+            x = _number(pos.get("x", 0), 0)
+            y = _number(pos.get("y", 0), 0)
+            w = _number(size.get("width", 300), 300)
+            h = _number(size.get("height", 200), 200)
 
             layers_html += f"""
     <div class="layer" id="layer-{i}" style="position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;opacity:{opacity};z-index:{i + 1}">
@@ -23,11 +25,12 @@ class ClickbanditService:
         <div class="layer-label">{label}</div>
     </div>"""
 
-        html = f"""<!DOCTYPE html>
+        document = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Nyx Clickbandit POC - {target_url}</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src http: https: data:; frame-src http: https:">
+<title>Nyx Clickbandit POC - {html.escape(str(target_url), quote=True)}</title>
 <style>
 * {{ margin:0; padding:0; box-sizing:border-box; }}
 body {{ font-family:'Segoe UI',Tahoma,sans-serif; background:#1a1a2e; color:#e0e0e0; }}
@@ -51,7 +54,7 @@ body {{ font-family:'Segoe UI',Tahoma,sans-serif; background:#1a1a2e; color:#e0e
     </div>
 </div>
 <div class="instructions">
-    <strong>Target:</strong> {target_url} &mdash; Proof-of-Concept for clickjacking vulnerability.
+    <strong>Target:</strong> {html.escape(str(target_url), quote=True)} &mdash; Proof-of-Concept for clickjacking vulnerability.
     Use "Toggle Opacity" to cycle between 0.1, 0.5, and 1.0 opacity.
     Use "Show/Hide All" to toggle visibility of all layers.
 </div>
@@ -80,7 +83,7 @@ body {{ font-family:'Segoe UI',Tahoma,sans-serif; background:#1a1a2e; color:#e0e
 </script>
 </body>
 </html>"""
-        return html
+        return document
 
     def validate_url(self, url: str) -> bool:
         try:
@@ -88,3 +91,24 @@ body {{ font-family:'Segoe UI',Tahoma,sans-serif; background:#1a1a2e; color:#e0e
             return parsed.scheme in ("http", "https") and bool(parsed.netloc)
         except Exception:
             return False
+
+
+def _safe_frame_url(value) -> str:
+    """Only http(s) frames; escaping alone does not neutralize javascript:."""
+    try:
+        parsed = urlparse(str(value))
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return "about:blank"
+    except (TypeError, ValueError):
+        return "about:blank"
+    return html.escape(str(value), quote=True)
+
+
+def _number(value, default: float) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = default
+    if not math.isfinite(number):
+        number = default
+    return str(int(number)) if number.is_integer() else f"{number:g}"

@@ -243,6 +243,9 @@ nyx/
 
 ```bash
 cp .env.example .env
+# Generate both secrets; startup rejects example placeholders.
+python -c "import secrets; print('SECRET_KEY=' + secrets.token_hex(32))" >> .env
+python -c "import secrets; print('COLLAB_SECRET=' + secrets.token_hex(32))" >> .env
 docker compose up --build -d
 ```
 

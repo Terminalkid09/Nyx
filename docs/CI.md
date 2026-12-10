@@ -7,7 +7,7 @@
 ```yaml
 on:
   push:
-    branches: [main, dev, dev-web, dev-network]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -16,16 +16,16 @@ concurrency:
   cancel-in-progress: true
 ```
 
-Feature branches are gated by their pull request; pushes to the integration
-branches and tags still run CI directly. A newer push to the same ref cancels
-the previous run, so a PR does not pay for two identical matrices.
+Every branch push runs CI, including `feat/*`; a pull request gets its own run
+as well. A newer push to the same ref cancels the previous run, so a PR does
+not pay for two identical matrices.
 
 ## Gates
 
 Backend full pytest, unit subset, compileall, Windows fresh install, Windows
-DB/migration/evidence/AB smoke tests, Python 3.12/3.14/3.15, frontend
-type/lint/test/build, desktop npm ci + Node syntax + electron-builder. Python
-primary 3.15; supports 3.12–3.15.
+DB/migration/evidence/AB smoke tests, Python 3.12/3.14/3.15, collaborator Go
+tests/vet, frontend type/lint/test/build, desktop npm ci + Node syntax +
+electron-builder. Python primary 3.15; supports 3.12–3.15.
 
 There are two isolated Windows desktop jobs: the quick tour and the real
 Electron E2E. They run in parallel because each Electron session leaves its own
@@ -44,19 +44,25 @@ production backend set, runs `pip-audit`, and runs `npm audit --omit=dev` in
 
 ## Soak
 
-`.github/workflows/soak.yml` runs the real Windows Electron shell for 15 minutes
-weekly or manually, exercises the main routes, records health and memory and
-uploads `desktop/soak-report.json`. The 72-hour run is local, because hosted
-jobs are capped; see [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
+`.github/workflows/soak.yml` runs the real Windows Electron shell for **60
+minutes nightly** (or a manual duration up to 6 hours), exercises the main
+routes, records health and memory, fails on an error boundary or >1.25× RSS
+growth and uploads `desktop/soak-report.json`. The **72-hour** run is the release
+gate and needs a machine that stays up; hosted jobs are capped. See
+[RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
 
-## Packaging dry run
+## Packaging and clean install
 
 `.github/workflows/packaging.yml` builds the real backend, frontend and desktop
 installer on `windows-latest` and `ubuntu-latest`, runs `packaging:check`
-(including AppImage extraction and `.deb` payload inspection), writes
-`SHA256SUMS-<OS>.txt` and uploads the artifacts. It runs on manual dispatch and
-on pull requests that change packaging inputs; it never publishes. The release
-workflow remains the only publisher.
+(including AppImage extraction, `.deb` payload inspection and the Linux capture
+helper), writes `SHA256SUMS-<OS>.txt` and uploads the artifacts. Two fresh-runner
+jobs then install the actual package and smoke-test the installed renderer over
+CDP; the Ubuntu job also sets capabilities and exercises the AppImage helper.
+
+On a `v*` tag it creates a **draft** GitHub Release with the installers and
+checksums after both clean-install jobs pass. It never publishes a release and
+never publishes from a pull request. A human reviews the draft and publishes it.
 
 ## Dependency install
 
