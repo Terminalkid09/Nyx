@@ -166,7 +166,10 @@ jobs:
           # The app manifest requires administrator for capture; a plain
           # Start-Process fails with "Permission denied" on the runner.
           $logFile = Join-Path $env:TEMP 'nyx-installed-main.log'
-          Start-Process -FilePath $exe -ArgumentList @('--remote-debugging-port=9222', '--enable-logging', "--log-file=$logFile") -Verb RunAs
+          # Hosted Windows runners have no usable GPU; Chromium aborts with
+          # "GPU process isn't usable. Goodbye." unless software rendering is
+          # requested. This flag is only for the clean-install smoke.
+          Start-Process -FilePath $exe -ArgumentList @('--remote-debugging-port=9222', '--disable-gpu', '--disable-gpu-sandbox', '--enable-logging', "--log-file=$logFile") -Verb RunAs
           $deadline = (Get-Date).AddMinutes(2)
           do {
             Start-Sleep -Seconds 3
