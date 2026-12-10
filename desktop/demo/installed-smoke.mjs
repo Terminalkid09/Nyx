@@ -14,8 +14,18 @@ const output = process.env.NYX_INSTALLED_SCREENSHOT || path.join(here, 'screensh
 
 async function main() {
   const browser = await chromium.connectOverCDP(process.env.NYX_CDP_URL || 'http://127.0.0.1:9222')
-  const pages = browser.contexts().flatMap((context) => context.pages())
-  const page = pages.find((candidate) => candidate.url().startsWith('http://127.0.0.1:'))
+  // The packaged app opens its window immediately with a splash page and only
+  // navigates to the backend URL once startup finishes. CDP can be ready for
+  // several seconds before that page exists, so poll instead of failing on
+  // the first snapshot.
+  let page = null
+  const deadline = Date.now() + 60_000
+  while (!page && Date.now() < deadline) {
+    page = browser.contexts()
+      .flatMap((context) => context.pages())
+      .find((candidate) => candidate.url().startsWith('http://127.0.0.1:')) || null
+    if (!page) await new Promise((resolve) => setTimeout(resolve, 500))
+  }
   if (!page) throw new Error('Nyx renderer page not found over CDP')
 
   await page.getByText('Workbench', { exact: true }).first().waitFor({ timeout: 30_000 })
@@ -38,5 +48,8 @@ async function main() {
 
 main().catch((error) => {
   console.error('[installed] failed:', error)
-  process.exitCode = 1
+  // A failed CDP attachment leaves a websocket handle open; without an
+  // explicit exit the CI step hangs until its job timeout instead of showing
+  // the real error.
+  process.exit(1)
 })
