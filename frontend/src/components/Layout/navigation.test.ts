@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterNavGroups, navGroups } from './navigation'
+import { filterNavGroups, navDescriptions, navGroups } from './navigation'
 
 describe('sidebar navigation', () => {
   it('returns every group for an empty query', () => {
@@ -29,6 +29,7 @@ describe('sidebar navigation', () => {
 
   it('keeps routes unique', () => {
     const routes = navGroups.flatMap((group) => group.items.map((item) => item.to))
+    expect(routes.every((route) => Boolean(navDescriptions[route]))).toBe(true)
     expect(new Set(routes).size).toBe(routes.length)
   })
 })

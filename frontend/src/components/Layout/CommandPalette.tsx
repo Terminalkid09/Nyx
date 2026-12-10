@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
-import { navGroups } from './navigation'
+import { navDescriptions, navGroups } from './navigation'
 
 interface Command {
   label: string
@@ -38,7 +38,7 @@ export function CommandPalette() {
     const navigation: Command[] = navGroups.flatMap((group) =>
       group.items.map((item) => ({
         label: item.label,
-        hint: group.name,
+        hint: navDescriptions[item.to] || group.name,
         group: 'Navigate',
         run: go(item.to),
       })),
@@ -67,15 +67,13 @@ export function CommandPalette() {
   }, [commands, query])
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        setOpen((value) => !value)
-        setActive(0)
-      }
+    // The global shortcut layer owns the binding so Settings can change it.
+    const toggle = () => {
+      setOpen((value) => !value)
+      setActive(0)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('nyx:toggle-palette', toggle)
+    return () => window.removeEventListener('nyx:toggle-palette', toggle)
   }, [])
 
   useEffect(() => {

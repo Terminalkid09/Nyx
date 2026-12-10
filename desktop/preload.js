@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('nyxDesktop', {
     ipcRenderer.on('browser-proxy-state', listener);
     return () => ipcRenderer.removeListener('browser-proxy-state', listener);
   },
+  getLinuxCaptureStatus: () => ipcRenderer.invoke('linux-capture-status'),
+  installLinuxCapture: () => ipcRenderer.invoke('install-linux-capture'),
   getApiKey: () => ipcRenderer.invoke('get-api-key'),
   getSessionToken: () => ipcRenderer.invoke('get-session-token'),
 });

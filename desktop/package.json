@@ -63,6 +63,10 @@
                 "filter": [
                     "**/*"
                 ]
+            },
+            {
+                "from": "scripts/linux-capture-helper.sh",
+                "to": "linux-capture-helper.sh"
             }
         ],
         "win": {

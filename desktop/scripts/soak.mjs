@@ -23,6 +23,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const minutes = Number(process.env.NYX_SOAK_MINUTES || 15)
 const intervalMs = Number(process.env.NYX_SOAK_INTERVAL_MS || 30_000)
 const reportPath = process.env.NYX_SOAK_REPORT || path.join(here, '..', 'soak-report.json')
+const maxGrowth = Number(process.env.NYX_SOAK_MAX_GROWTH || 1.25)
 const routes = [
   ['/dashboard', 'Dashboard'],
   ['/workbench?tool=history', 'Workbench'],
@@ -93,10 +94,24 @@ try {
     if (remaining > 0) await sleep(Math.min(intervalMs, remaining))
   }
 
+  if (samples.length === 0) failures.push('no health samples were collected')
+  // The release gate compares the last sample with the hour-1 baseline, not
+  // with process startup (where caches and native libs are still warming).
+  const baselineSample = samples.find((sample) => sample.elapsed_s >= 3600) || samples[0]
+  const baseline = baselineSample?.memory?.rss_mb
+  const last = samples[samples.length - 1]?.memory?.rss_mb
+  if (typeof baseline === 'number' && typeof last === 'number' && baseline > 0) {
+    const growth = last / baseline
+    if (growth > maxGrowth) {
+      failures.push(`RSS grew ${growth.toFixed(2)}x from hour 1 (limit ${maxGrowth}x)`)
+    }
+  }
+
   const report = {
     minutes,
     started_at: new Date(started).toISOString(),
     finished_at: new Date().toISOString(),
+    max_rss_growth: maxGrowth,
     samples,
     failures,
     passed: failures.length === 0,

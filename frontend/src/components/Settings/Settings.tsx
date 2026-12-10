@@ -10,6 +10,8 @@ import {
   StealthPreview,
   StealthState,
 } from '../../api/endpoints/settings'
+import { KeyboardShortcuts } from './KeyboardShortcuts'
+import { LinuxCapture } from './LinuxCapture'
 
 export function Settings() {
   const [settings, setSettings] = useState<AllSettings | null>(null)
@@ -197,6 +199,9 @@ export function Settings() {
           </div>
         )}
       </div>
+
+      <LinuxCapture />
+      <KeyboardShortcuts />
     </div>
   )
 }

@@ -17,8 +17,9 @@
 7. [Decoder](#7-decoder)
 8. [Fuzzer](#8-fuzzer)
 9. [Session Handling](#9-session-handling)
-10. [Report Generation](#10-report-generation)
-11. [Troubleshooting](#11-troubleshooting)
+10. [Keyboard shortcuts](#10-keyboard-shortcuts)
+11. [Report Generation](#11-report-generation)
+12. [Troubleshooting](#12-troubleshooting)
 
 ---
 
@@ -310,7 +311,15 @@ Pause and modify traffic in real-time:
 
 ---
 
-## 10. Report Generation
+## 10. Keyboard shortcuts
+
+Settings → Keyboard shortcuts controls eight global actions: command palette,
+sidebar focus, next/previous workspace, close workspace, new scan, evidence
+search and Settings. Chords require a modifier, duplicate assignments are
+rejected and **Reset defaults** restores the shipped map. The palette is the
+fastest way to reach every route; [ROUTES.md](ROUTES.md) lists them.
+
+## 11. Report Generation
 
 1. Go to **Reporter** or click **Generate Report** from Dashboard
 2. Select a session (or generate from all findings)
@@ -323,7 +332,7 @@ Pause and modify traffic in real-time:
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 ### Common Issues
 

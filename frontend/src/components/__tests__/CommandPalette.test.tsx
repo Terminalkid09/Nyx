@@ -17,7 +17,7 @@ describe('CommandPalette', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent(window, new CustomEvent('nyx:toggle-palette'))
     const input = screen.getByPlaceholderText('Search routes and actions…')
     fireEvent.change(input, { target: { value: 'browser' } })
     fireEvent.click(screen.getByText('Browser'))
@@ -34,7 +34,7 @@ describe('CommandPalette', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent(window, new CustomEvent('nyx:toggle-palette'))
     fireEvent.change(screen.getByPlaceholderText('Search routes and actions…'), {
       target: { value: 'clickbandit' },
     })

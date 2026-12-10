@@ -102,6 +102,7 @@ if (platform === 'win32') {
           'resources/backend/nyx-backend',
           'resources/frontend/index.html',
           'resources/app.asar',
+          'resources/linux-capture-helper.sh',
         ]) {
           if (!listing.includes(needle)) errors.push(`${name} is missing ${needle}`)
         }
@@ -125,6 +126,9 @@ if (platform === 'win32') {
         await requireFile(
           path.join(tmp, 'squashfs-root', 'resources', 'app.asar'),
           100_000,
+        )
+        await requireFile(
+          path.join(tmp, 'squashfs-root', 'resources', 'linux-capture-helper.sh'),
         )
       } catch (error) {
         errors.push(`${name} could not be extracted: ${error.message}`)

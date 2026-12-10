@@ -36,7 +36,7 @@ describe('Dashboard', () => {
     expect(screen.getByText('Dashboard')).toBeInTheDocument()
   })
 
-  it('shows the first-run checklist on an empty engagement', async () => {
+  it('left the onboarding to the docs and keeps the actions visible', async () => {
     vi.mocked(apiClient.get).mockImplementation((url: string) => {
       if (url === '/api/dashboard/stats') {
         return Promise.resolve({
@@ -67,7 +67,7 @@ describe('Dashboard', () => {
       </MemoryRouter>
     )
 
-    expect(await screen.findByTestId('start-here')).toBeInTheDocument()
-    expect(screen.getByText('1. Scope & RoE')).toBeInTheDocument()
+    expect(await screen.findByText('New Scan')).toBeInTheDocument()
+    expect(screen.queryByTestId('start-here')).not.toBeInTheDocument()
   })
 })
