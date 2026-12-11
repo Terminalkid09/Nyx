@@ -436,16 +436,24 @@ will keep growing query-only checks that Phase 1 then has to migrate.
 
 ## 11. What remains after this pass
 
-These are explicit follow-ups, not hidden gaps:
+Delivered since this section was written (kept here so the plan does not claim
+they are still missing):
+
+- WebSocket interception, the per-window browser provenance token, the full
+  multi-select picker in Scanner, and durable Match & Replace traces
+  (`match_replace_traces`) are shipped.
+- The packaging workflow installs the real package and smoke-tests the installed
+  renderer. The full UAC → CA → LAN → scan path on an installed build remains a
+  release-checklist item.
+
+Open follow-ups, not hidden gaps:
 
 - Migrate the remaining legacy active checks from query-only parsing to the
   shared matrix driver; the new families already use it.
-- Persist the Match & Replace trace if it must survive a proxy restart; today it
-  is a bounded in-memory diagnostic (last 100 applications).
-- Add a full multi-select picker inside Scanner; Intruder and Discovery already
-  share the catalog and preview.
-- WebSocket interception, a per-tab browser provenance token, and a packaged
-  installer E2E (UAC → CA → LAN → scan) remain release-checklist items.
+- Complete the 72-hour soak on a machine that stays awake and archive its
+  report.
+- Close the remaining benchmark gaps in `benchmarks/README.md`; unsupported
+  categories stay counted as false negatives.
 - Issues #6/#7 (packet retention and wider protocol coverage) stay with their
   assigned owner and are not part of this section.
 
