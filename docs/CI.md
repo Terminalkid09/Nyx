@@ -17,8 +17,11 @@ concurrency:
 ```
 
 Every branch push runs CI, including `feat/*`; a pull request gets its own run
-as well. A newer push to the same ref cancels the previous run, so a PR does
-not pay for two identical matrices.
+as well. The concurrency group is per ref, so a newer push to the same ref
+cancels the previous run, but a push and its pull request still produce two
+runs on the same commit. Both report into the PR; if one of the duplicates is
+cancelled, re-run its failed jobs instead of reading the cancellation as a
+test failure.
 
 ## Gates
 
@@ -26,6 +29,10 @@ Backend full pytest, unit subset, compileall, Windows fresh install, Windows
 DB/migration/evidence/AB smoke tests, Python 3.12/3.14/3.15, collaborator Go
 tests/vet, frontend type/lint/test/build, desktop npm ci + Node syntax +
 electron-builder. Python primary 3.15; supports 3.12–3.15.
+
+The **Module Index Fresh** job regenerates `docs/MODULES.md` from the source
+tree and fails when the committed file differs, so a new module or check cannot
+ship with a stale index.
 
 There are two isolated Windows desktop jobs: the quick tour and the real
 Electron E2E. They run in parallel because each Electron session leaves its own

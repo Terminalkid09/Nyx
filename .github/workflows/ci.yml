@@ -40,6 +40,23 @@ jobs:
         env:
           PYTHONPATH: backend
 
+  docs-index:
+    name: Module Index Fresh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Regenerate the module index
+        run: python backend/scripts/generate_module_index.py
+
+      - name: Fail when the committed index is stale
+        run: git diff --exit-code docs/MODULES.md
+
   backend-tests:
     name: Backend Full Test Suite
     runs-on: ubuntu-latest
