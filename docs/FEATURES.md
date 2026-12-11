@@ -267,7 +267,7 @@ compares against the original response.
 
 Every check has a unit/integration test or is exercised by the full backend
 suite; the real-target E2E covers the end-to-end path and a representative set
-of detection families, not all 136 active and 200+ passive checks against every
+of detection families, not all 138 active and 211 passive checks against every
 target. The test matrix in [TESTING.md](TESTING.md) states exactly what ran.
 Do not read a green suite as "every check was proven against a live target".
 
@@ -415,6 +415,10 @@ without bound, not because SQLite cannot handle 1000 rows.
   this repository. The documented E2E runs from source on the build machine.
 - Active checks are not all proven against one live target; see
   [TESTING.md](TESTING.md) for the exact matrix.
+- The active scanner does not yet cover weak hash, weak cryptography, weak
+  randomness or trust-boundary violations. The OWASP Benchmark counts those 560
+  vulnerable cases as false negatives; the plan is in
+  [NEXT_PHASES.md §13](NEXT_PHASES.md#13-coverage-and-maturity-plan-2026-12-11).
 
 ---
 

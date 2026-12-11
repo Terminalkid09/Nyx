@@ -85,9 +85,11 @@ OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
 The previous full run on `8d3b98d` scored 20.92% (TP 296). The delta is +7
 path-traversal and +18 LDAP detections, not a change in how unsupported
 categories are counted. The score stays low because the adapter deliberately
-counts **unsupported categories as false negatives** (hash, crypto, weak
-randomness and trust boundary are 560 vulnerable cases). It is not evidence of
-parity with a commercial scanner. The useful signal is that the checks it does
+counts **unsupported categories as false negatives**: hash (129 vulnerable),
+crypto (130), weak randomness (218) and trust boundary (83) are 560 vulnerable
+cases. The coverage plan for those four categories is in
+[`docs/NEXT_PHASES.md` §13](../docs/NEXT_PHASES.md#13-coverage-and-maturity-plan-2026-12-11).
+It is not evidence of parity with a commercial scanner. The useful signal is that the checks it does
 claim produced **zero false positives** on 1,325 safe cases; the full JSON is
 under `benchmarks/results/` (git-ignored).
 

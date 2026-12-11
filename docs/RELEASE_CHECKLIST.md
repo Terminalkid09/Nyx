@@ -87,10 +87,14 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 - [x] OWASP Benchmark has a case-to-request adapter and a scorer. Unsupported
       categories are counted as false negatives; the report is not a generic
       crawl.
-- [x] The 10 Dec 2026 full run records commit `8d3b98d`, target, command,
-      confusion matrix and false-positive definition: score 20.92%, TP 296,
-      FN 1,119, FP 0, TN 1,325. The previous `f3c29be` run scored 14.77%.
-      This must be repeated on the final release commit.
+- [x] The 11 Dec 2026 full run records commit `1072e0a`, target, command,
+      confusion matrix and false-positive definition: score 22.69%, TP 321,
+      FN 1,094, FP 0, TN 1,325, 2,318 s. The previous `8d3b98d` run scored
+      20.92%. This must be repeated on the final release commit.
+- [ ] The four unsupported benchmark categories (hash, crypto, weak randomness,
+      trust boundary) are covered as planned in
+      [NEXT_PHASES.md §13](NEXT_PHASES.md#13-coverage-and-maturity-plan-2026-12-11),
+      or remain explicitly reported as false negatives.
 
 ## 7. Documentation and rollback
 
