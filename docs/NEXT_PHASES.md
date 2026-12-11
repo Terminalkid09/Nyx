@@ -3,7 +3,9 @@
 > Status: **implemented**, 2026-12-08. The workbench foundation (one record, one
 > executor, one history) is in place and the phases below shipped. This document
 > is kept as the design record and the acceptance checklist, not as a roadmap of
-> unbuilt work. Sizes are relative (S/M/L), not calendar estimates.
+> unbuilt work. Section 13 is the forward-looking coverage plan added on
+> 2026-12-11; it is explicitly marked as proposed. Sizes are relative (S/M/L),
+> not calendar estimates.
 
 ## What shipped in this pass
 
@@ -453,7 +455,9 @@ Open follow-ups, not hidden gaps:
 - Complete the 72-hour soak on a machine that stays awake and archive its
   report.
 - Close the remaining benchmark gaps in `benchmarks/README.md`; unsupported
-  categories stay counted as false negatives.
+  categories stay counted as false negatives until section 13 ships. The four
+  missing benchmark categories (hash, crypto, weak randomness, trust boundary)
+  and the existing-family gaps are planned there.
 - Issues #6/#7 (packet retention and wider protocol coverage) stay with their
   assigned owner and are not part of this section.
 
@@ -473,3 +477,165 @@ Open follow-ups, not hidden gaps:
   proof; `demo:browser` and the installed smoke remain separate.
 - **Issues #6/#7 are out of scope.** Packet retention and wider protocol
   coverage stay with their assigned owner.
+
+## 13. Coverage and maturity plan (2026-12-11)
+
+> Status: **proposed**, not implemented. This section is the plan agreed after
+> the 22.69% OWASP Benchmark run and the feature audit. It does not change the
+> delivered record above. Every number here comes from the current tree or the
+> benchmark's `expectedresults-1.2.csv`; no target is presented as achieved.
+
+### 13.1 Goal
+
+The scanner must stop being strong only on the categories it already claims.
+It must cover the four OWASP Benchmark categories that are currently counted as
+false negatives, close the measured gaps in the existing families without
+adding false positives, and bring every other feature area to a measured
+readiness of at least 85/100 on a published rubric.
+
+Definition of done for this plan:
+
+- All eleven OWASP Benchmark categories have at least one check that can
+  produce a reproducible finding: command injection, insecure cookie, LDAP,
+  path traversal, secure cookie, SQL injection, trust boundary, weak
+  cryptography, weak hash, weak randomness and XSS.
+- The four new categories are confirmed on positive fixtures and stay silent on
+  their safe cases. The benchmark adapter maps them instead of returning
+  `covered: false`.
+- False positives stay at **0** on the benchmark's 1,325 safe cases. A check
+  that raises the score by flagging safe cases is a regression, not progress.
+- Each feature area reaches **85/100** on the rubric in 13.4, with the evidence
+  recorded in this document. The working target is 90; no area is declared
+  ready from a build alone.
+- Documentation, the generated module index, diagrams and the benchmark report
+  are updated in the same change as the behavior.
+
+### 13.2 The four missing benchmark categories
+
+| Category | CWE | Vulnerable cases | Safe cases | Black-box signal | Layer |
+|---|---|---|---|---|---|
+| Weak hash | CWE-328/916 | 129 | 107 | A unique canary is hashed with MD5/SHA-1/SHA-256 and the digest appears in the response, cookie or JSON; hash-like values and password-hash formats are classified separately | active canary + passive |
+| Weak cryptography | CWE-327 | 130 | 116 | TLS/cipher suites already have active checks; add encrypted-token analysis (ECB block repetition, static IV, weak algorithm markers) and response/body indicators | passive + active differential |
+| Weak randomness | CWE-330/338 | 218 | 275 | Sample a token/ID at least 20 times: uniqueness, length, charset, entropy, sequence and time correlation; reuse the Sequencer primitives | active sampling + passive |
+| Trust boundary | CWE-501 | 83 | 43 | Forwarding and original-URL headers (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Original-URL`, `X-Rewrite-URL`), session-stored input replay, and a two-identity differential | active |
+
+Those four categories are **560 vulnerable cases**, the exact gap recorded in
+`benchmarks/README.md`. The safe-case counts are the reason each check needs a
+negative fixture and a control request: weak randomness alone has 275 safe
+cases, more than its 218 vulnerable ones.
+
+Implementation rules:
+
+- **Hash** is not "grep for `md5`". The active check sends a random canary,
+  computes the candidate digests itself and only reports when the digest of
+  that canary appears. Password hashes in responses are a passive finding with
+  a different CWE and confidence.
+- **Crypto** does not claim that any ciphertext is breakable. It reports weak
+  algorithm/TLS evidence and structural weaknesses (ECB repetition, static IV)
+  with a benign control. A TLS finding keeps the existing TLS evidence path.
+- **Weak randomness** never reports from one sample. It needs a sample set, a
+  baseline and a stated statistical rule; a short token is not automatically
+  weak.
+- **Trust boundary** is about trusting client-controlled identity or routing
+  data, not about every header. A header that the target ignores is not a
+  finding; the check compares the response with and without the header and,
+  where authorization is involved, across two identities.
+- No check may read a benchmark filename, case ID or expected CWE. The adapter
+  maps categories to existing check names; the checks only see HTTP.
+
+### 13.3 Existing-family gaps
+
+| Family | Current TP / vulnerable | Gap | Plan |
+|---|---|---|---|
+| SQL injection | 123 / 272 | 149 | Error, boolean and time variants across query/form/JSON/XML/header/cookie; second-order and stacked queries only where the baseline confirms execution |
+| XSS | 107 / 246 | 139 | Context coverage, DOM/JS sinks, JSONP and attribute/script contexts; keep the control and reflection proof |
+| Command injection | 38 / 126 | 88 | Separator and encoding variants for Unix and Windows, time-based confirmation; no blind single-response claims |
+| Path traversal | 7 / 133 | 126 | 126 cases are write-only or resolve to a path that does not exist on the host; they are documented as a black-box limit, not chased with generic probes |
+| LDAP injection | 18 / 27 | 9 | Filter variants, encodings and error/boolean confirmation |
+| XPath injection | 6 / 15 | 9 | Boolean and error variants with a control |
+| Secure cookie | 22 / 36 | 14 | Flag combinations, `__Host-`/`__Secure-` prefixes and SameSite edge cases |
+
+Order: SQLi, XSS and command injection first because they are the largest real
+gaps; LDAP/XPath/cookie next because they are small and already have a working
+signal. Path traversal is measured and documented, not padded with payloads
+that cannot prove a read.
+
+### 13.4 Feature maturity scorecard
+
+Every feature area is scored 0–100 on the same rubric. A score needs evidence;
+an unmeasured area starts at "not scored", not at 85.
+
+| Criterion | Weight | What earns the points |
+|---|---|---|
+| Functional depth | 30 | The feature completes its job end to end, including the boring paths; no stub, no UI that writes to a dead endpoint |
+| Tests | 20 | Unit/integration tests for the changed logic, plus E2E or live coverage where the feature is a user flow |
+| Failure and recovery | 15 | Timeouts, retries, rollback, resume, bounded queues and a clear error state |
+| Documentation | 10 | `FEATURES.md`, `ARCHITECTURE.md`, `MODULES.md` and the benchmark report agree with the code |
+| UX and accessibility | 10 | Keyboard path, accessible name, empty/loading/error state, axe clean at serious/critical |
+| Security and scope | 10 | Auth, token gate, scope/RoE, redaction and no new outbound bypass |
+| Performance and bounds | 5 | Paging, caps, no unbounded memory or database growth |
+
+Areas: capture/history, proxy/protocol, MITM and network, interceptor and
+Match & Replace, scanner, discovery/crawler, manual tools, advanced tools,
+automation/reporting, desktop/token/update, CLI/API/storage, docs/UX/a11y.
+The network packet retention and wider protocol coverage items (#6/#7) remain
+owned elsewhere; only the shipped MITM/capture path is scored here.
+
+Known weak areas to close in this pass:
+
+- **Scanner:** the four categories above and the measured family gaps; FPR 0.
+- **Tests:** E2E flows for the critical paths, a CI job with a live local target
+  and a `.live_test` subset; tests for `api_inspector`, `organizer` and
+  `proxy_config`, which are currently under-covered.
+- **Accessibility:** axe in CI at serious/critical, and accessible names for
+  icon-only controls; the UX audit already lists the open items.
+- **Sidebar:** split the 37 entries without hiding features, losing the filter
+  or breaking keyboard navigation; the audit's finding #8 is still open.
+- **Docs/diagrams:** keep the generated index fresh; state what the diagrams do
+  not enumerate; refresh the demo after the soak.
+
+### 13.5 Phases, order and verification
+
+| Phase | Work | Size | Verification |
+|---|---|---|---|
+| P0 | Baseline scorecard: score every area with evidence, no code changes | S | Published table with file/test references; no invented score |
+| P1 | Rare categories: hash, weak randomness, trust boundary, weak crypto, in that order (hash and random are the most black-box friendly; crypto is last because it is the easiest to overclaim) | L | Positive + negative fixture per category; focused pytest; benchmark adapter maps all four; FPR 0 on their safe cases |
+| P2 | Existing-family gaps in the order in 13.3 | L | Focused pytest; benchmark delta per family; no FPR increase |
+| P3 | E2E critical flows, CI live subset, axe and accessible names | M | `node e2e/run.mjs`; live CI job green; axe serious/critical zero; keyboard walkthrough |
+| P4 | Sidebar split with no route loss | S/M | Route count unchanged; filter, shortcut and keyboard tests; screenshots reviewed |
+| P5 | Docs/diagram sync and generated index | S | `generate_module_index.py` + `git diff --exit-code docs/MODULES.md`; counts match runtime |
+| P6 | Demo quick/full and screenshots, after the soak | S | `npm run demo:quick` / `demo:tour`; dates and `docs/DEMO.md` updated |
+| P7 | Full benchmark on the release commit and checklist update | M | 2,740 cases, published commit/target/command, confusion matrix and limits |
+
+P0 blocks P1 and P2. P1 and P2 touch the same scanner tree, so they run in
+order rather than as parallel edits. P3 and P4 can run in parallel with the
+scanner work. P5 runs with every phase. P6 waits for the 72-hour soak. P7 is
+the last gate and is repeated on the final release commit.
+
+### 13.6 Acceptance and reporting rules
+
+- A category is covered only when a real HTTP request produces a finding with
+  `location`, `param`, `payload`, `confidence` and an evidence request id, and
+  the same request on the negative fixture produces none.
+- The benchmark report states commit, target, command, date, TP/FN/FP/TN and
+  per-category detection. "Unsupported" disappears only when the adapter maps
+  the category and the check actually detects it.
+- Do not claim 85–90% until the scorecard is measured and the benchmark is
+  re-run. The current published numbers remain 22.69% and 0 FPR.
+- Do not add checks without a fixture, a control and a bounded request budget.
+- Do not tune to benchmark names or expected CWEs. If a generic signal cannot
+  separate the safe cases, the category stays a documented gap.
+
+### 13.7 Open decisions before implementation
+
+1. Whether "85–90%" means the feature scorecard, the benchmark score, or both.
+2. The benchmark target after the four categories ship (coverage-only vs a
+   numeric TPR).
+3. The PR slicing: stacked atomic PRs on the current branch, one large PR, or a
+   separate branch per phase.
+4. The sidebar split shape (primary/advanced, collapsible groups, or no split).
+5. The axe gate (serious/critical fail the job, report-only first, or all
+   violations).
+
+These are blocking because they change the acceptance criteria and the amount
+of work, not because the implementation is unclear.
