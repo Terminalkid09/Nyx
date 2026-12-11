@@ -73,6 +73,34 @@ class TestLfiCheck:
             assert results[0].severity == "high"
 
     @pytest.mark.asyncio
+    async def test_lfi_detects_a_file_ten_levels_above_the_workdir(self, check):
+        from urllib.parse import unquote
+
+        sent = []
+
+        async def request(**kwargs):
+            decoded = unquote(kwargs["url"])
+            sent.append(decoded)
+            response = AsyncMock()
+            available = "../" * 10 in decoded and "win.ini" in decoded
+            response.text = "[fonts]\n[extensions]\n" if available else "not found"
+            response.status_code = 200
+            return response
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.request.side_effect = request
+
+        with patch("httpx.AsyncClient", return_value=mock_client):
+            results = await check.run(BASE_REQUEST, ["foo"])
+
+        assert len(results) == 1
+        assert results[0].cwe == "CWE-98"
+        assert any("../" * 10 in url for url in sent), (
+            "no payload deep enough to leave a packaged working directory"
+        )
+
+    @pytest.mark.asyncio
     async def test_lfi_not_detected(self, check):
         mock_response = AsyncMock()
         mock_response.text = "Hello world"

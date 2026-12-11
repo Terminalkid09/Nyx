@@ -477,6 +477,31 @@ async def test_matrix_reads_a_windows_file_with_traversal():
 
 
 @pytest.mark.asyncio
+async def test_matrix_uses_a_traversal_deep_enough_for_a_packaged_workdir():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("file", "")
+        deep = value.count("../") >= 10 and "windows" in value
+        body = "[fonts]\n[extensions]\n" if deep else "not found"
+        return httpx.Response(200, headers={"content-type": "text/plain"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    # The default payload budget (4) must already contain a deep probe.
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/file?file=readme.txt"},
+        checks_filter=["lfi"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-22"
+
+
+@pytest.mark.asyncio
 async def test_matrix_uses_a_unix_command_marker():
     def handler(request: httpx.Request) -> httpx.Response:
         value = request.url.params.get("cmd", "")
