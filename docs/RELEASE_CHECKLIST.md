@@ -108,10 +108,10 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 | CI | CI, Dependency audit and Packaging green on `6d1369a` | Green on the integrated `dev` commit |
 | Windows clean VM | Passed GitHub clean-install job on `6d1369a` (run `48612811463`) | Pass the job |
 | Ubuntu clean VM | Passed GitHub clean-install job on `6d1369a` (run `48612811463`) | Pass the job |
-| 72h soak | Watchdog harness validated on a 20-minute run; 72h run started 10 Dec 2026 and still in progress | 72h report |
+| 72h soak | Watchdog harness validated on a 20-minute run. The 10 Dec run was invalidated by host sleep and a closed Electron renderer; restarted 11 Dec 2026 on the release commit, report pending | 72h report |
 | UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
 | Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
-| OWASP Benchmark | Full run on 8d3b98d: 20.92%, FP 0; packaging/test fixes through fc4b631 do not change scanner code | Published TPR/FPR/score with limitations |
+| OWASP Benchmark | Full run on 1072e0a: 22.69%, FP 0, 321 TP; limits documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |
 | Signing | Unsigned by decision | Documented warning |
 
 ## What not to claim

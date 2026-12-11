@@ -62,34 +62,45 @@ OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
   node benchmarks/run-owasp-benchmark.mjs
 ```
 
-### Verified full run — 10 December 2026
+### Verified full run — 11 December 2026
 
-- Code: `8d3b98d` (`feat/production-readiness`) plus the packaging/test fixes
-  through `fc4b631`, Nyx 2.0.0.
+- Code: `1072e0a` (`feat/production-readiness`), Nyx 2.0.0.
 - Target: local OWASP Benchmark 1.2 on `https://127.0.0.1:8443` (Tomcat 9 /
-  HSQLDB), 2,740 cases, concurrency 8, duration 2,272 s.
-- Result: **score 20.92%**, TPR 20.92%, FPR 0.00%.
-- Confusion matrix: TP 296, FN 1,119, FP 0, TN 1,325.
+  HSQLDB), 2,740 cases, concurrency 8, duration 2,318 s.
+- Result: **score 22.69%**, TPR 22.69%, FPR 0.00%.
+- Confusion matrix: TP 321, FN 1,094, FP 0, TN 1,325.
 - Detections by category: SQLi 123/272, XSS 107/246, command injection 38/126,
-  secure cookie 22/36, XPath injection 6/15.
-- Path traversal and LDAP remain 0: the Benchmark write-only traversal cases
-  do not return file contents, and its LDAP endpoint returns HTTP 500 before
-  a filter is evaluated. Those are stated as limitations, not hidden.
+  secure cookie 22/36, LDAP 18/27, XPath injection 6/15, path traversal 7/133.
+- Path traversal was 0 in the previous run. This target stores its test files
+  ten levels below the working directory, and the old six-level probes could
+  not leave it: the file read failed before any content reached the response.
+  The probes now start ten levels up, which is why seven read-based cases are
+  detected while the write-only sinks stay clean.
+- LDAP was 0 in the previous run because that long-running Tomcat instance
+  answered HTTP 500 for every value, including the benign baseline. On the
+  restarted target the endpoint returns records, and the calibrated wildcard
+  pair separates `*` from a non-existent identity with no findings on the 32
+  safe cases.
 
-The previous full run on `f3c29be` scored 14.77% (TP 209); the delta comes from
-baseline-calibrated TRUE/FALSE checks and broader context payloads, not from
-adding categories solely to move the score. The score stays low because the
-adapter deliberately counts **unsupported categories as false negatives**
-(hash, crypto, weak randomness and trust boundary are 585 vulnerable cases).
-It is not evidence of parity with a commercial scanner. The useful signal is
-that the checks it does claim produced **zero false positives** on 1,325 safe
-cases; the full JSON is under `benchmarks/results/` (git-ignored).
+The previous full run on `8d3b98d` scored 20.92% (TP 296). The delta is +7
+path-traversal and +18 LDAP detections, not a change in how unsupported
+categories are counted. The score stays low because the adapter deliberately
+counts **unsupported categories as false negatives** (hash, crypto, weak
+randomness and trust boundary are 560 vulnerable cases). It is not evidence of
+parity with a commercial scanner. The useful signal is that the checks it does
+claim produced **zero false positives** on 1,325 safe cases; the full JSON is
+under `benchmarks/results/` (git-ignored).
 
 Limits: one run, one machine, one target version; no statistical confidence
 interval; the adapter is part of this repository, so its request mapping is
 reviewed as test code. The target address and lab setup are not reproducible
-from this repository alone. The 38-minute runtime includes the calibrated
-blind checks' baseline and TRUE/FALSE probes.
+from this repository alone. Of the 133 path-traversal cases, 126 remain
+undetected because the application writes the file and echoes only its path
+(no content to confirm) or the path does not resolve on the host; they are not
+counted as misses we can fix with a generic black-box probe. The remaining
+LDAP, XPath and secure-cookie misses are real gaps in those checks. The
+2,318-second runtime includes the calibrated blind checks' baseline and
+TRUE/FALSE probes.
 
 ## Reporting rules
 
