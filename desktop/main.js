@@ -289,6 +289,10 @@ function startBackend() {
     // picks another port.
     COLLABORATOR_URL: `http://127.0.0.1:${apiPort}`,
     BROWSER_PROXY_TOKEN: browserProxyToken,
+    // Keep a Python traceback in nyx-backend.log when a native extension
+    // crashes the backend; the release soak and benchmark found one such
+    // process death, and without this flag the log simply stops.
+    PYTHONFAULTHANDLER: '1',
   };
   if (app.isPackaged && fs.existsSync(frontendDist)) {
     env.NYX_FRONTEND_DIST = frontendDist;
