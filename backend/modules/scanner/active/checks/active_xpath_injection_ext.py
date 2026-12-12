@@ -14,6 +14,7 @@ import urllib.parse
 
 import httpx
 
+from modules.scanner.active.inject import inject_param
 from modules.scanner.base_check import BaseCheck, CheckResult, cap_payloads
 
 PAYLOADS = [
@@ -49,6 +50,9 @@ def _normalise(text: str, values: tuple[str, ...]) -> str:
 
 class ActiveXpathInjectionExtCheck(BaseCheck):
     name = "active_xpath_injection_ext"
+    supported_locations = frozenset(
+        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+    )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results: list[CheckResult] = []
@@ -181,9 +185,5 @@ class ActiveXpathInjectionExtCheck(BaseCheck):
         }
 
     def _inject_payload(self, base: dict, param: str, payload: str) -> dict:
-        req = self._request(base)
-        parsed = urllib.parse.urlparse(req["url"])
-        params = dict(urllib.parse.parse_qsl(parsed.query))
-        params[param] = payload
-        req["url"] = parsed._replace(query=urllib.parse.urlencode(params)).geturl()
-        return req
+        injected, _ = inject_param(base, param, payload)
+        return self._request(injected)

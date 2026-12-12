@@ -327,6 +327,37 @@ async def test_xpath_check_detects_a_parser_error_absent_from_baseline():
 
 
 @pytest.mark.asyncio
+async def test_xpath_check_detects_a_header_input():
+    from unittest.mock import patch
+
+    from modules.scanner.active.checks.active_xpath_injection_ext import (
+        ActiveXpathInjectionExtCheck,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.headers.get("x-query", "")
+        if "'" in value:
+            return httpx.Response(200, text="XPathException: invalid expression")
+        return httpx.Response(200, text="<html><p>one result</p></html>")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with patch(
+        "modules.scanner.active.checks.active_xpath_injection_ext.httpx.AsyncClient",
+        return_value=client,
+    ):
+        results = await ActiveXpathInjectionExtCheck().run(
+            {
+                "method": "GET",
+                "url": "https://target.test/items",
+                "headers": {"X-Query": "alice"},
+            },
+            ["X-Query"],
+        )
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-643"
+
+
+@pytest.mark.asyncio
 async def test_xpath_check_does_not_treat_a_timeout_as_injection():
     from unittest.mock import patch
 
