@@ -71,8 +71,10 @@ OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
 - Confusion matrix: TP 1,212, FN 203, FP 0, TN 1,325.
 - The 2,740 cases ran in category groups, each with a fresh Electron/Nyx
   process, and were merged by case name. The first single-process attempt
-  stopped after 1,289 cases when the Electron process exited; those 1,451
-  transport-error cases are not part of this score. No case is counted twice.
+  stopped after 1,289 cases when the backend process died (Windows wrote a
+  `python.exe` crash dump at 19:34 on 11 Dec); the Electron shell then quit.
+  Those 1,451 transport-error cases are not part of this score. No case is
+  counted twice.
 - This is a **hybrid** score: hash and cryptography are source-assisted (the
   benchmark writes the digest/ciphertext to a file it never serves); the other
   nine categories are DAST. It is not pure DAST and not evidence of parity with
@@ -109,9 +111,9 @@ Limits: one run, one machine, one target version; no statistical confidence
 interval; the adapter is part of this repository, so its request mapping is
 reviewed as test code. The target address and lab setup are not reproducible
 from this repository alone. The 4,440-second total includes app startup per
-group and the calibrated baseline/control probes. A single long-lived Electron
-process did not survive the whole run; that stability gap is separate from the
-detection score and remains open.
+group and the calibrated baseline/control probes. A single long-lived process
+did not survive the whole run; the native backend crash is separate from the
+detection score and remains an open release gate.
 
 ## Reporting rules
 

@@ -112,7 +112,7 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 | CI | CI, Dependency audit and Packaging green on `16548fa` (runs `48815273243`, `48815273350`, `48815273465`) | Green on the integrated `dev` commit |
 | Windows clean VM | Passed GitHub clean-install job on `16548fa` (run `48815273465`); a fresh local clone of the same commit also built the NSIS installer and passed `packaging:check` | Pass the job |
 | Ubuntu clean VM | Passed GitHub clean-install job on `16548fa` (run `48815273465`) | Pass the job |
-| 72h soak | Watchdog harness validated on a 20-minute run. The 10 Dec run was invalidated by host sleep and a closed Electron renderer; the run on `16548fa` started 11 Dec 2026 and samples healthy so far, report pending | 72h report |
+| 72h soak | **Not met.** The run started 11 Dec 2026 sampled healthy for ~2 h, then the Electron target closed (`page.evaluate: Target page, context or browser has been closed`); later samples fail and no report was written. A Windows crash dump from the benchmark backend at 19:34 on 11 Dec shows the same process-death class. Diagnostic run needed | 72h report |
 | UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
 | Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
 | OWASP Benchmark | Chunked full run on b9f4922: 85.65%, FP 0, 1,212 TP, 203 FN; hybrid hash/crypto and process-lifetime limit documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |
