@@ -102,6 +102,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_oauth_scope.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_ocsp_stapling.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_open_bucket_check.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_path_traversal.py` | Path traversal confirmed by the application's own file response. |
 | `backend/modules/scanner/active/checks/active_pfs_missing.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_prometheus_check.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_prototype_pollution_json.py` | no module docstring; see source |
@@ -130,9 +131,11 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_tls_v11.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_tomcat_manager.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_traversal_encoded.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_trust_boundary.py` | Trust-boundary detection for session storage. |
 | `backend/modules/scanner/active/checks/active_verb_tampering.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_version_enum.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_weak_ciphers.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_weak_random.py` | Weak-randomness detection from observable HTTP responses. |
 | `backend/modules/scanner/active/checks/active_websocket_origin.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_wordpress_enum.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_xcontent_type_options.py` | no module docstring; see source |
@@ -190,6 +193,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/xst.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xxe.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xxe_injection.py` | no module docstring; see source |
+| `backend/modules/scanner/active/inject.py` | Replace one parameter wherever the captured request carries it. |
 | `backend/modules/scanner/active/matrix.py` | Shared parameter matrix for active checks. |
 | `backend/modules/scanner/active/registry.py` | Single registry for the active checks. |
 | `backend/modules/scanner/active/scanner.py` | no module docstring; see source |
@@ -413,6 +417,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/passive/scanner.py` | no module docstring; see source |
 | `backend/modules/scanner/queue.py` | Sequential active-scan queue backed by ``scan_jobs``. |
 | `backend/modules/scanner/scan_depth.py` | Scanner depth profiles. |
+| `backend/modules/scanner/source_scan.py` | Bounded, text-only source review for issues a black-box scan cannot see. |
 | `backend/modules/sequencer/service.py` | no module docstring; see source |
 | `backend/modules/session_handling/engine.py` | no module docstring; see source |
 | `backend/modules/vendor_lookup.py` | MAC OUI → vendor lookup with in-memory cache. |
@@ -519,6 +524,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/api/routes/sessions.py` | no module docstring; see source |
 | `backend/api/routes/settings.py` | no module docstring; see source |
 | `backend/api/routes/smart_triage.py` | no module docstring; see source |
+| `backend/api/routes/source_scan.py` | Source-assisted review API. |
 | `backend/api/routes/stealth.py` | Runtime control for the scan stealth profile. |
 | `backend/api/routes/system.py` | System routes: health, metrics, CA portal, captive portal, WebSocket. |
 | `backend/api/routes/target_scope.py` | no module docstring; see source |

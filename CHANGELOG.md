@@ -4,6 +4,41 @@ All notable, user-visible changes to Nyx. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Active scanner coverage for the four OWASP Benchmark categories that were
+  previously unsupported: weak hash, weak cryptography, weak randomness and
+  trust boundary. Hash/crypto are source-assisted because the benchmark writes
+  the digest/ciphertext to a file that is not served; weak randomness and trust
+  boundary are black-box checks with a canary and a baseline.
+- `POST /api/source-scan` analyzes caller-supplied source text (1 MB/file,
+  50 files, 5 MB total) for weak hash/crypto, weak-random and trust-boundary
+  patterns, including `hashAlg1`/`cryptoAlg1` property resolution. The backend
+  reads only the supplied text, never a path from the payload.
+- `active_path_traversal` confirms a reflected traversal in a file-operation
+  response with a benign control; it does not claim a file read when the
+  response only shows a path or an existence check.
+- Checks can declare `supported_locations`; the scanner now passes a selected
+  cookie/header/form/JSON/XML/multipart input to checks that support it instead
+  of running them with an empty query list.
+
+### Fixed
+
+- The XSS context check now considers the parameter *name* as a reflection
+  point, not only its value, and the matrix recognises a raw executable tag
+  whose last characters were truncated or reformatted by the handler.
+- Extended XPath checks now run on header, cookie, form and JSON inputs instead
+  of probing every non-query sink as a query string.
+- Command injection adds Windows `set /a` arithmetic probes, so a handler that
+  returns the command result is detected even when `ver`/`where` output is
+  filtered.
+- Weak-randomness detection replays the remember-me cookie once, so the
+  `java.util.Random` diagnostic is seen instead of only the first-visit page.
+- Trust-boundary detection tolerates a one-character server-side trim and
+  probes both the value and the name of an input.
+
 ## [2.0.0] - 2026-12-10
 
 Release candidate. The version is final only after the clean-install, benchmark

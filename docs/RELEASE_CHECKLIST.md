@@ -87,14 +87,14 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 - [x] OWASP Benchmark has a case-to-request adapter and a scorer. Unsupported
       categories are counted as false negatives; the report is not a generic
       crawl.
-- [x] The 11 Dec 2026 full run records commit `1072e0a`, target, command,
-      confusion matrix and false-positive definition: score 22.69%, TP 321,
-      FN 1,094, FP 0, TN 1,325, 2,318 s. The previous `8d3b98d` run scored
-      20.92%. This must be repeated on the final release commit.
-- [ ] The four unsupported benchmark categories (hash, crypto, weak randomness,
-      trust boundary) are covered as planned in
-      [NEXT_PHASES.md §13](NEXT_PHASES.md#13-coverage-and-maturity-plan-2026-12-11),
-      or remain explicitly reported as false negatives.
+- [x] The 12 Dec 2026 full run records commit `b9f4922`, target, command,
+      confusion matrix and false-positive definition: score 85.65%, TP 1,212,
+      FN 203, FP 0, TN 1,325, all 2,740 cases. It is a chunked run (fresh
+      process per category group) because one Electron process stopped after
+      1,289 cases; no transport-error case is scored.
+- [x] Hash, crypto, weak randomness and trust boundary are covered as planned
+      in [NEXT_PHASES.md §13](NEXT_PHASES.md#13-coverage-and-maturity-plan-2026-12-11);
+      hash/crypto are explicitly labelled `hybrid-source`, not DAST.
 
 ## 7. Documentation and rollback
 
@@ -115,7 +115,7 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 | 72h soak | Watchdog harness validated on a 20-minute run. The 10 Dec run was invalidated by host sleep and a closed Electron renderer; the run on `16548fa` started 11 Dec 2026 and samples healthy so far, report pending | 72h report |
 | UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
 | Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
-| OWASP Benchmark | Full run on 1072e0a: 22.69%, FP 0, 321 TP; limits documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |
+| OWASP Benchmark | Chunked full run on b9f4922: 85.65%, FP 0, 1,212 TP, 203 FN; hybrid hash/crypto and process-lifetime limit documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |
 | Signing | Unsigned by decision | Documented warning |
 
 ## What not to claim
