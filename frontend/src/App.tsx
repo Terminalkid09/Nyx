@@ -6,6 +6,7 @@ import { CommandPalette } from './components/Layout/CommandPalette'
 import { ToastProvider } from './components/Toast'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useWebSocket } from './hooks/useWebSocket'
+import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 import { WifiOff, RefreshCw, AlertTriangle, Loader2 } from 'lucide-react'
 
 // Route-level code splitting: every page loads on demand so the initial
@@ -119,6 +120,7 @@ function RouteErrorBoundary({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const { wsState } = useWebSocket()
+  useGlobalShortcuts()
 
   return (
     <ErrorBoundary>

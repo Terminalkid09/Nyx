@@ -35,6 +35,18 @@ class NamedCheck:
         return []
 
 
+class CookieCheck:
+    name = "cookie_check"
+    supported_locations = frozenset({"cookie"})
+
+    def __init__(self):
+        self.params = None
+
+    async def run(self, base_request, params):
+        self.params = list(params)
+        return []
+
+
 class FindingCheck:
     name = "finding_check"
 
@@ -91,6 +103,28 @@ async def test_fingerprint_waf_skips_checks():
 
     assert sqli.ran is False
     assert other.ran is True
+
+
+@pytest.mark.asyncio
+async def test_non_query_check_receives_the_selected_input(monkeypatch):
+    monkeypatch.setattr(settings, "SCAN_MATRIX_ENABLED", False)
+    check = CookieCheck()
+    scanner = ActiveScanner()
+    scanner._checks = [check]
+    base = {
+        "method": "GET",
+        "url": "https://example.com/",
+        "headers": {"Cookie": "sid=1"},
+    }
+
+    await scanner.run_checks(
+        base,
+        ["sid"],
+        event={"session_id": None},
+        checks_filter=["cookie_check"],
+    )
+
+    assert check.params == ["sid"]
 
 
 @pytest.mark.asyncio

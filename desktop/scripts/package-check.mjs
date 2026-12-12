@@ -7,9 +7,11 @@
  * update metadata and the unpacked runtime resources, and that the versions
  * agree. Run it after `npm run dist`.
  */
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { access, readFile, readdir, stat } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -86,7 +88,55 @@ if (platform === 'win32') {
     ? names.filter((name) => name.endsWith('.dmg'))
     : names.filter((name) => name.endsWith('.AppImage') || name.endsWith('.deb'))
   if (expected.length === 0) errors.push(`no ${platform} installer in desktop/dist`)
-  for (const name of expected) await requireFile(path.join(dist, name), 20_000_000)
+
+  for (const name of expected) {
+    const file = path.join(dist, name)
+    await requireFile(file, 20_000_000)
+
+    // A file that exists is not a package. Inspect the payload so a broken
+    // electron-builder config cannot ship an installer with no backend or UI.
+    if (name.endsWith('.deb')) {
+      try {
+        const listing = execFileSync('dpkg-deb', ['-c', file], { encoding: 'utf8' })
+        for (const needle of [
+          'resources/backend/nyx-backend',
+          'resources/frontend/index.html',
+          'resources/app.asar',
+          'resources/linux-capture-helper.sh',
+        ]) {
+          if (!listing.includes(needle)) errors.push(`${name} is missing ${needle}`)
+        }
+      } catch (error) {
+        errors.push(`${name} could not be inspected with dpkg-deb: ${error.message}`)
+      }
+    }
+
+    if (name.endsWith('.AppImage')) {
+      const tmp = await mkdtemp(path.join(os.tmpdir(), 'nyx-appimage-'))
+      try {
+        await chmod(file, 0o755)
+        execFileSync(file, ['--appimage-extract'], { cwd: tmp, stdio: 'pipe', timeout: 120_000 })
+        await requireFile(
+          path.join(tmp, 'squashfs-root', 'resources', 'backend', 'nyx-backend'),
+          20_000_000,
+        )
+        await requireFile(
+          path.join(tmp, 'squashfs-root', 'resources', 'frontend', 'index.html'),
+        )
+        await requireFile(
+          path.join(tmp, 'squashfs-root', 'resources', 'app.asar'),
+          100_000,
+        )
+        await requireFile(
+          path.join(tmp, 'squashfs-root', 'resources', 'linux-capture-helper.sh'),
+        )
+      } catch (error) {
+        errors.push(`${name} could not be extracted: ${error.message}`)
+      } finally {
+        await rm(tmp, { recursive: true, force: true })
+      }
+    }
+  }
 }
 
 if (errors.length) {

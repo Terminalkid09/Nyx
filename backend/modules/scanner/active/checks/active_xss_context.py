@@ -15,6 +15,7 @@ import string
 import httpx
 import re
 from modules.scanner.base_check import BaseCheck, CheckResult
+from modules.scanner.active.inject import inject_param_name
 from urllib.parse import urlparse, parse_qsl, urlencode
 
 # Context-specific payloads, mapped to the reflection context.
@@ -126,6 +127,7 @@ class ActiveXssContextCheck(BaseCheck):
         async with httpx.AsyncClient(verify=False, timeout=10) as client:
             for param in target_params:
                 # ── Step 1: inject canary ────────────────────────────
+                found_for_param = False
                 canary = self._canary()
                 probe_req = self._inject_payload(base_request, param, canary)
                 try:
@@ -134,16 +136,24 @@ class ActiveXssContextCheck(BaseCheck):
                     continue
 
                 body = probe_resp.text or ""
-                if canary not in body:
-                    continue  # not reflected — skip
 
                 # ── Step 2: detect context ───────────────────────────
-                context = self._detect_context(body, canary)
-                if not context:
-                    continue
+                # No reflection means no value-context payload to try, but the
+                # parameter *name* may still be reflected; keep going.
+                context = (
+                    self._detect_context(body, canary)
+                    if canary in body
+                    else None
+                )
 
                 # ── Step 3: fire context-appropriate payloads ───────
-                payloads = _CONTEXT_PAYLOADS.get(context, _CONTEXT_PAYLOADS["text_node"])
+                payloads = (
+                    _CONTEXT_PAYLOADS.get(
+                        context, _CONTEXT_PAYLOADS["text_node"]
+                    )
+                    if context
+                    else []
+                )
                 for payload in payloads:
                     try:
                         modified = self._inject_payload(base_request, param, payload)
@@ -152,6 +162,7 @@ class ActiveXssContextCheck(BaseCheck):
                         # XSS confirmed if the payload is reflected back verbatim
                         # (unencoded) in an executable position
                         if payload in resp_body:
+                            found_for_param = True
                             results.append(CheckResult(
                                 triggered=True,
                                 severity="high",
@@ -177,6 +188,57 @@ class ActiveXssContextCheck(BaseCheck):
                             break  # One confirmed payload per context per param
                     except Exception:
                         continue
+
+                if found_for_param:
+                    continue
+
+                # Some handlers use the parameter *name* as the output value
+                # (e.g. an enumeration that writes the key). A value-only
+                # probe never sees those reflections.
+                for payload in (
+                    '<svg/onload=alert(document.domain)>',
+                    '"><svg/onload=alert(document.domain)>',
+                    "'><svg/onload=alert(document.domain)>",
+                ):
+                    named_req, named_location = inject_param_name(
+                        base_request, param, payload
+                    )
+                    if not named_location:
+                        break
+                    try:
+                        named_resp = await client.request(**named_req)
+                    except Exception:
+                        continue
+                    named_body = named_resp.text or ""
+                    content_type = (
+                        named_resp.headers.get("content-type") or ""
+                    ).lower()
+                    if payload in named_body and "html" in content_type:
+                        results.append(CheckResult(
+                            triggered=True,
+                            severity="high",
+                            title="Reflected XSS via parameter name",
+                            description=(
+                                f"The name of the {named_location} input "
+                                f"'{param}' is reflected unencoded into an "
+                                "HTML response."
+                            ),
+                            evidence=(
+                                f"Location: {named_location} (name)\n"
+                                f"Payload: {payload}\n"
+                                f"Status: {named_resp.status_code}"
+                            ),
+                            remediation=(
+                                "Treat parameter names as untrusted output "
+                                "too: encode them for the response context."
+                            ),
+                            cwe="CWE-79",
+                            param=param,
+                            location=named_location,
+                            payload=payload,
+                            confidence="firm",
+                        ))
+                        break
 
         return results
 

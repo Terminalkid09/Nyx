@@ -237,7 +237,7 @@ class PassiveScanner:
         self.seen_findings: OrderedDict[str, None] = OrderedDict()
         # Responses already analysed, keyed by a cheap fingerprint (method, URL,
         # status, relevant request headers and body digest). Browsers repeat
-        # the exact same asset/API response constantly; re-running 212 checks
+        # the exact same asset/API response constantly; re-running 211 checks
         # on each duplicate is pure CPU with no new findings.
         self._response_fingerprints: OrderedDict[str, None] = OrderedDict()
         self.stats = {

@@ -250,7 +250,7 @@ compares against the original response.
 
 | Capability | Detail |
 |---|---|
-| Check families | SQLi, XSS, SSTI, LFI/traversal, SSRF, XXE, command injection, LDAP/XPath/NoSQL, deserialization, JWT, CORS, CSRF, host-header, request smuggling, cache poisoning/deception, HTTP method/verb, default panels, exposed files, TLS/cipher/HSTS, OAST and more. `docs/MODULES.md` is the generated list. |
+| Check families | SQLi, XSS, SSTI, LFI/traversal, reflected path traversal, SSRF, XXE, command injection, LDAP/XPath/NoSQL, weak hash/crypto, weak randomness, trust boundary, deserialization, JWT, CORS, CSRF, host-header, request smuggling, cache poisoning/deception, HTTP method/verb, default panels, exposed files, TLS/cipher/HSTS, OAST and more. `docs/MODULES.md` is the generated list. |
 | Confirmation | Baseline + control + probe; a finding is `firm` or `confirmed` depending on independent signals. |
 | Dedupe | Stable key on CWE/title + location + parameter; duplicate checks cannot flood the report. |
 | CVSS | Score/vector mapped from the CWE when available. |
@@ -260,6 +260,8 @@ compares against the original response.
 | Stealth | `off`, `balanced`, `paranoid`: per-host pacing, jitter, browser-like headers and adaptive backoff on 403/429/503, separate from RoE. |
 | Persistence | Findings survive restarts; the scan queue is persistent and resumes interrupted work. |
 | Custom checks | Regex-based custom checks from the UI. |
+| Source-assisted | `POST /api/source-scan` analyzes caller-supplied source text for weak hash/crypto and weak-random/trust-boundary patterns. It reads only the text in the request; the backend never opens a path from the payload. The OWASP adapter uses it for the hash/crypto cases whose digest/ciphertext is written to a file that is not served over HTTP. |
+| Non-query inputs | Checks declare `supported_locations`; the scanner passes the selected form/JSON/cookie/header parameter to checks that can mutate it, instead of silently running them with an empty query list. |
 | Retest/triage | Retest with a stored outcome, severity override, false-positive dismissal with evidence kept. |
 | Recommendations | When a finding is created, the recommender suggests the next action (fuzz, exploit, scan). |
 
@@ -267,7 +269,7 @@ compares against the original response.
 
 Every check has a unit/integration test or is exercised by the full backend
 suite; the real-target E2E covers the end-to-end path and a representative set
-of detection families, not all 136 active and 200+ passive checks against every
+of detection families, not all 141 active and 211 passive checks against every
 target. The test matrix in [TESTING.md](TESTING.md) states exactly what ran.
 Do not read a green suite as "every check was proven against a live target".
 
@@ -415,6 +417,18 @@ without bound, not because SQLite cannot handle 1000 rows.
   this repository. The documented E2E runs from source on the build machine.
 - Active checks are not all proven against one live target; see
   [TESTING.md](TESTING.md) for the exact matrix.
+- The scanner now covers weak hash, weak cryptography, weak randomness and
+  trust-boundary cases, but the evidence is hybrid: hash/crypto use source text
+  supplied by the caller because their digest/ciphertext is not returned over
+  HTTP. The benchmark report labels those modes explicitly and keeps FPR at 0.
+- On the 12 Dec 2026 full OWASP Benchmark run (2,740 cases, chunked by category
+  group on `b9f4922`), the scanner scored **85.65% TPR and 0 FPR**: TP 1,212,
+  FN 203, TN 1,325. The report is hybrid, not pure DAST.
+- Path-traversal detection confirms a reflected traversal in a file-operation
+  response; write-only sinks that return no path and paths that do not resolve
+  on the host remain documented false negatives. Stored-procedure SQLi and
+  command injection that only reaches an environment array are not observable
+  black-box and are not claimed as DAST detections.
 
 ---
 
@@ -427,7 +441,7 @@ long-form table was folded into this document. The most important ones:
 |---|---|---|
 | `DATABASE_URL` | `sqlite+aiosqlite:///…/nyx.db` | SQLite or PostgreSQL connection |
 | `NYX_HOME` | app data dir | Database, CA, session token, wordlists, evidence |
-| `PROXY_HOST` / `PROXY_PORT` | `0.0.0.0` / `8080` | Proxy bind (set `127.0.0.1` unless doing LAN MITM) |
+| `PROXY_HOST` / `PROXY_PORT` | `127.0.0.1` / `8080` | Proxy bind (set `0.0.0.0` only for deliberate LAN capture) |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | API bind |
 | `API_REQUIRE_SESSION_TOKEN` | `false` | Packaged desktop sets `1` |
 | `SESSION_TOKEN_TTL_SECONDS` | `43200` | Child token lifetime |

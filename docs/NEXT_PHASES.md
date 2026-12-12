@@ -3,7 +3,9 @@
 > Status: **implemented**, 2026-12-08. The workbench foundation (one record, one
 > executor, one history) is in place and the phases below shipped. This document
 > is kept as the design record and the acceptance checklist, not as a roadmap of
-> unbuilt work. Sizes are relative (S/M/L), not calendar estimates.
+> unbuilt work. Section 13 is the forward-looking coverage plan added on
+> 2026-12-11; it is explicitly marked as proposed. Sizes are relative (S/M/L),
+> not calendar estimates.
 
 ## What shipped in this pass
 
@@ -436,16 +438,26 @@ will keep growing query-only checks that Phase 1 then has to migrate.
 
 ## 11. What remains after this pass
 
-These are explicit follow-ups, not hidden gaps:
+Delivered since this section was written (kept here so the plan does not claim
+they are still missing):
+
+- WebSocket interception, the per-window browser provenance token, the full
+  multi-select picker in Scanner, and durable Match & Replace traces
+  (`match_replace_traces`) are shipped.
+- The packaging workflow installs the real package and smoke-tests the installed
+  renderer. The full UAC → CA → LAN → scan path on an installed build remains a
+  release-checklist item.
+
+Open follow-ups, not hidden gaps:
 
 - Migrate the remaining legacy active checks from query-only parsing to the
   shared matrix driver; the new families already use it.
-- Persist the Match & Replace trace if it must survive a proxy restart; today it
-  is a bounded in-memory diagnostic (last 100 applications).
-- Add a full multi-select picker inside Scanner; Intruder and Discovery already
-  share the catalog and preview.
-- WebSocket interception, a per-tab browser provenance token, and a packaged
-  installer E2E (UAC → CA → LAN → scan) remain release-checklist items.
+- Complete the 72-hour soak on a machine that stays awake and archive its
+  report.
+- Close the remaining benchmark gaps in `benchmarks/README.md`; unsupported
+  categories stay counted as false negatives until section 13 ships. The four
+  missing benchmark categories (hash, crypto, weak randomness, trust boundary)
+  and the existing-family gaps are planned there.
 - Issues #6/#7 (packet retention and wider protocol coverage) stay with their
   assigned owner and are not part of this section.
 
@@ -465,3 +477,197 @@ These are explicit follow-ups, not hidden gaps:
   proof; `demo:browser` and the installed smoke remain separate.
 - **Issues #6/#7 are out of scope.** Packet retention and wider protocol
   coverage stay with their assigned owner.
+
+## 13. Coverage and maturity plan (2026-12-11)
+
+> Status: **measured**, 2026-12-12. P1 (rare categories), the reflected
+> path-traversal check and the non-query pass-through are implemented. The full
+> 2,740-case benchmark is **85.65% TPR, 0 FPR** on commit `b9f4922`, run as
+> category groups because one Electron process did not survive the whole run.
+> Hash/crypto are source-assisted, so the score is explicitly hybrid. Every
+> number comes from the current tree, the full report or the benchmark's
+> `expectedresults-1.2.csv`.
+
+### 13.1 Goal
+
+The scanner must stop being strong only on the categories it already claims.
+It must cover the four OWASP Benchmark categories that are currently counted as
+false negatives, close the measured gaps in the existing families without
+adding false positives, and bring every other feature area to a measured
+readiness of at least 85/100 on a published rubric.
+
+Definition of done for this plan:
+
+- All eleven OWASP Benchmark categories have at least one check that can
+  produce a reproducible finding: command injection, insecure cookie, LDAP,
+  path traversal, secure cookie, SQL injection, trust boundary, weak
+  cryptography, weak hash, weak randomness and XSS.
+- The four new categories are confirmed on positive fixtures and stay silent on
+  their safe cases. The benchmark adapter maps them instead of returning
+  `covered: false`.
+- False positives stay at **0** on the benchmark's 1,325 safe cases. A check
+  that raises the score by flagging safe cases is a regression, not progress.
+- Each feature area reaches **85/100** on the rubric in 13.4, with the evidence
+  recorded in this document. The working target is 90; no area is declared
+  ready from a build alone.
+- Documentation, the generated module index, diagrams and the benchmark report
+  are updated in the same change as the behavior.
+
+### 13.2 The four missing benchmark categories
+
+| Category | CWE | Vulnerable cases | Safe cases | Black-box signal | Layer |
+|---|---|---|---|---|---|
+| Weak hash | CWE-328/916 | 129 | 107 | Source-assisted: MD5/SHA-1 in a hash API, with `hashAlg1` property resolution; the benchmark writes the digest to a file that is not served over HTTP | source-assisted (hybrid) |
+| Weak cryptography | CWE-327 | 130 | 116 | Source-assisted: DES/ECB/RC4 and other weak cipher transforms, with `cryptoAlg1` property resolution; TLS/cipher checks remain active | source-assisted (hybrid) |
+| Weak randomness | CWE-330/338 | 218 | 275 | Response diagnostic/canary for a non-cryptographic RNG in a security context; replay the remember-me cookie once so the second page is observed | active |
+| Trust boundary | CWE-501 | 83 | 43 | Session-stored input replay with a unique canary, value and parameter-name probes, and a one-character-trim tolerance | active |
+
+Those four categories are **560 vulnerable cases**, the exact gap recorded in
+`benchmarks/README.md`. The safe-case counts are the reason each check needs a
+negative fixture and a control request: weak randomness alone has 275 safe
+cases, more than its 218 vulnerable ones.
+
+Implementation rules:
+
+- **Hash/crypto are source-assisted, not response canaries.** The benchmark
+  writes the digest/ciphertext to `testfiles/passwordFile.txt`, which is not
+  served, so the vulnerable and safe responses are identical over HTTP. The
+  adapter sends the case source to `POST /api/source-scan`; the backend reads
+  only the supplied text and resolves `hashAlg1`/`cryptoAlg1`. A pure DAST run
+  cannot see this category; the report labels the mode `hybrid-source`.
+- **Crypto** does not claim that any ciphertext is breakable. It reports weak
+  algorithm/transform evidence (DES, ECB, RC4) and keeps the existing TLS
+  checks separate. A TLS finding keeps the existing TLS evidence path.
+- **Weak randomness** needs a security context: an explicit RNG diagnostic or
+  a weak RNG name within a short window of a token/session/cookie marker. A
+  page that merely ships `Math.random()` in an animation is not a finding.
+- **Trust boundary** is about trusting client-controlled identity or routing
+  data, not about every header. A header that the target ignores is not a
+  finding; the check probes both the value and the name of the selected input,
+  and tolerates a server-side trim of the last character.
+- No check may read a benchmark filename, case ID or expected CWE. The path
+  check is generic (baseline + control + a decoded traversal in a file
+  response); the adapter maps categories to check names. Source-assisted rules
+  operate on the source text, not on case names.
+
+### 13.3 Existing-family gaps
+
+| Family | Current TP / vulnerable | Gap | Plan |
+|---|---|---|---|
+| SQL injection | 218 / 272 | 54 | Error, boolean and time variants across query/form/JSON/XML/header/cookie; stored-procedure and parameter-name cases remain taint-only and are not claimed as DAST |
+| XSS | 225 / 246 | 21 | Context coverage, DOM/JS sinks, JSONP and attribute/script contexts; parameter-name and truncated-tag reflection are covered; filtered/re-encoded payloads remain |
+| Command injection | 64 / 126 | 62 | Separator and encoding variants for Unix and Windows; env-array-only sinks are not observable black-box and are documented, not padded |
+| Path traversal | 77 / 133 | 56 | The reflected-path check covers write/existence responses that echo a decoded traversal; sinks that echo nothing and paths that do not resolve remain a black-box limit |
+| LDAP injection | 24 / 27 | 3 | Filter variants, encodings and error/boolean confirmation; remaining cases are parameter enumeration |
+| XPath injection | 9 / 15 | 6 | Boolean and error variants with a control; remaining cases are header/cookie/enumeration inputs |
+| Secure cookie | 35 / 36 | 1 | Flag combinations, `__Host-`/`__Secure-` prefixes and SameSite edge cases |
+
+Order: SQLi, XSS and command injection first because they are the largest real
+gaps; LDAP/XPath/cookie next because they are small and already have a working
+signal. Path traversal is measured with the reflected-path check and the
+remaining write-only/absent-path cases are documented, not padded.
+
+Measured on 2026-12-12 on commit `b9f4922`, all 2,740 cases, as category
+groups with a fresh process per group and merged by case name: **TP 1,212, FN
+203, FP 0, TN 1,325, TPR 85.65%**. Per category: hash 129/129, crypto 130/130,
+weak randomness 218/218, trust boundary 83/83, secure cookie 35/36, XSS 225/246,
+LDAP 24/27, SQLi 218/272, XPath 9/15, path 77/133, command injection 64/126.
+The score is hybrid: hash/crypto are source-assisted. The first single-process
+attempt stopped after 1,289 cases; those transport-error cases were excluded,
+not counted as detections or misses. The detailed report is
+`benchmarks/results/owasp-benchmark-chunked.json` (git-ignored) and the
+method/limits are in [benchmarks/README.md](../benchmarks/README.md).
+
+### 13.4 Feature maturity scorecard
+
+Every feature area is scored 0–100 on the same rubric. A score needs evidence;
+an unmeasured area starts at "not scored", not at 85.
+
+| Criterion | Weight | What earns the points |
+|---|---|---|
+| Functional depth | 30 | The feature completes its job end to end, including the boring paths; no stub, no UI that writes to a dead endpoint |
+| Tests | 20 | Unit/integration tests for the changed logic, plus E2E or live coverage where the feature is a user flow |
+| Failure and recovery | 15 | Timeouts, retries, rollback, resume, bounded queues and a clear error state |
+| Documentation | 10 | `FEATURES.md`, `ARCHITECTURE.md`, `MODULES.md` and the benchmark report agree with the code |
+| UX and accessibility | 10 | Keyboard path, accessible name, empty/loading/error state, axe clean at serious/critical |
+| Security and scope | 10 | Auth, token gate, scope/RoE, redaction and no new outbound bypass |
+| Performance and bounds | 5 | Paging, caps, no unbounded memory or database growth |
+
+Areas: capture/history, proxy/protocol, MITM and network, interceptor and
+Match & Replace, scanner, discovery/crawler, manual tools, advanced tools,
+automation/reporting, desktop/token/update, CLI/API/storage, docs/UX/a11y.
+The network packet retention and wider protocol coverage items (#6/#7) remain
+owned elsewhere; only the shipped MITM/capture path is scored here.
+
+Known weak areas to close in this pass:
+
+- **Scanner:** the four categories above and the measured family gaps; FPR 0.
+- **Tests:** E2E flows for the critical paths, a CI job with a live local target
+  and a `.live_test` subset; tests for `api_inspector`, `organizer` and
+  `proxy_config`, which are currently under-covered.
+- **Accessibility:** axe in CI at serious/critical, and accessible names for
+  icon-only controls; the UX audit already lists the open items.
+- **Sidebar:** split the 37 entries without hiding features, losing the filter
+  or breaking keyboard navigation; the audit's finding #8 is still open.
+- **Docs/diagrams:** keep the generated index fresh; state what the diagrams do
+  not enumerate; refresh the demo after the soak.
+
+### 13.5 Phases, order and verification
+
+| Phase | Work | Size | Verification |
+|---|---|---|---|
+| P0 | Baseline scorecard: score every area with evidence, no code changes | S | Published table with file/test references; no invented score |
+| P1 | Rare categories: hash, weak randomness, trust boundary, weak crypto, in that order (hash and random are the most black-box friendly; crypto is last because it is the easiest to overclaim) | L | Positive + negative fixture per category; focused pytest; benchmark adapter maps all four; FPR 0 on their safe cases |
+| P2 | Existing-family gaps in the order in 13.3 | L | Focused pytest; benchmark delta per family; no FPR increase |
+| P3 | E2E critical flows, CI live subset, axe and accessible names | M | `node e2e/run.mjs`; live CI job green; axe serious/critical zero; keyboard walkthrough |
+| P4 | Sidebar split with no route loss | S/M | Route count unchanged; filter, shortcut and keyboard tests; screenshots reviewed |
+| P5 | Docs/diagram sync and generated index | S | `generate_module_index.py` + `git diff --exit-code docs/MODULES.md`; counts match runtime |
+| P6 | Demo quick/full and screenshots, after the soak | S | `npm run demo:quick` / `demo:tour`; dates and `docs/DEMO.md` updated |
+| P7 | Full benchmark on the release commit and checklist update | M | 2,740 cases, published commit/target/command, confusion matrix and limits |
+
+P0 blocks P1 and P2. P1 and P2 touch the same scanner tree, so they run in
+order rather than as parallel edits. P3 and P4 can run in parallel with the
+scanner work. P5 runs with every phase. P6 waits for the 72-hour soak. P7 is
+the last gate and is repeated on the final release commit.
+
+Current state: P1 is implemented and tested (141 active checks; source-assisted
+hash/crypto, active weak-random/trust-boundary, reflected path). P2 is partial
+(XSS parameter names and truncated-tag reflection, non-query input pass-through,
+path reflection, XPath header/cookie); SQLi stored-procedure/enumeration cases
+and CMDi env-array cases are documented limits. P3 (E2E/axe/sidebar) and P6
+(demo) are not started. P7 is measured at 85.65% and remains a gate to repeat on
+the final release commit.
+
+### 13.6 Acceptance and reporting rules
+
+- A category is covered only when a real HTTP request produces a finding with
+  `location`, `param`, `payload`, `confidence` and an evidence request id, and
+  the same request on the negative fixture produces none.
+- The benchmark report states commit, target, command, date, TP/FN/FP/TN and
+  per-category detection. "Unsupported" disappears only when the adapter maps
+  the category and the check actually detects it.
+- The measured full benchmark is 85.65% TPR and 0 FPR on 2,740 cases, at the
+  lower edge of the target range. It is labelled hybrid because hash/crypto are
+  source-assisted; do not present it as pure DAST or as 90%.
+- Do not add checks without a fixture, a control and a bounded request budget.
+- Do not tune to benchmark names or expected CWEs. If a generic signal cannot
+  separate the safe cases, the category stays a documented gap.
+
+### 13.7 Decisions taken
+
+1. **85–90% applies to both** the feature scorecard and the benchmark TPR, with
+   FPR 0. A percentage below the range is reported as a gap, not rounded up.
+2. **The benchmark target is numeric TPR**, not coverage-only. Categories whose
+   behavior is not observable over HTTP are labelled `hybrid-source`; the
+   report must state that the score is not pure DAST.
+3. **Atomic commits on PR #14**, branch `feat/production-readiness`, target
+   `dev-web`; no merge and no changes to `dev-network` in this pass.
+4. **Sidebar split: Primary + Advanced**, preserving every route, the filter,
+   shortcuts and keyboard navigation.
+5. **axe gate: serious and critical fail**; lower-impact findings are reported
+   but do not block.
+6. **No attribution footer** on commits, per the project convention used in
+   this branch.
+
+These decisions are no longer blocking; the remaining work is implementation
+and evidence.

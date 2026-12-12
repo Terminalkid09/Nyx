@@ -64,6 +64,12 @@ def cap_payloads(payloads):
 
 
 class BaseCheck(ABC):
+    # Checks that can mutate a non-query input (form, JSON, header, cookie,
+    # path) opt in here. The scanner otherwise passes only query parameters,
+    # because a legacy query-only check must not turn a form field into a
+    # meaningless ?field= probe.
+    supported_locations: frozenset[str] = frozenset({"query"})
+
     @property
     @abstractmethod
     def name(self) -> str:

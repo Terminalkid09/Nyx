@@ -83,6 +83,8 @@ async def update_config(config_id: uuid.UUID, body: ClickbanditUpdate, db: Async
     cfg = result.scalar_one_or_none()
     if not cfg:
         raise HTTPException(404, detail="Config not found")
+    if body.target_url is not None and not service.validate_url(body.target_url):
+        raise HTTPException(400, detail="Invalid target URL. Must be http or https.")
     for key, value in body.model_dump(exclude_none=True).items():
         setattr(cfg, key, value)
     await db.commit()
@@ -106,6 +108,8 @@ async def generate_from_config(config_id: uuid.UUID, db: AsyncSession = Depends(
     cfg = result.scalar_one_or_none()
     if not cfg:
         raise HTTPException(404, detail="Config not found")
+    if not service.validate_url(cfg.target_url):
+        raise HTTPException(400, detail="Invalid target URL. Must be http or https.")
     html = service.generate_poc(cfg.target_url, cfg.layers, cfg.config)
     return {"html": html, "url": cfg.target_url}
 

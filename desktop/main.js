@@ -63,6 +63,8 @@ async function choosePorts() {
 
 const PID_FILE = path.join(os.tmpdir(), 'nyx-backend.pid');
 const COLLAB_PID_FILE = path.join(os.tmpdir(), 'nyx-collaborator.pid');
+const CAPTURE_HELPER_BIN = '/opt/nyx/backend/nyx-backend';
+const CAPTURE_DECLINED_FILE = path.join(app.getPath('userData'), 'capture-helper-declined.json');
 const WINDOW_STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
 
 autoUpdater.autoDownload = false;
@@ -113,11 +115,103 @@ function getFrontendDir() {
   return path.join(__dirname, '..', 'frontend', 'dist');
 }
 
+function fileSha256(file) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function captureHelperSupported() {
+  // The .deb already ships a root-owned backend with capabilities; only the
+  // read-only AppImage needs a one-time install outside the squashfs.
+  return process.platform === 'linux' && app.isPackaged && !!process.env.APPIMAGE;
+}
+
+function captureHelperStatus() {
+  const source = path.join(process.resourcesPath, 'backend', 'nyx-backend');
+  const sourceHash = fileSha256(source);
+  const installedHash = fileSha256(CAPTURE_HELPER_BIN);
+  let declinedVersion = null;
+  try {
+    declinedVersion = JSON.parse(fs.readFileSync(CAPTURE_DECLINED_FILE, 'utf8')).version || null;
+  } catch {}
+  return {
+    supported: captureHelperSupported(),
+    state: !captureHelperSupported() ? 'not-needed'
+      : !installedHash ? 'missing'
+      : sourceHash && installedHash === sourceHash ? 'ready' : 'stale',
+    installedPath: CAPTURE_HELPER_BIN,
+    declinedVersion,
+    version: app.getVersion(),
+  };
+}
+
+function rememberCaptureDecline() {
+  try {
+    fs.mkdirSync(path.dirname(CAPTURE_DECLINED_FILE), { recursive: true });
+    fs.writeFileSync(CAPTURE_DECLINED_FILE, JSON.stringify({ version: app.getVersion() }));
+  } catch {}
+}
+
+function installCaptureHelper() {
+  const source = path.join(process.resourcesPath, 'backend', 'nyx-backend');
+  const helper = path.join(process.resourcesPath, 'linux-capture-helper.sh');
+  if (!fs.existsSync(source) || !fs.existsSync(helper)) {
+    return { ok: false, error: 'The packaged capture helper is missing from this build.' };
+  }
+  const result = require('child_process').spawnSync('pkexec', ['/bin/bash', helper], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 120_000,
+  });
+  if (result.error) return { ok: false, error: result.error.message };
+  if (result.status !== 0) {
+    return { ok: false, error: (result.stderr || '').toString().trim() || `pkexec exited with ${result.status}` };
+  }
+  return { ok: true, status: captureHelperStatus() };
+}
+
+async function ensureLinuxCaptureHelper(interactive = false) {
+  if (!captureHelperSupported()) return captureHelperStatus();
+  const status = captureHelperStatus();
+  if (status.state === 'ready') return status;
+
+  const declined = status.declinedVersion === status.version;
+  if (!interactive && declined) return status;
+
+  const isStale = status.state === 'stale';
+  const answer = await dialog.showMessageBox({
+    type: 'question',
+    buttons: ['Install capture helper', 'Not now'],
+    defaultId: 0,
+    cancelId: 1,
+    title: 'Linux capture',
+    message: isStale ? 'Update the Linux capture helper?' : 'Enable transparent capture in the AppImage?',
+    detail: 'Nyx can capture regular HTTP/S traffic without elevation. Transparent MITM, LAN capture and raw sockets need CAP_NET_RAW and CAP_NET_ADMIN.\n\nInstall a root-owned copy of the backend in /opt/nyx once. The app itself keeps running as your user.',
+  });
+  if (answer.response !== 0) {
+    rememberCaptureDecline();
+    return captureHelperStatus();
+  }
+
+  const installed = installCaptureHelper();
+  if (!installed.ok) {
+    dialog.showErrorBox('Linux capture helper', installed.error || 'The helper could not be installed.');
+    return captureHelperStatus();
+  }
+  return installed.status;
+}
+
 function getBackendExec() {
   const dir = getBackendDir();
   if (app.isPackaged) {
     const ext = process.platform === 'win32' ? '.exe' : '';
-    return path.join(dir, 'nyx-backend' + ext);
+    const bundled = path.join(dir, 'nyx-backend' + ext);
+    if (captureHelperSupported() && captureHelperStatus().state === 'ready') {
+      return CAPTURE_HELPER_BIN;
+    }
+    return bundled;
   }
   return 'python';
 }
@@ -195,6 +289,10 @@ function startBackend() {
     // picks another port.
     COLLABORATOR_URL: `http://127.0.0.1:${apiPort}`,
     BROWSER_PROXY_TOKEN: browserProxyToken,
+    // Keep a Python traceback in nyx-backend.log when a native extension
+    // crashes the backend; the release soak and benchmark found one such
+    // process death, and without this flag the log simply stops.
+    PYTHONFAULTHANDLER: '1',
   };
   if (app.isPackaged && fs.existsSync(frontendDist)) {
     env.NYX_FRONTEND_DIST = frontendDist;
@@ -867,6 +965,7 @@ app.whenReady().then(async () => {
   await choosePorts();
   console.log(`[nyx] startup: ports api=${apiPort} proxy=${proxyPort}`);
   showLoading();
+  await ensureLinuxCaptureHelper(false);
   startBackend();
 
   try {
@@ -911,6 +1010,8 @@ app.whenReady().then(async () => {
 
 ipcMain.on('launch-browser', launchBrowser);
 ipcMain.on('download-ca', downloadCA);
+ipcMain.handle('linux-capture-status', () => captureHelperStatus());
+ipcMain.handle('install-linux-capture', async () => ensureLinuxCaptureHelper(true));
 ipcMain.handle('set-proxy-capture', (_event, active) => toggleProxyCapture(active));
 ipcMain.handle('ensure-proxy-capture', (_event, force = true) => ensureProxyCapture(force !== false));
 

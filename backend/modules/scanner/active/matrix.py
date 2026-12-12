@@ -35,6 +35,68 @@ _SQL_ERROR_PATTERNS = (
     r"Unclosed quotation mark after",
     r"quoted string not properly terminated",
     r"SQLSTATE\[",
+    r"SQLSyntaxErrorException",
+    r"SQLITE_ERROR",
+    r"Unexpected token",
+    r"user lacks privilege or object not found",
+    r"invalid SQL statement",
+    r"syntax error in SQL statement",
+    r"expecting \S+, found",
+)
+
+# Paired TRUE/FALSE conditions catch blind injection without a visible error.
+# A pair is evaluated only after the error probes miss, so a normal scalar page
+# change is not enough on its own.
+_BOOLEAN_PAIRS = {
+    "sqli": (
+        ("1 AND 1=1", "1 AND 1=2"),
+        ("1' AND '1'='1", "1' AND '1'='2"),
+        ("1) AND 1=1--", "1) AND 1=2--"),
+        ("1 AND 1=1--", "1 AND 1=2--"),
+    ),
+    # XPath has no comment syntax, so the pairs stay valid inside the
+    # application's own quotes. A vulnerable predicate returns the normal
+    # document for TRUE and the empty/error document for FALSE.
+    "xpath": (
+        ("' or '1'='1", "' or '1'='2"),
+        ("1 or 1=1", "1 or 1=2"),
+        ("' or count(/*)>0 or '", "' or count(/*)<0 or '"),
+    ),
+    # LDAP wildcard matching is the blind counterpart of filter injection: a
+    # broad match returns records, a non-existent identity returns none.
+    "ldap": (
+        ("*", "nyxnosuchidentity"),
+        ("admin*", "nyxnosuchidentity"),
+        ("*)(uid=*))(|(uid=*", "nyxnosuchidentity"),
+    ),
+}
+
+
+_LFI_MARKERS = (
+    "root:x:0:0",
+    "root:*:0:0",
+    "[fonts]",
+    "[extensions]",
+    "[boot loader]",
+    "[mci extensions]",
+    "[mci extensions]",
+    "for 16-bit app support",
+)
+
+_LDAP_ERROR_PATTERNS = (
+    r"LDAPException",
+    r"javax\.naming",
+    r"Invalid DN",
+    r"LDAP error",
+    r"Protocol error",
+)
+
+_XPATH_ERROR_PATTERNS = (
+    r"XPathException",
+    r"javax\.xml\.xpath",
+    r"Invalid XPath",
+    r"XPathExpressionException",
+    r"org\.apache\.xpath",
 )
 
 _HEADER_ONLY = {"header"}
@@ -57,8 +119,12 @@ def _families(token: str) -> list[Family]:
             ("xss",),
             (
                 f"<svg/onload=nyx{token}()>",
-                f"<nyx-{token}>",
+                f"\"><svg/onload=nyx{token}()>",
+                f"'><svg/onload=nyx{token}()>",
+                f"<img src=x onerror=nyx{token}()>",
+                f"</script><svg/onload=nyx{token}()>",
                 f"\"><img src=x onerror=nyx{token}()>",
+                f"<nyx-{token}>",
             ),
             "CWE-79",
             "high",
@@ -72,6 +138,8 @@ def _families(token: str) -> list[Family]:
                 "\"",
                 "1' OR '1'='1",
                 "1 AND 1=CAST((SELECT version()) AS int)--",
+                "\\",
+                "1' AND 1=1--",
             ),
             "CWE-89",
             "high",
@@ -91,14 +159,75 @@ def _families(token: str) -> list[Family]:
         ),
         Family(
             "lfi",
-            ("lfi", "traversal"),
+            ("lfi", "traversal", "path"),
             (
+                # The working directory of a deployed app can sit ten or more
+                # levels below the filesystem root (a packaged build, a deep
+                # project path, Tomcat's temporary directory). Shallow probes
+                # only escape into the project itself and never reach a system
+                # file, so the deepest forms come first and stay inside the
+                # fast profile's payload budget.
+                "../../../../../../../../../../windows/win.ini",
+                "../../../../../../../../../../etc/passwd",
+                "..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\windows\\win.ini",
+                "../../../../../../../etc/passwd",
                 "../../../../etc/passwd",
-                "....//....//....//etc/passwd",
+                "../../../../../etc/passwd",
+                "..\\..\\..\\..\\windows\\win.ini",
+                "..\\..\\..\\..\\..\\windows\\win.ini",
+                "....//....//....//....//....//....//....//....//etc/passwd",
+                "..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2f..%2fetc/passwd",
+                "C:\\Windows\\win.ini",
+                "/etc/passwd",
             ),
             "CWE-22",
             "high",
             "Local File Inclusion detected",
+        ),
+        Family(
+            "cmdi",
+            ("cmdi", "command"),
+            (
+                "& where cmd",
+                "; uname",
+                "; id",
+                "& ver",
+                "| where cmd",
+                "; echo $((937*3))",
+                "; expr 937 + 3",
+                "$(id)",
+                "&& id",
+                "|| id",
+                "`id`",
+                "; printf 28%s 11",
+            ),
+            "CWE-78",
+            "critical",
+            "Command injection detected",
+        ),
+        Family(
+            "ldap",
+            ("ldap",),
+            (
+                "*)(uid=*))(|(uid=*",
+                "*)(objectClass=*",
+                "admin*",
+            ),
+            "CWE-90",
+            "high",
+            "LDAP injection detected",
+        ),
+        Family(
+            "xpath",
+            ("xpath",),
+            (
+                "' or '1'='1",
+                "1 or 1=1",
+                "' or count(/*)>0 or '",
+            ),
+            "CWE-643",
+            "high",
+            "XPath injection detected",
         ),
         Family(
             "open_redirect",
@@ -150,6 +279,7 @@ class MatrixScanner:
         base_request: dict,
         checks_filter: list[str] | None = None,
         locations: set[str] | None = None,
+        target_params: list[str] | None = None,
     ) -> list[CheckResult]:
         token = uuid.uuid4().hex[:8]
         families = selected_families(checks_filter, token)
@@ -160,8 +290,26 @@ class MatrixScanner:
         refs = context.parameters(locations)
         # Headers are numerous and mostly transport metadata; the context
         # already removed Host/Content-Length/Connection. Cap the number of
-        # header probes so one request cannot explode into 30 tests.
-        filtered = [ref for ref in refs if ref.location != "header" or _interesting_header(ref.name)]
+        # header probes so one request cannot explode into 30 tests. Never
+        # discard an explicitly selected header: a benchmark or a manual scan
+        # may legitimately use a non-standard input header.
+        selected_names = set(target_params or [])
+        if selected_names:
+            # A caller that names the input under test (the OWASP adapter, a
+            # manual "scan this parameter" action) must not spend its budget on
+            # every other path segment or transport header first.
+            selected_refs = [
+                ref for ref in refs
+                if ref.name in selected_names or (ref.pointer or "") in selected_names
+            ]
+            if selected_refs:
+                refs = selected_refs
+        filtered = [
+            ref for ref in refs
+            if ref.location != "header"
+            or _interesting_header(ref.name)
+            or ref.name in selected_names
+        ]
         refs = (filtered or refs)[: self.max_targets]
         if not refs:
             return []
@@ -216,6 +364,16 @@ class MatrixScanner:
                     # One confirming payload is enough; a second independent
                     # signal upgrades the confidence instead of duplicating.
                     break
+            if not hits and family.name in _BOOLEAN_PAIRS:
+                # Error pages are often disabled. A paired TRUE/FALSE
+                # condition is the next generic signal: a vulnerable query
+                # returns the baseline page for TRUE and a different page for
+                # FALSE, while a safe reflection normalises to the same body.
+                boolean_hit = await self._boolean_paired(
+                    client, context, ref, baseline, control, token, family.name
+                )
+                if boolean_hit:
+                    hits.append(boolean_hit)
             if not hits:
                 continue
             payload, probe, verdict = hits[0]
@@ -257,6 +415,65 @@ class MatrixScanner:
                 )
             )
         return results
+
+    async def _boolean_paired(
+        self,
+        client: httpx.AsyncClient,
+        context: RequestContext,
+        ref: ParameterRef,
+        baseline: httpx.Response,
+        control: httpx.Response,
+        token: str,
+        family: str,
+    ) -> tuple[str, httpx.Response, str] | None:
+        """Return a paired TRUE/FALSE hit, or None when both sides match."""
+        baseline_norm = _normalise_pair(baseline.text or "", (ref.value,))
+        baseline_len = len(baseline_norm)
+        if baseline_len == 0:
+            return None
+        for true_payload, false_payload in _BOOLEAN_PAIRS.get(family, ()):
+            true_probe = await self._send(client, context.mutate(ref, true_payload))
+            false_probe = await self._send(client, context.mutate(ref, false_payload))
+            if true_probe is None or false_probe is None:
+                continue
+            if true_probe.status_code != false_probe.status_code:
+                continue
+            if true_probe.status_code >= 500:
+                continue
+            true_norm = _normalise_pair(
+                true_probe.text or "", (ref.value, true_payload, false_payload)
+            )
+            false_norm = _normalise_pair(
+                false_probe.text or "", (ref.value, true_payload, false_payload)
+            )
+            if true_norm == false_norm:
+                continue
+            # A login or lookup page can be short: a 50-byte difference is
+            # meaningful there even though it is noise on a 200 KB listing.
+            # Keep a floor and a percentage so both shapes work without
+            # treating tiny dynamic differences as injection.
+            threshold = max(40, int(min(len(true_norm), len(false_norm)) * 0.08))
+            if abs(len(true_norm) - len(false_norm)) <= threshold:
+                continue
+            # At least one branch must resemble the baseline after the
+            # injected values are removed; otherwise this is ordinary search
+            # result variation, not a TRUE/FALSE SQL predicate.
+            near = max(80, int(baseline_len * 0.05))
+            if min(
+                abs(len(true_norm) - baseline_len),
+                abs(len(false_norm) - baseline_len),
+            ) > near:
+                continue
+            return (
+                true_payload,
+                true_probe,
+                (
+                    f"paired TRUE/FALSE responses differ: "
+                    f"TRUE={len(true_norm)}B, FALSE={len(false_norm)}B, "
+                    f"baseline={baseline_len}B"
+                ),
+            )
+        return None
 
     async def _send(self, client: httpx.AsyncClient, request: dict) -> httpx.Response | None:
         url = str(request.get("url") or "")
@@ -307,15 +524,18 @@ def _evaluate(
     content_type = (probe.headers.get("content-type") or "").lower()
 
     if family == "xss":
-        if payload not in body:
+        reflected = payload if payload in body else _xss_raw_tag(body, token)
+        if not reflected:
             return None
-        if payload in baseline_body or payload in control_body:
+        if reflected in baseline_body or reflected in control_body:
             return None
         if "html" not in content_type:
             return None
-        if html.escape(payload) == payload:
+        if html.escape(reflected) == reflected:
             return None
-        return "payload reflected unencoded in an HTML response"
+        if reflected == payload:
+            return "payload reflected unencoded in an HTML response"
+        return "payload tag reflected unencoded after truncation/reformatting"
 
     if family == "sqli":
         signature = next((pattern for pattern in _SQL_ERROR_PATTERNS if re.search(pattern, body, re.I)), None)
@@ -331,10 +551,40 @@ def _evaluate(
         return "template expression evaluated to a value absent from baseline/control"
 
     if family == "lfi":
-        signature = "root:x:0:0"
-        if signature not in body or signature in baseline_body or signature in control_body:
+        lowered = body.casefold()
+        signature = next(
+            (item for item in _LFI_MARKERS if item in lowered),
+            None,
+        )
+        if (
+            not signature
+            or signature in baseline_body.casefold()
+            or signature in control_body.casefold()
+        ):
             return None
-        return "file contents returned only for the traversal probe"
+        return f"file contents returned only for the traversal probe ({signature})"
+
+    if family == "cmdi":
+        marker = _cmdi_marker(payload)
+        if not marker or marker not in body or marker in baseline_body or marker in control_body:
+            return None
+        return f"command output marker '{marker}' returned only for the probe"
+
+    if family == "ldap":
+        signature = next((pattern for pattern in _LDAP_ERROR_PATTERNS if re.search(pattern, body, re.I)), None)
+        if not signature:
+            return None
+        if re.search(signature, baseline_body, re.I) or re.search(signature, control_body, re.I):
+            return None
+        return f"LDAP error signature matched ({signature})"
+
+    if family == "xpath":
+        signature = next((pattern for pattern in _XPATH_ERROR_PATTERNS if re.search(pattern, body, re.I)), None)
+        if not signature:
+            return None
+        if re.search(signature, baseline_body, re.I) or re.search(signature, control_body, re.I):
+            return None
+        return f"XPath error signature matched ({signature})"
 
     if family == "open_redirect":
         location = probe.headers.get("location") or ""
@@ -346,6 +596,23 @@ def _evaluate(
     return None
 
 
+def _xss_raw_tag(body: str, token: str) -> str | None:
+    """Return a reflected executable tag even when the full payload changed.
+
+    The Benchmark has handlers that replace the last character or pass the value
+    through ``String.format``; an exact-payload match misses those reflections.
+    The unique token still has to sit inside a raw ``<svg``/``<img``/``<script``
+    tag, so ordinary escaped text does not become a finding.
+    """
+    marker = f"nyx{token}"
+    match = re.search(
+        rf"<(?:svg|img|script)\b[^>]*{re.escape(marker)}[^>]*>?",
+        body,
+        re.IGNORECASE,
+    )
+    return match.group(0) if match else None
+
+
 def _has_independent_signal(family: str, probe: httpx.Response, token: str) -> bool:
     """A confirmed finding needs more than one family-specific anomaly.
 
@@ -353,7 +620,7 @@ def _has_independent_signal(family: str, probe: httpx.Response, token: str) -> b
     An evaluated template or a real redirect is a direct effect and counts as
     confirmed.
     """
-    if family in ("ssti", "lfi", "open_redirect"):
+    if family in ("ssti", "lfi", "open_redirect", "cmdi", "ldap", "xpath"):
         return True
     if family == "sqli":
         return bool(re.search(r"(SQLSTATE\[|ORA-\d{5}|syntax)", probe.text or "", re.I))
@@ -367,4 +634,32 @@ def _remediation(family: str) -> str:
         "ssti": "Do not build templates from user input; use a sandboxed engine.",
         "lfi": "Canonicalise paths against an allow-list and never concatenate user input.",
         "open_redirect": "Allow-list redirect destinations and reject absolute/protocol-relative URLs.",
+        "cmdi": "Never build shell commands from input. Use an argument array and an allowlist.",
+        "ldap": "Escape LDAP filter metacharacters and use a fixed filter template.",
+        "xpath": "Use parameterised XPath queries and do not concatenate input.",
     }.get(family, "Validate and encode the affected input on the server.")
+
+
+def _cmdi_marker(payload: str) -> str | None:
+    if "uname" in payload:
+        return "Linux"
+    if "where cmd" in payload:
+        return "cmd.exe"
+    if "& ver" in payload:
+        return "Microsoft Windows"
+    if payload.strip().startswith("& whoami"):
+        return "nt authority"
+    if "id" in payload and ("|" in payload or ";" in payload or "&&" in payload or "$(" in payload or "`" in payload):
+        return "uid="
+    if "expr 937 + 3" in payload:
+        return "940"
+    if "937" in payload or "printf" in payload:
+        return "2811"
+    return None
+
+
+def _normalise_pair(text: str, values: tuple[str, ...]) -> str:
+    """Remove reflected probe values so only structural output remains."""
+    for value in sorted((value for value in values if value), key=len, reverse=True):
+        text = text.replace(value, "[input]")
+    return re.sub(r"\s+", " ", text).strip()

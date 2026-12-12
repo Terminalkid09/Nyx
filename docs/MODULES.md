@@ -32,6 +32,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/clickbandit/service.py` | no module docstring; see source |
 | `backend/modules/compliance/reporter.py` | Compliance report generator — OWASP Top 10, PCI-DSS, GDPR, NIS2, ISO 27001. |
 | `backend/modules/content_discovery/service.py` | no module docstring; see source |
+| `backend/modules/crawler/checkpoints.py` | Small durable checkpoints for long crawls. |
 | `backend/modules/crawler/service.py` | no module docstring; see source |
 | `backend/modules/decoder/service.py` | no module docstring; see source |
 | `backend/modules/dhcp_spoof.py` | no module docstring; see source |
@@ -59,6 +60,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_api_key_url.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_aws_keys.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_cert_transparency.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_cmdi.py` | Command-injection probes for query, form, cookie and header inputs. |
 | `backend/modules/scanner/active/checks/active_cors_credentials.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_cors_null_test.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_cors_wildcard_test.py` | no module docstring; see source |
@@ -91,7 +93,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_jwt_alg_confusion.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_kibana_check.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_laravel_debug.py` | no module docstring; see source |
-| `backend/modules/scanner/active/checks/active_ldap_form_fields.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_ldap_form_fields.py` | LDAP injection detection for query parameters. |
 | `backend/modules/scanner/active/checks/active_log4shell.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_nextjs_source.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_oast.py` | Out-of-band (OAST) detection via the embedded Collaborator. |
@@ -100,6 +102,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_oauth_scope.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_ocsp_stapling.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_open_bucket_check.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_path_traversal.py` | Path traversal confirmed by the application's own file response. |
 | `backend/modules/scanner/active/checks/active_pfs_missing.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_prometheus_check.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_prototype_pollution_json.py` | no module docstring; see source |
@@ -112,9 +115,10 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_rails_secret.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_rate_limit_bypass.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_response_splitting.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_secure_cookie.py` | Cookie transport checks missing from the original active scan. |
 | `backend/modules/scanner/active/checks/active_spel_injection_advanced.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_spring_actuator.py` | no module docstring; see source |
-| `backend/modules/scanner/active/checks/active_sqli_blind.py` | Boolean-blind SQL injection detection via differential analysis. |
+| `backend/modules/scanner/active/checks/active_sqli_blind.py` | Boolean-blind SQL injection detection via calibrated differential analysis. |
 | `backend/modules/scanner/active/checks/active_sqlmap_api.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_sslv3.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_ssti_blind.py` | no module docstring; see source |
@@ -127,16 +131,18 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_tls_v11.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_tomcat_manager.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_traversal_encoded.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_trust_boundary.py` | Trust-boundary detection for session storage. |
 | `backend/modules/scanner/active/checks/active_verb_tampering.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_version_enum.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_weak_ciphers.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_weak_random.py` | Weak-randomness detection from observable HTTP responses. |
 | `backend/modules/scanner/active/checks/active_websocket_origin.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_wordpress_enum.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_xcontent_type_options.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_xframe_options.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_xpath_cookies.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_xpath_headers.py` | no module docstring; see source |
-| `backend/modules/scanner/active/checks/active_xpath_injection_ext.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_xpath_injection_ext.py` | XPath injection detection for query parameters. |
 | `backend/modules/scanner/active/checks/active_xss_context.py` | Context-aware reflected XSS detection. |
 | `backend/modules/scanner/active/checks/active_xss_dom_based.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/auth_checks.py` | no module docstring; see source |
@@ -152,7 +158,6 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/el_injection.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/host_header_injection.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/hpp.py` | no module docstring; see source |
-| `backend/modules/scanner/active/checks/http_param_pollution.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/idor.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/java_deserialization.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/jwt_none_active.py` | no module docstring; see source |
@@ -161,11 +166,9 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/memcached_injection.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/method_override.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/mqtt_injection.py` | no module docstring; see source |
-| `backend/modules/scanner/active/checks/nosql_injection_active.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/nosqli.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/oauth_misconfig.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/open_redirect.py` | no module docstring; see source |
-| `backend/modules/scanner/active/checks/parameter_pollution.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/path_traversal_variants.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/prototype_pollution.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/race_condition.py` | no module docstring; see source |
@@ -190,11 +193,15 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/xst.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xxe.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xxe_injection.py` | no module docstring; see source |
+| `backend/modules/scanner/active/inject.py` | Replace one parameter wherever the captured request carries it. |
+| `backend/modules/scanner/active/matrix.py` | Shared parameter matrix for active checks. |
 | `backend/modules/scanner/active/registry.py` | Single registry for the active checks. |
 | `backend/modules/scanner/active/scanner.py` | no module docstring; see source |
 | `backend/modules/scanner/auth_keeper.py` | Auto-Auth Keeper |
 | `backend/modules/scanner/base_check.py` | no module docstring; see source |
+| `backend/modules/scanner/context.py` | One normalized view of a request, shared by passive and active checks. |
 | `backend/modules/scanner/cvss_mapper.py` | no module docstring; see source |
+| `backend/modules/scanner/finding_metadata.py` | Derive first-class finding context from a check result and its response. |
 | `backend/modules/scanner/fingerprint.py` | no module docstring; see source |
 | `backend/modules/scanner/passive/checks/alapca.py` | no module docstring; see source |
 | `backend/modules/scanner/passive/checks/auth_account_lockout.py` | no module docstring; see source |
@@ -408,11 +415,14 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/passive/checks/xxe_xinclude.py` | no module docstring; see source |
 | `backend/modules/scanner/passive/checks/xxe_xlsx_upload.py` | no module docstring; see source |
 | `backend/modules/scanner/passive/scanner.py` | no module docstring; see source |
+| `backend/modules/scanner/queue.py` | Sequential active-scan queue backed by ``scan_jobs``. |
 | `backend/modules/scanner/scan_depth.py` | Scanner depth profiles. |
+| `backend/modules/scanner/source_scan.py` | Bounded, text-only source review for issues a black-box scan cannot see. |
 | `backend/modules/sequencer/service.py` | no module docstring; see source |
 | `backend/modules/session_handling/engine.py` | no module docstring; see source |
 | `backend/modules/vendor_lookup.py` | MAC OUI → vendor lookup with in-memory cache. |
 | `backend/modules/wifi_ap.py` | WiFi Access Point / hotspot mode — the ultimate MITM bypass. |
+| `backend/modules/wordlists/catalog.py` | Shared wordlist catalog. |
 
 ## Backend core
 
@@ -424,6 +434,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/config.py` | no module docstring; see source |
 | `backend/core/events/bus.py` | no module docstring; see source |
 | `backend/core/events/schemas.py` | no module docstring; see source |
+| `backend/core/http/executor.py` | One HTTP execution contract for Repeater, Intruder, Scanner and browser. |
 | `backend/core/metrics.py` | Zero-dependency Prometheus-compatible metrics collector. |
 | `backend/core/netports.py` | Pick a listening port without crashing when the preferred one is taken. |
 | `backend/core/network/capture.py` | Packet capture cross-platform interface. |
@@ -436,6 +447,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/network/protocols/scapy_adapters.py` | Scapy adapter decoders. |
 | `backend/core/network/reassemble.py` | TCP/UDP stream reconstruction - pure Python. |
 | `backend/core/network/stats.py` | Live network statistics for UI. |
+| `backend/core/proc.py` | Run helper processes without opening a console window on Windows. |
 | `backend/core/proxy/addons/activity.py` | Live per-target activity monitor — visibility WITHOUT decryption. |
 | `backend/core/proxy/addons/logger.py` | no module docstring; see source |
 | `backend/core/proxy/addons/stealth.py` | Stealth addon for mitmproxy. |
@@ -459,6 +471,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/storage/traffic.py` | Persist proxy events as durable request history. |
 | `backend/core/utils/text.py` | Shared body-decoding and content-type classification helpers. |
 | `backend/core/version.py` | Single source of truth for the Nyx release version. |
+| `backend/core/workbench/records.py` | Persist one executed request/response as a workbench traffic record. |
 
 ## FastAPI routes
 
@@ -500,7 +513,6 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/api/routes/recommendations.py` | no module docstring; see source |
 | `backend/api/routes/repeater.py` | no module docstring; see source |
 | `backend/api/routes/reporter.py` | no module docstring; see source |
-| `backend/api/routes/requests.py` | no module docstring; see source |
 | `backend/api/routes/roe.py` | Rules-of-Engagement profiles (F-01). |
 | `backend/api/routes/scan_jobs.py` | no module docstring; see source |
 | `backend/api/routes/scan_policies.py` | no module docstring; see source |
@@ -508,18 +520,23 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/api/routes/search.py` | no module docstring; see source |
 | `backend/api/routes/sequencer.py` | no module docstring; see source |
 | `backend/api/routes/session_handling.py` | no module docstring; see source |
+| `backend/api/routes/session_tokens.py` | Per-window API tokens. |
 | `backend/api/routes/sessions.py` | no module docstring; see source |
 | `backend/api/routes/settings.py` | no module docstring; see source |
 | `backend/api/routes/smart_triage.py` | no module docstring; see source |
+| `backend/api/routes/source_scan.py` | Source-assisted review API. |
 | `backend/api/routes/stealth.py` | Runtime control for the scan stealth profile. |
 | `backend/api/routes/system.py` | System routes: health, metrics, CA portal, captive portal, WebSocket. |
 | `backend/api/routes/target_scope.py` | no module docstring; see source |
 | `backend/api/routes/verifier.py` | F-04: differential PoC verification endpoint. |
 | `backend/api/routes/websocket_intercept.py` | no module docstring; see source |
+| `backend/api/routes/wordlists.py` | Shared wordlist catalog API for Fuzzer, Discovery and Scanner. |
+| `backend/api/routes/workbench.py` | Unified workbench API: history, capabilities, replay and HAR/site-map export. |
 | `backend/api/schemas/_time.py` | Shared datetime serialization for API schemas. |
 | `backend/api/schemas/findings.py` | no module docstring; see source |
 | `backend/api/schemas/requests.py` | no module docstring; see source |
 | `backend/api/schemas/sessions.py` | no module docstring; see source |
+| `backend/api/schemas/workbench.py` | no module docstring; see source |
 | `backend/api/websocket/manager.py` | no module docstring; see source |
 
 ## Frontend source
@@ -529,12 +546,14 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/App.tsx` | source file; see architecture/API contract |
 | `frontend/src/api/client.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/abTest.ts` | source file; see architecture/API contract |
+| `frontend/src/api/endpoints/activeScanner.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/attackPath.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/auth.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/authScan.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/autoExploit.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/automation.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/automations.ts` | source file; see architecture/API contract |
+| `frontend/src/api/endpoints/collaborator.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/comparer.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/compliance.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/crawler.ts` | source file; see architecture/API contract |
@@ -556,6 +575,8 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/api/endpoints/triage.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/verifier.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/websocketMessages.ts` | source file; see architecture/API contract |
+| `frontend/src/api/endpoints/wordlists.ts` | source file; see architecture/API contract |
+| `frontend/src/api/endpoints/workbench.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/wsMessages.ts` | source file; see architecture/API contract |
 | `frontend/src/api/websocket.ts` | source file; see architecture/API contract |
 | `frontend/src/components/AbTest/AbTest.tsx` | source file; see architecture/API contract |
@@ -578,13 +599,17 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/Fuzzer/FuzzResults.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Fuzzer/Fuzzer.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/GlobalSearch/GlobalSearch.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/HandoffMenu.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/HexViewer/HexViewer.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Importer/Importer.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Inspector.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Interceptor/Interceptor.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Layout/CommandPalette.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Layout/SessionSwitcher.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Layout/Sidebar.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Layout/TabBar.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Layout/navigation.ts` | source file; see architecture/API contract |
+| `frontend/src/components/Layout/shortcuts.ts` | source file; see architecture/API contract |
 | `frontend/src/components/LiveAudit.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/MatchReplace/RuleManager.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Metrics/Metrics.tsx` | source file; see architecture/API contract |
@@ -615,6 +640,8 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/Scanner/PassiveFindings.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Sequencer/Sequencer.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/SessionHandling/SessionHandling.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Settings/KeyboardShortcuts.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Settings/LinuxCapture.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Settings/Settings.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/SiteMap/SiteMap.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/TargetScope.tsx` | source file; see architecture/API contract |
@@ -624,6 +651,12 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/Verifier/Verifier.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/WebSocketMessages/WebSocketMessages.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/WebSocketViewer/WebSocketViewer.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Wordlists/WordlistSelect.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Workbench/BrowserPanel.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Workbench/HistoryPanel.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Workbench/OastPanel.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Workbench/Workbench.tsx` | source file; see architecture/API contract |
+| `frontend/src/hooks/useGlobalShortcuts.ts` | source file; see architecture/API contract |
 | `frontend/src/hooks/useRequest.ts` | source file; see architecture/API contract |
 | `frontend/src/hooks/useWebSocket.ts` | source file; see architecture/API contract |
 | `frontend/src/main.tsx` | source file; see architecture/API contract |
@@ -637,6 +670,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/store/useSessionStore.ts` | source file; see architecture/API contract |
 | `frontend/src/types/index.ts` | source file; see architecture/API contract |
 | `frontend/src/utils/highlightTemplate.ts` | source file; see architecture/API contract |
+| `frontend/src/utils/requestHandoff.ts` | source file; see architecture/API contract |
 | `frontend/src/utils/storage.ts` | source file; see architecture/API contract |
 
 ## Desktop shell
@@ -653,8 +687,14 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | Module | Purpose |
 |---|---|
 | `collaborator/config/config.go` | source file; see architecture/API contract |
+| `collaborator/config/config_test.go` | source file; see architecture/API contract |
 | `collaborator/dns/server.go` | source file; see architecture/API contract |
+| `collaborator/dns/server_test.go` | source file; see architecture/API contract |
 | `collaborator/http/server.go` | source file; see architecture/API contract |
+| `collaborator/http/server_test.go` | source file; see architecture/API contract |
 | `collaborator/main.go` | source file; see architecture/API contract |
+| `collaborator/netutil/listen.go` | source file; see architecture/API contract |
+| `collaborator/netutil/listen_test.go` | source file; see architecture/API contract |
 | `collaborator/storage/interactions.go` | source file; see architecture/API contract |
 | `collaborator/webhook/notifier.go` | source file; see architecture/API contract |
+| `collaborator/webhook/notifier_test.go` | source file; see architecture/API contract |

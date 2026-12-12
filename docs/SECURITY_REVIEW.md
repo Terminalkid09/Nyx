@@ -9,7 +9,7 @@
 - `pip check` → no broken requirements.
 - `bandit -r backend` → noisy; triage below.
 - `go vet ./...` collaborator → clean.
-- Full backend **1396 passed, 1 skipped** after fixes.
+- Full backend **1487 passed, 1 skipped** after fixes.
 
 ## Fixed in this pass
 
@@ -24,7 +24,7 @@
 482 raw findings. Production-relevant considered:
 
 - **B501 `verify=False`**: Nyx is a security testing tool; scanning self-signed/untrusted targets intentionally ignores TLS. **CA-trusted vs CA-untrusted paths tested** (`docs/TESTING_MITM.md`). Not a web-app vulnerability by itself; risk is operator trust. Keep scoped to testing targets; API/proxy auth separate.
-- **B104 bind `0.0.0.0`**: proxy/MITM/LAN capture require it; **set `PROXY_HOST=127.0.0.1`** to bind loopback; `API_HOST=127.0.0.1`; token auth. Note code default `PROXY_HOST=0.0.0.0`.
+- **B104 bind `0.0.0.0`**: proxy/MITM/LAN capture require an explicit opt-in; **code default is `PROXY_HOST=127.0.0.1`**, and LAN capture sets `0.0.0.0` deliberately. `API_HOST=127.0.0.1`; token auth stays on.
 - **B324 MD5/SHA1**: remaining uses are **non-security** (Decoder, fuzzing comparison); marked `usedforsecurity=False`. No security auth uses MD5/SHA1.
 - **B314 XML**: fixed with defusedxml.
 - **B310 URL open**: fixed HTTPS hosts; not arbitrary user scheme after normalization; scope/RoE for scanner.

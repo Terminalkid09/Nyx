@@ -1,15 +1,27 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { NavLink } from 'react-router-dom'
 import { ChevronDown, Search, X } from 'lucide-react'
 import { apiClient } from '../../api/client'
 import { SessionSwitcher } from './SessionSwitcher'
 import { filterNavGroups, navGroups } from './navigation'
+import { useShortcuts } from './shortcuts'
 
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false)
   const [expandedGroups, setExpandedGroups] = useState<string[]>(navGroups.map((group) => group.name))
   const [badges, setBadges] = useState<Record<string, number>>({})
   const [query, setQuery] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const shortcuts = useShortcuts()
+
+  useEffect(() => {
+    const focus = () => {
+      setCollapsed(false)
+      setTimeout(() => inputRef.current?.focus(), 32)
+    }
+    window.addEventListener('nyx:focus-nav', focus)
+    return () => window.removeEventListener('nyx:focus-nav', focus)
+  }, [])
 
   useEffect(() => {
     const fetchBadges = async () => {
@@ -72,6 +84,7 @@ export function Sidebar() {
               aria-hidden="true"
             />
             <input
+              ref={inputRef}
               id="nav-filter"
               data-testid="nav-filter"
               type="text"
@@ -159,6 +172,15 @@ export function Sidebar() {
           })
         )}
       </nav>
+
+      {!collapsed && (
+        <div className="flex items-center justify-between border-t border-gray-800 px-3 py-2 text-[10px] text-gray-600">
+          <span>Command palette</span>
+          <kbd className="rounded border border-gray-700 bg-gray-900 px-1 py-0.5 font-mono text-[9px] text-gray-500">
+            {shortcuts.palette.replace(/\+/g, ' ')}
+          </kbd>
+        </div>
+      )}
     </aside>
   )
 }

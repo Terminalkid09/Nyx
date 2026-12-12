@@ -31,15 +31,21 @@
 
 Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43 · FastAPI + mitmproxy · SQLite/PostgreSQL · Go collaborator.
 
+> **Production-readiness status.** The 2.0.0 builds are **unsigned** and this
+> branch is a release candidate. Windows/Ubuntu clean-install jobs and the
+> 72-hour soak are release gates, not completed claims; see
+> [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). Nyx is an
+> evidence-first, local-first workbench, **not a Burp feature-parity clone**.
+
 ---
 
 ## Install & run
 
 ### Desktop (recommended)
 
-Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI, macOS DMG, Linux AppImage/deb. No Python required.
+Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI, macOS DMG, Linux AppImage/deb. No Python required. The builds are unsigned: verify the SHA256 before running; Windows may show SmartScreen.
 
-The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). See [docs/PACKAGING.md](docs/PACKAGING.md).
+The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). On Linux, regular proxy capture works out of the box. Transparent/LAN capture needs either the `.deb` plus `desktop/scripts/linux-setup.sh`, or the AppImage's one-time polkit helper (Settings → Linux capture), which installs a root-owned copy of the backend in `/opt/nyx`. See [docs/PACKAGING.md](docs/PACKAGING.md).
 
 ### Source
 
@@ -56,7 +62,7 @@ cd ../frontend && npm ci && npm run dev   # http://127.0.0.1:5173, proxies API t
 cd ../desktop && npm ci && npm start
 ```
 
-Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=127.0.0.1` to bind loopback.** Never expose the proxy to untrusted networks.
+Proxy: `127.0.0.1:8080`. **The proxy binds loopback by default.** Set `PROXY_HOST=0.0.0.0` only when you deliberately want LAN devices to reach it, and never expose it to untrusted networks.
 
 ### Quality gates
 
@@ -64,8 +70,11 @@ Proxy: `127.0.0.1:8080`. **Code default `PROXY_HOST=0.0.0.0`; set `PROXY_HOST=12
 cd backend && python -m pytest -q && python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
 cd desktop && npm ci && node e2e/run.mjs   # real Electron + backend + proxy + local target
+cd desktop && NYX_SOAK_MINUTES=15 npm run soak  # real shell, health/memory samples
+cd desktop && npm run packaging:check      # after a dist build
 cd desktop && npm run demo:quick           # ~1 minute: raw WebM + screenshots
 cd desktop && npm run demo:tour            # ~3-minute full tour
+node benchmarks/run-juice-shop.mjs         # real Juice Shop scan; see benchmarks/README.md
 ```
 
 CI runs on **every branch** and PR. [docs/CI.md](docs/CI.md).
@@ -89,7 +98,7 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 - **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, reliable `source=browser` tagging, one shared **Send to** menu that carries method/URL/headers/body and request/session IDs into Repeater, Scanner, Intruder, Verifier, A/B Test and Sequencer, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
 - **Traffic**: intercepting proxy, HTTPS, WebSockets, Site Map, HAR, PCAP, LAN capture, activity monitor.
 - **MITM**: regular/transparent, ARP/DHCP/NDP/DNS spoofing, CA portal, QUIC blocking, WiFi AP, WinDivert. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-- **Scanning**: 210+ passive, ~150 active checks, normalized query/form/JSON/XML/cookie/header/path context, baseline/control confirmation, shared wordlist catalog, crawler resume + Site Map handoff, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
+- **Scanning**: 211 passive, 141 active checks, normalized query/form/JSON/XML/cookie/header/path context, baseline/control confirmation, source-assisted hash/crypto rules, reflected path-traversal confirmation, shared wordlist catalog, crawler resume + Site Map handoff, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
 - **Burp-style control**: interceptor queue with request/response editing, diff, forward-all/drop-all, TTL; Match & Replace preview, trace and response rewrite.
 - **Tools**: Repeater, Fuzzer, Interceptor, Match&Replace, Sequencer, Comparer, Decoder, API inspector, session handling, A/B, auth tester.
 - **Automation**: scheduled scans, webhooks, auto-report, auto-exploit, recommendations, scan policies/templates, OAST collaborator.
@@ -105,6 +114,10 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | system, request flow, scanner internals |
 | [docs/DEMO.md](docs/DEMO.md) | quick/full tours, screenshots, real E2E and installer smoke |
 | [docs/DIAGRAMS.md](docs/DIAGRAMS.md) | draw.io sources, rendered diagrams and editing |
+| [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) | production-readiness gates, clean-install/soak/benchmark, go/no-go |
+| [docs/UX_AUDIT.md](docs/UX_AUDIT.md) | heuristic audit, five core tasks, open UX findings |
+| [docs/ROUTES.md](docs/ROUTES.md) | every sidebar route and workbench tool, one line each |
+| [benchmarks/README.md](benchmarks/README.md) | Juice Shop, ZAP baseline/full and the scored OWASP Benchmark adapter |
 | [docs/NEXT_PHASES.md](docs/NEXT_PHASES.md) | delivered depth, acceptance checklist and remaining limits |
 | [docs/WORKBENCH_ROADMAP.md](docs/WORKBENCH_ROADMAP.md) | workbench scope, delivered passes, next depth |
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |

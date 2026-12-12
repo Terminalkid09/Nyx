@@ -65,6 +65,15 @@ func (s *Server) Port() int {
 }
 
 func (s *Server) handle(pc net.PacketConn, addr net.Addr, data []byte) {
+	// DNS is unauthenticated and reachable from the LAN by design. A malformed
+	// datagram must never take the OAST helper down with a panic; parseName
+	// bounds are checked below and this recover is the last line of defense.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("[dns] ignored malformed packet: %v", recovered)
+		}
+	}()
+
 	if len(data) < 12 {
 		return
 	}
@@ -77,13 +86,20 @@ func (s *Server) handle(pc net.PacketConn, addr net.Addr, data []byte) {
 	}
 
 	offset := 12
-	qname, _, err := parseName(data, offset)
+	qname, next, err := parseName(data, offset)
 	if err != nil {
 		return
 	}
 
+	// The question's QTYPE/QCLASS follow the variable-length QNAME. Reading
+	// at the fixed offset 12 made a 13-byte packet panic with an index out of
+	// range; trust parseName's returned offset and require both fields.
+	if next+4 > len(data) {
+		return
+	}
+
 	qnameStr := strings.ToLower(string(qname))
-	qtype := uint16(data[offset])<<8 | uint16(data[offset+1])
+	qtype := uint16(data[next])<<8 | uint16(data[next+1])
 
 	if !strings.HasSuffix(qnameStr, "."+s.domain) && qnameStr != s.domain {
 		s.respondNX(pc, addr, data, id)

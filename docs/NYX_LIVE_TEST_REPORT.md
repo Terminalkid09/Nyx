@@ -1,5 +1,9 @@
 # Nyx 2.0.0 — Live Verification Report
 
+> **Historical snapshot (6 December 2026).** The current release-candidate suite
+> is **1487 passed, 1 skipped**; this report is kept as the record of that live
+> session, not as the current test count.
+
 **Date:** 6 December 2026
 **Version:** 2.0.0
 **Branch:** `feat/mitm` (PR into `dev-web`)

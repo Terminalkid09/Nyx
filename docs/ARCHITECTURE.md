@@ -12,7 +12,7 @@ Nyx is a local-first web security testing platform.
 
 ## Request flow
 
-1. Browser/client uses Nyx proxy (`PROXY_HOST:PROXY_PORT`, default `0.0.0.0:8080`; **set `PROXY_HOST=127.0.0.1` to bind loopback**; README historically said 127.0.0.1 but code defaults to `0.0.0.0`).
+1. Browser/client uses Nyx proxy (`PROXY_HOST:PROXY_PORT`, default `127.0.0.1:8080`; set `PROXY_HOST=0.0.0.0` only for deliberate LAN capture).
 2. `core.proxy.engine` forwards traffic, emits events, stores requests/responses in `nyx.db`, applies match-replace/interceptor/session-handling/stealth, and captures WebSockets.
 3. Passive scanner analyzes captured traffic without sending probes (`modules.scanner.passive`).
 4. Manual tools use the shared HTTP executor (`core.http.executor.HttpExecutor`): `httpx` by default, optional `curl_cffi` for browser TLS impersonation. It normalizes redirects, cookies, timing, TLS metadata, raw HTTP and error kinds. Workbench, Repeater and record replay call it; every result is saved through `core.workbench.records.save_execution` with `source` and `parent_id`. Release builds install `curl_cffi` through `backend/requirements-stealth.txt`; `install_deps.py` includes it unless `--without-stealth` is passed, and the PyInstaller spec collects its lazy `_wrapper` module explicitly.
@@ -43,7 +43,8 @@ Desktop packaged mode sets `API_REQUIRE_SESSION_TOKEN=1`.
 
 ## Scanner internals
 
-- **Active**: `modules.scanner.active.registry` discovers `BaseCheck` subclasses in `modules.scanner.active.checks`; `scanner.run_checks` filters by checks/depth/fingerprint, enforces scope/RoE/stealth, `SCAN_MAX_CONCURRENCY`, `SCAN_CHECK_TIMEOUT_SECONDS`, payload budget, registration-order results, `remember_finding`, CVSS, `persist_results`.
+- **Active**: `modules.scanner.active.registry` discovers `BaseCheck` subclasses in `modules.scanner.active.checks`; `scanner.run_checks` filters by checks/depth/fingerprint, enforces scope/RoE/stealth, `SCAN_MAX_CONCURRENCY`, `SCAN_CHECK_TIMEOUT_SECONDS`, payload budget, registration-order results, `remember_finding`, CVSS, `persist_results`. Checks that mutate non-query inputs declare `supported_locations` (form, JSON, XML, multipart, cookie, header); the scanner passes the selected input to them instead of the query-only list. `active_path_traversal` uses a baseline and a benign control and reports only when a decoded traversal sequence reaches a file-operation response.
+- **Source-assisted**: `POST /api/source-scan` (`modules.scanner.source_scan`, `api.routes.source_scan`) analyzes source text supplied in the request, never a backend path. It supports weak hash, weak crypto, weak randomness and trust-boundary rules with property resolution (`hashAlg1`, `cryptoAlg1`), 1 MB/file, 50 files and 5 MB total caps. The endpoint returns findings, not stored traffic; the OWASP adapter uses it for hash/crypto cases whose output is written to a non-served file.
 - **Passive**: `modules.scanner.passive.scanner` registers all passive checks, analyzes responses, deduplicates, counts `checks`, `responses_analysed`, `duplicates_skipped`, `checks_failed`, persists findings.
 - **Custom**: regex/string checks (`api.routes.custom_scanner`).
 - **Pipeline**: crawl → content discovery → param extraction → fuzz → active scan (`modules.pipeline.orchestrator`).

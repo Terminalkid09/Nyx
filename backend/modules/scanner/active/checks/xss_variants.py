@@ -37,7 +37,17 @@ class XssVariantsCheck(BaseCheck):
                     modified = self._inject_payload(base_request, param, payload)
                     try:
                         resp = await client.request(**modified)
-                        if payload in resp.text and "text/html" in (resp.headers.get("content-type", "")):
+                        executable = (
+                            "<" in payload
+                            or "onerror=" in payload
+                            or "onmouseover=" in payload
+                            or payload.startswith("data:text/html")
+                        )
+                        if (
+                            executable
+                            and payload in resp.text
+                            and "text/html" in (resp.headers.get("content-type", ""))
+                        ):
                             results.append(CheckResult(
                                 triggered=True,
                                 severity="high",

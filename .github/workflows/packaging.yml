@@ -1,0 +1,311 @@
+name: Packaging
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'desktop/package.json'
+      - 'desktop/package-lock.json'
+      - 'desktop/nyx-backend.spec'
+      - 'desktop/scripts/**'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'frontend/vite.config.ts'
+      - 'backend/requirements*.txt'
+      - 'backend/scripts/install_deps.py'
+      - '.github/workflows/packaging.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Package ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+          - os: ubuntu-latest
+            target: --linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Linux packaging dependencies
+        if: runner.os == 'Linux'
+        # Packaging does not launch Electron; it only needs fakeroot/dpkg for
+        # the .deb. Installing the GUI stack here broke on Ubuntu 26.04 because
+        # libgdk-pixbuf2.0-0 is no longer a package.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot
+
+      - name: Install Python dependencies
+        run: |
+          python backend/scripts/install_deps.py --no-dev
+          pip install pyinstaller
+
+      - name: Verify optional stealth backend
+        run: python -c "import curl_cffi; print('curl_cffi', curl_cffi.__version__)"
+
+      - name: Build backend binary
+        run: pyinstaller --noconfirm desktop/nyx-backend.spec
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Build Go collaborator
+        working-directory: collaborator
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" == "Windows" ]; then
+            go build -ldflags="-s -w" -o ../dist/nyx-collaborator.exe .
+          else
+            go build -ldflags="-s -w" -o ../dist/nyx-collaborator .
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build installer
+        working-directory: desktop
+        run: npm run dist -- ${{ matrix.target }} --publish never
+        env:
+          # The dry run must never publish, even when a token is present.
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+
+      - name: Check packaged resources
+        working-directory: desktop
+        run: npm run packaging:check
+
+      - name: Generate SHA256 manifest
+        working-directory: desktop
+        run: node scripts/checksums.mjs
+        env:
+          CHECKSUM_FILE: SHA256SUMS-${{ runner.os }}.txt
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-package-${{ runner.os }}
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.msi
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+            desktop/dist/*.yml
+            desktop/dist/SHA256SUMS-*.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  clean-install-windows:
+    name: Clean install Windows
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nyx-package-Windows
+          path: packages
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install CDP test dependency
+        working-directory: desktop
+        run: |
+          npm ci
+          npx playwright install chromium
+      - name: Install and launch the NSIS build
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem packages -Filter '*.exe' | Select-Object -First 1
+          Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
+          $exe = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\nyx-desktop\Nyx.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Nyx\Nyx.exe')
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { throw 'installed executable not found under LocalAppData\Programs' }
+          # The app manifest requires administrator for capture; a plain
+          # Start-Process fails with "Permission denied" on the runner.
+          $logFile = Join-Path $env:TEMP 'nyx-installed-main.log'
+          # Hosted Windows runners have no usable GPU; Chromium aborts with
+          # "GPU process isn't usable. Goodbye." unless software rendering is
+          # requested. This flag is only for the clean-install smoke.
+          Start-Process -FilePath $exe -ArgumentList @('--remote-debugging-port=9222', '--remote-allow-origins=*', '--disable-gpu', '--disable-gpu-sandbox', '--enable-logging', "--log-file=$logFile") -Verb RunAs
+          $deadline = (Get-Date).AddMinutes(2)
+          do {
+            Start-Sleep -Seconds 3
+            try { $r = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9222/json/version -TimeoutSec 3; break } catch {}
+          } while ((Get-Date) -lt $deadline)
+          if (-not $r) {
+            Get-Process Nyx -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,Path | Format-Table | Out-String | Write-Host
+            if (Test-Path $logFile) { Get-Content $logFile -Tail 80 }
+            throw 'Nyx did not open its CDP endpoint'
+          }
+      - name: Verify the installed renderer
+        working-directory: desktop
+        env:
+          NYX_INSTALLED_SCREENSHOT: ../.tmp/installed-windows.png
+        run: |
+          New-Item -ItemType Directory -Force ../.tmp | Out-Null
+          node demo/installed-smoke.mjs
+          if ($LASTEXITCODE -ne 0) {
+            Get-Process Nyx -ErrorAction SilentlyContinue | Select-Object Id,Path,CPU | Format-Table | Out-String | Write-Host
+            foreach ($name in @('nyx-backend.log', 'nyx-installed-main.log')) {
+              $path = Join-Path $env:TEMP $name
+              if (Test-Path $path) { Write-Host "--- $name ---"; Get-Content $path -Tail 120 }
+            }
+            exit 1
+          }
+      - name: Quit Nyx
+        if: always()
+        shell: pwsh
+        run: Get-Process Nyx -ErrorAction SilentlyContinue | Stop-Process -Force
+
+  clean-install-linux:
+    name: Clean install Ubuntu
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nyx-package-Linux
+          path: packages
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install the .deb and capture capabilities
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./packages/*.deb xvfb
+          sudo desktop/scripts/linux-setup.sh /opt/Nyx/resources/backend/nyx-backend
+          getcap /opt/Nyx/resources/backend/nyx-backend
+
+      - name: Verify the AppImage capture helper
+        run: |
+          chmod +x packages/*.AppImage
+          packages/*.AppImage --appimage-extract
+          sudo bash ./squashfs-root/resources/linux-capture-helper.sh
+          getcap /opt/nyx/backend/nyx-backend
+      - name: Install CDP test dependency
+        working-directory: desktop
+        run: |
+          npm ci
+          npx playwright install chromium
+      - name: Launch the installed app and verify the renderer
+        working-directory: desktop
+        env:
+          NYX_INSTALLED_SCREENSHOT: ../.tmp/installed-linux.png
+        run: |
+          mkdir -p ../.tmp
+          APP_BIN="$(dpkg -L nyx-desktop | grep -E '^/opt/.*/(nyx-desktop|Nyx)$' | head -1)"
+          if [ -z "$APP_BIN" ]; then
+            echo 'installed executable not found in the .deb payload' >&2
+            dpkg -L nyx-desktop | tail -40 >&2
+            exit 1
+          fi
+          echo "launching $APP_BIN"
+          APP_BIN="$APP_BIN" xvfb-run -a bash -c '
+            # GitHub runners do not provide a usable Chromium sandbox; this
+            # flag is only for the clean-install smoke, not the product.
+            "$APP_BIN" --no-sandbox --disable-gpu --remote-allow-origins='*' --remote-debugging-port=9222 > ../.tmp/installed-linux.log 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            for i in $(seq 1 40); do
+              if curl -fsS http://127.0.0.1:9222/json/version >/dev/null; then break; fi
+              sleep 3
+            done
+            if ! curl -fsS http://127.0.0.1:9222/json/version >/dev/null; then
+              echo "installed app did not open CDP; log:" >&2
+              cat ../.tmp/installed-linux.log >&2 || true
+              exit 1
+            fi
+            if ! node demo/installed-smoke.mjs; then
+              echo "installed smoke failed; app log:" >&2
+              cat ../.tmp/installed-linux.log >&2 || true
+              exit 1
+            fi
+          '
+      - name: Quit Nyx
+        if: always()
+        run: |
+          test -f ../.tmp/installed-linux.pid && kill "$(cat ../.tmp/installed-linux.pid)" 2>/dev/null || true
+          pkill -f nyx-desktop 2>/dev/null || true
+
+  draft-release:
+    name: Draft GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, clean-install-windows, clean-install-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: nyx-package-*
+          merge-multiple: true
+
+      - name: Create or update a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mapfile -t assets < <(find release-assets -type f | sort)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo 'no release assets downloaded' >&2
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --draft --title "Nyx $TAG" --generate-notes
+          fi
