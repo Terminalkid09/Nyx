@@ -25,6 +25,9 @@ CMDI_PAYLOADS = [
     ("; echo $((937*3))", "2811"),
     ("| echo $((937*3))", "2811"),
     ("& echo $((937*3))", "2811"),
+    ("& set /a 937*3", "2811"),
+    ("| set /a 937*3", "2811"),
+    ("&& set /a 937*3", "2811"),
     ("; printf 28%s 11", "2811"),
     ("; id", "uid="),
     ("&& id", "uid="),
@@ -37,6 +40,9 @@ CMDI_PAYLOADS = [
 
 class CommandInjectionCheck(BaseCheck):
     name = "active_cmdi"
+    supported_locations = frozenset(
+        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+    )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results: list[CheckResult] = []

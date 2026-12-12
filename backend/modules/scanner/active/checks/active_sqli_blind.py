@@ -14,10 +14,10 @@ which flagged ordinary dynamic pages (timestamps, CSRF tokens, ads).
 """
 import copy
 import re
-from urllib.parse import urlparse, parse_qsl, urlencode
 
 import httpx
 
+from modules.scanner.active.inject import inject_param
 from modules.scanner.base_check import BaseCheck, CheckResult, cap_payloads
 
 # Paired payloads: (TRUE, FALSE, operator)
@@ -51,6 +51,9 @@ class ActiveSqliBlindCheck(BaseCheck):
     """Boolean-blind SQL injection — calibrated differential analysis."""
 
     name = "active_sqli_blind"
+    supported_locations = frozenset(
+        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+    )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results: list[CheckResult] = []
@@ -175,9 +178,5 @@ class ActiveSqliBlindCheck(BaseCheck):
         }
 
     def _inject_payload(self, base: dict, param: str, payload: str) -> dict:
-        req = self._build(base)
-        parsed = urlparse(req["url"])
-        params = dict(parse_qsl(parsed.query))
-        params[param] = payload
-        req["url"] = parsed._replace(query=urlencode(params)).geturl()
-        return req
+        injected, _ = inject_param(base, param, payload)
+        return self._build(injected)

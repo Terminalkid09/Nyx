@@ -293,9 +293,15 @@ class ActiveScanner:
                 timeout = settings.SCAN_CHECK_TIMEOUT_SECONDS
                 if remaining is not None:
                     timeout = min(timeout, max(0.01, remaining))
+                supported = getattr(check, "supported_locations", None)
+                params_for_check = (
+                    list(target_params or [])
+                    if supported and supported != {"query"}
+                    else params_for_scan
+                )
                 try:
                     results = await asyncio.wait_for(
-                        check.run(request_for_checks, params_for_scan),
+                        check.run(request_for_checks, params_for_check),
                         timeout=timeout,
                     )
                 except asyncio.TimeoutError:

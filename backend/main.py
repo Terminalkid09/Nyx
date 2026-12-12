@@ -606,6 +606,7 @@ from api.routes.crawler import router as crawler_router
 from api.routes.sequencer import router as sequencer_router
 from api.routes.api_inspector import router as api_inspector_router
 from api.routes.active_scanner import router as active_scanner_router
+from api.routes.source_scan import router as source_scan_router
 from api.routes.interceptor import router as interceptor_router
 from api.routes.session_handling import router as session_handling_router
 from api.routes.comparer import router as comparer_router
@@ -671,6 +672,7 @@ app.include_router(crawler_router)
 app.include_router(sequencer_router)
 app.include_router(api_inspector_router)
 app.include_router(active_scanner_router)
+app.include_router(source_scan_router)
 app.include_router(interceptor_router)
 app.include_router(session_handling_router)
 app.include_router(comparer_router)

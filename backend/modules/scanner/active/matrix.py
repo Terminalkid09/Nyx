@@ -524,15 +524,18 @@ def _evaluate(
     content_type = (probe.headers.get("content-type") or "").lower()
 
     if family == "xss":
-        if payload not in body:
+        reflected = payload if payload in body else _xss_raw_tag(body, token)
+        if not reflected:
             return None
-        if payload in baseline_body or payload in control_body:
+        if reflected in baseline_body or reflected in control_body:
             return None
         if "html" not in content_type:
             return None
-        if html.escape(payload) == payload:
+        if html.escape(reflected) == reflected:
             return None
-        return "payload reflected unencoded in an HTML response"
+        if reflected == payload:
+            return "payload reflected unencoded in an HTML response"
+        return "payload tag reflected unencoded after truncation/reformatting"
 
     if family == "sqli":
         signature = next((pattern for pattern in _SQL_ERROR_PATTERNS if re.search(pattern, body, re.I)), None)
@@ -591,6 +594,23 @@ def _evaluate(
             return "canary redirect URL reflected in the response body"
         return None
     return None
+
+
+def _xss_raw_tag(body: str, token: str) -> str | None:
+    """Return a reflected executable tag even when the full payload changed.
+
+    The Benchmark has handlers that replace the last character or pass the value
+    through ``String.format``; an exact-payload match misses those reflections.
+    The unique token still has to sit inside a raw ``<svg``/``<img``/``<script``
+    tag, so ordinary escaped text does not become a finding.
+    """
+    marker = f"nyx{token}"
+    match = re.search(
+        rf"<(?:svg|img|script)\b[^>]*{re.escape(marker)}[^>]*>?",
+        body,
+        re.IGNORECASE,
+    )
+    return match.group(0) if match else None
 
 
 def _has_independent_signal(family: str, probe: httpx.Response, token: str) -> bool:

@@ -189,6 +189,39 @@ async def test_matrix_does_not_flag_html_escaped_reflection():
 
 
 @pytest.mark.asyncio
+async def test_matrix_flags_a_truncated_xss_tag_reflection():
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        if value.startswith("<svg"):
+            # Some handlers replace the last character or reformat the value.
+            # The executable tag and the unique token are still raw HTML.
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                text=f"<html>{value[:-1]}Z</html>",
+            )
+        return httpx.Response(
+            200, headers={"content-type": "text/html"}, text="<html>ok</html>"
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/search?q=hello"},
+        checks_filter=["xss"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert len(results) == 1
+    assert results[0].cwe == "CWE-79"
+    assert "truncation" in results[0].evidence.lower()
+
+
+@pytest.mark.asyncio
 async def test_matrix_uses_paired_sqli_truth_values_without_an_error_page():
     def handler(request: httpx.Request) -> httpx.Response:
         value = request.url.params.get("q", "")
