@@ -17,9 +17,16 @@
  *   node benchmarks/run-owasp-benchmark.mjs
  *
  * Env:
- *   OWASP_LIMIT        optional smoke limit (never report it as a score)
- *   OWASP_CONCURRENCY  parallel scanner calls (default 4)
- *   BENCHMARK_OUT      default benchmarks/results/owasp-benchmark.json
+ *   OWASP_LIMIT                optional smoke limit (never report it as a score)
+ *   OWASP_LIMIT_PER_CATEGORY   optional per-category smoke limit
+ *   OWASP_CATEGORIES           comma-separated category filter for development
+ *   OWASP_CONCURRENCY          parallel scanner calls (default 4)
+ *   BENCHMARK_OUT              default benchmarks/results/owasp-benchmark.json
+ *
+ * Hash and cryptography are hybrid: their digest/ciphertext is written to a
+ * file that the benchmark does not serve over HTTP, so the adapter supplies the
+ * case source to /api/source-scan instead of pretending a DAST probe can see
+ * it. The report says so explicitly; the score is not a pure DAST score.
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -42,19 +49,20 @@ if (/^https:\/\/(127\.0\.0\.1|localhost)(:|\/)/.test(baseUrl)) {
 }
 
 const categoryMap = {
-  pathtraver: { check: 'path', cwe: 'CWE-22' },
-  sqli: { check: 'sqli', cwe: 'CWE-89' },
-  xss: { check: 'xss', cwe: 'CWE-79' },
-  ldapi: { check: 'ldap', cwe: 'CWE-90' },
-  xpathi: { check: 'xpath', cwe: 'CWE-643' },
-  cmdi: { check: 'cmdi', cwe: 'CWE-78' },
-  securecookie: { check: 'secure_cookie', cwe: 'CWE-614' },
-  // Nyx has no active check for these categories yet. Keep them in the
-  // denominator so a low score is visible rather than hidden.
-  crypto: null,
-  hash: null,
-  trustbound: null,
-  weakrand: null,
+  pathtraver: { check: 'path', cwe: 'CWE-22', depth: 'fast', mode: 'dast' },
+  sqli: { check: 'sqli', cwe: 'CWE-89', depth: 'balanced', mode: 'dast' },
+  xss: { check: 'xss', cwe: 'CWE-79', depth: 'balanced', mode: 'dast' },
+  ldapi: { check: 'ldap', cwe: 'CWE-90', depth: 'balanced', mode: 'dast' },
+  xpathi: { check: 'xpath', cwe: 'CWE-643', depth: 'balanced', mode: 'dast' },
+  cmdi: { check: 'cmdi', cwe: 'CWE-78', depth: 'balanced', mode: 'dast' },
+  securecookie: { check: 'secure_cookie', cwe: 'CWE-614', depth: 'fast', mode: 'dast' },
+  // The source-assisted half. The benchmark writes the digest/ciphertext to
+  // testfiles/passwordFile.txt and never returns it; a DAST-only result would
+  // be a false negative for every one of these cases.
+  hash: { source: 'hash', cwe: 'CWE-328', mode: 'hybrid-source' },
+  crypto: { source: 'crypto', cwe: 'CWE-327', mode: 'hybrid-source' },
+  trustbound: { check: 'trust', cwe: 'CWE-501', depth: 'fast', mode: 'dast' },
+  weakrand: { check: 'random', cwe: 'CWE-330', depth: 'fast', mode: 'dast' },
 }
 
 function parseExpected(csv) {
@@ -67,12 +75,49 @@ function parseExpected(csv) {
     })
 }
 
+async function loadProperties() {
+  const file = path.join(root, 'src', 'main', 'resources', 'benchmark.properties')
+  const text = await fs.readFile(file, 'utf8').catch(() => '')
+  const properties = {}
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) continue
+    const index = trimmed.indexOf('=')
+    if (index > 0) {
+      properties[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1).trim()
+    }
+  }
+  return properties
+}
+
+
 function sourceInfo(source) {
-  const parameter = source.match(/getParameter(?:Values)?\("([^"]+)"\)/)?.[1]
+  // The Benchmark has several input idioms. Reading the source is how the
+  // adapter finds the real input; a generic crawl is not a score. Keep the
+  // extraction conservative and record the enumeration flags so buildRequest
+  // can put the seed in the location the servlet actually reads.
+  const rawQuery = /getQueryString\(\)/.test(source)
+  const parameter =
+    source.match(/getParameter(?:Values)?\("([^"]+)"\)/)?.[1] ||
+    source.match(/getTheParameter\("([^"]+)"\)/)?.[1] ||
+    source.match(/map\.get\("(BenchmarkTest[^"]*)"\)/)?.[1] ||
+    source.match(/String\s+paramval\s*=\s*"([^"]+)"\s*\+\s*"="/)?.[1]
   const header = source.match(/getHeaders?\("([^"]+)"\)/)?.[1]
   const cookie = source.match(/getName\(\)\.equals\("([^"]+)"\)/)?.[1]
   const servletPath = source.match(/@WebServlet\(value = "([^"]+)"\)/)?.[1]
-  return { parameter, header, cookie, servletPath }
+  const headerEnumeration = /getHeaderNames\(\)/.test(source)
+  const parameterEnumeration = /getParameterNames\(\)/.test(source)
+  const cookieEnumeration = /getCookies\(\)/.test(source) && !cookie
+  return {
+    parameter,
+    header,
+    cookie,
+    servletPath,
+    headerEnumeration,
+    parameterEnumeration,
+    cookieEnumeration,
+    rawQuery,
+  }
 }
 
 function buildRequest(testCase, info, formMethod) {
@@ -84,22 +129,36 @@ function buildRequest(testCase, info, formMethod) {
   const headers = {}
   let method = formMethod === 'POST' ? 'POST' : 'GET'
   let body = ''
+  // Several servlets only accept a value that equals the case name (or use
+  // the parameter name as a session key). The case name is a benign input and
+  // is exactly what the servlet's own form would submit.
+  const baseline = testCase.name
 
   if (info.parameter) {
-    if (method === 'POST') {
+    if (info.rawQuery) {
+      // getQueryString() cases read the URL even for a POST; a form body would
+      // never be seen by the servlet.
+      url.searchParams.set(info.parameter, baseline)
+    } else if (method === 'POST') {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
-      body = `${encodeURIComponent(info.parameter)}=benchmark`
+      body = `${encodeURIComponent(info.parameter)}=${encodeURIComponent(baseline)}`
     } else {
-      url.searchParams.set(info.parameter, 'benchmark')
+      url.searchParams.set(info.parameter, baseline)
     }
   } else if (info.header) {
-    headers[info.header] = 'benchmark'
+    headers[info.header] = baseline
   } else if (info.cookie) {
-    headers.Cookie = `${info.cookie}=benchmark`
+    headers.Cookie = `${info.cookie}=${baseline}`
+  } else if (info.headerEnumeration) {
+    // The servlet iterates getHeaderNames(); an unknown header survives its
+    // common-header filter. This is the header the scanner will mutate.
+    headers.BenchmarkTest = baseline
+  } else if (info.cookieEnumeration) {
+    headers.Cookie = `BenchmarkTest=${baseline}`
   } else {
     // A few cases read the raw query string or a framework value. Give the
     // scanner a conventional parameter rather than inventing a finding.
-    url.searchParams.set('BenchmarkTest', 'benchmark')
+    url.searchParams.set('BenchmarkTest', baseline)
   }
 
   return {
@@ -158,7 +217,22 @@ if (!cases.length) {
   process.exit(2)
 }
 
-const selected = limit > 0 ? cases.slice(0, limit) : cases
+const categoryFilter = (process.env.OWASP_CATEGORIES || '')
+  .split(',')
+  .map((item) => item.trim())
+  .filter(Boolean)
+const filtered = categoryFilter.length
+  ? cases.filter((item) => categoryFilter.includes(item.category))
+  : cases
+const perCategoryLimit = Math.max(0, Number(process.env.OWASP_LIMIT_PER_CATEGORY || 0))
+let selected = limit > 0 ? filtered.slice(0, limit) : filtered
+if (perCategoryLimit > 0) {
+  const seen = {}
+  selected = selected.filter((item) => {
+    seen[item.category] = (seen[item.category] || 0) + 1
+    return seen[item.category] <= perCategoryLimit
+  })
+}
 let benchmarkAlive = false
 try {
   const response = await fetch(`${baseUrl}/benchmark/`, { signal: AbortSignal.timeout(10_000) })
@@ -173,6 +247,7 @@ if (!benchmarkAlive) {
 const app = await launchApp()
 const started = Date.now()
 const results = []
+const properties = await loadProperties()
 
 try {
   await configureEngagement(app.api, baseUrl)
@@ -190,32 +265,52 @@ try {
       const route = info.servletPath
         ? `/benchmark${info.servletPath}`
         : `/benchmark/${testCase.category}-00/${testCase.name}`
-      const method = await htmlMethod(new URL(route, baseUrl).toString())
+      const method = mapping?.source ? 'GET' : await htmlMethod(new URL(route, baseUrl).toString())
       const base_request = buildRequest(testCase, info, method)
       const result = {
         name: testCase.name,
         category: testCase.category,
         expected_cwe: testCase.cwe,
         vulnerable: testCase.vulnerable,
-        covered: !!mapping,
+        covered: Boolean(mapping),
+        mode: mapping?.mode || 'uncovered',
         input: info,
         method,
         url: base_request.url,
         detected: false,
         findings: [],
+        source_hit: null,
         error: null,
         duration_ms: 0,
       }
       const caseStarted = Date.now()
-      if (mapping) {
+      if (mapping?.source) {
+        try {
+          const scan = await app.api('POST', '/api/source-scan', {
+            files: [{ path: file, content: source, language: 'java' }],
+            categories: [mapping.source],
+            properties,
+          }, { timeout: 30_000 })
+          const findings = (scan.findings || []).filter((item) => item.cwe === testCase.cwe)
+          result.findings = findings
+          result.detected = findings.length > 0
+          result.total = scan.total || 0
+          result.source_hit = {
+            scanned_files: scan.scanned_files || 0,
+            total: scan.total || 0,
+          }
+        } catch (error) {
+          result.error = error.message
+        }
+      } else if (mapping) {
         try {
           const scan = await app.api('POST', '/api/active-scanner/run', {
             base_request,
             target_params: [info.parameter || info.header || info.cookie || 'BenchmarkTest'],
             checks: [mapping.check],
-            depth: 'fast',
+            depth: mapping.depth || 'fast',
             session_id: DEFAULT_SESSION_ID,
-          }, { timeout: 90_000 })
+          }, { timeout: 120_000 })
           const findings = (scan.results || []).filter((item) => item.cwe === testCase.cwe)
           result.findings = findings
           result.detected = findings.length > 0
@@ -265,12 +360,27 @@ const report = {
     Object.entries(byCategory).map(([category, items]) => [category, score(items)]),
   ),
   coverage: Object.fromEntries(
-    Object.entries(categoryMap).map(([category, mapping]) => [category, !!mapping]),
+    Object.entries(categoryMap).map(([category, mapping]) => [
+      category,
+      Boolean(mapping?.check || mapping?.source),
+    ]),
   ),
+  modes: Object.fromEntries(
+    Object.entries(categoryMap).map(([category, mapping]) => [
+      category,
+      mapping?.mode || 'uncovered',
+    ]),
+  ),
+  properties_loaded: Object.keys(properties).length,
   limitations: [
-    limit > 0 ? `Smoke run limited to ${limit} cases; not a Benchmark score.` : null,
-    'Unsupported categories are counted as not covered and as false negatives when vulnerable.',
+    limit > 0 || perCategoryLimit > 0
+      ? 'Smoke run limited; not a Benchmark score.'
+      : null,
+    'hash and crypto are source-assisted: the adapter sends the case source to /api/source-scan because the digest/ciphertext is written to a file that is not served over HTTP. The score is hybrid, not pure DAST.',
+    'The remaining categories are DAST and use a benign baseline; TP requires the expected CWE.',
     'TP requires the expected CWE; a different finding on a vulnerable case is not counted as TP.',
+    'Path traversal is confirmed when a decoded traversal sequence appears in a file-operation response and the benign control does not. Write-only sinks that echo nothing and paths that do not resolve on the host stay false negatives.',
+    'Weak randomness and trust boundary use an observable canary/control; SQLi stored procedures and CMDi environment-array sinks are taint-only and are not claimed as DAST.',
     'The adapter uses a benign baseline and lets the active scanner generate payloads; it is not an upstream ZAP/Burp adapter.',
   ].filter(Boolean),
 }
