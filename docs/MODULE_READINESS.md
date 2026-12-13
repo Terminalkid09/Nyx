@@ -1,6 +1,6 @@
 # Module readiness
 
-Measured on **12 December 2026** on branch `feat/production-readiness` (PR #14),
+Measured on **12–13 December 2026** on branch `feat/production-readiness` (PR #14),
 Nyx 2.0.0. This page replaces the old "every module was exercised" claim: it
 separates what has a reproducible score from what is only registry/test
 coverage.

@@ -421,7 +421,7 @@ without bound, not because SQLite cannot handle 1000 rows.
   trust-boundary cases, but the evidence is hybrid: hash/crypto use source text
   supplied by the caller because their digest/ciphertext is not returned over
   HTTP. The benchmark report labels those modes explicitly and keeps FPR at 0.
-- On the 12 Dec 2026 full OWASP Benchmark run (2,740 cases, chunked by category
+- On the 12–13 Dec 2026 full OWASP Benchmark run (2,740 cases, chunked by category
   group on the current PR #14 tree), the scanner scored **89.54% TPR and 0
   FPR**: TP 1,267, FN 148, TN 1,325. The report is hybrid, not pure DAST
   (hash/crypto are source-assisted). Eight of eleven categories are at or above

@@ -480,7 +480,7 @@ Open follow-ups, not hidden gaps:
 
 ## 13. Coverage and maturity plan (2026-12-11)
 
-> Status: **measured**, 2026-12-12. P1 (rare categories), the reflected
+> Status: **measured**, 2026-12-12/13. P1 (rare categories), the reflected
 > path-traversal check, the header/cookie XPath probes and the non-query
 > pass-through are implemented. The full 2,740-case benchmark is **89.54% TPR,
 > 0 FPR** on the PR #14 tree, run as eleven category groups with a fresh
@@ -570,7 +570,7 @@ gaps; LDAP/XPath/cookie next because they are small and already have a working
 signal. Path traversal is measured with the reflected-path check and the
 remaining write-only/absent-path cases are documented, not padded.
 
-Measured on 2026-12-12 on the PR #14 tree, all 2,740 cases, as category
+Measured on 2026-12-12/13 on the PR #14 tree, all 2,740 cases, as category
 groups with a fresh process per group and merged by case name: **TP 1,267, FN
 148, FP 0, TN 1,325, TPR 89.54%**. Per category: hash 129/129, crypto 130/130,
 weak randomness 218/218, trust boundary 83/83, secure cookie 36/36, XSS 246/246,

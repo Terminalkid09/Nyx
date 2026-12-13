@@ -87,7 +87,7 @@ OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
   node benchmarks/run-owasp-benchmark.mjs
 ```
 
-### Verified full run — 12 December 2026 (current tree)
+### Verified full run — 12–13 December 2026 (current tree)
 
 - Code: branch `feat/production-readiness` (PR #14), Nyx 2.0.0. The scanner
   changes in this PR are the measured code; the exact commit is the one that
@@ -97,7 +97,9 @@ OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
 - Result: **score 89.54%**, TPR 89.54%, FPR 0.00%.
 - Confusion matrix: TP 1,267, FN 148, FP 0, TN 1,325.
 - The 2,740 cases ran in eleven category groups, each with a fresh Electron/Nyx
-  process, and were merged by case name. No case is counted twice and no
+  process, and were merged by case name. The path-traversal group was
+  re-measured on 13 December after its payload list stopped naming a benchmark
+  file; the other ten groups are from 12 December. No case is counted twice and no
   transport-error case is included. The Electron harness now retries one stale
   API token after a backend restart; that is a harness robustness fix, not a
   detection change.

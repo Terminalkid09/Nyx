@@ -95,7 +95,7 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 - [x] OWASP Benchmark has a case-to-request adapter and a scorer. Unsupported
       categories are counted as false negatives; the report is not a generic
       crawl.
-- [x] The 12 Dec 2026 full run on the PR #14 tree records target, command,
+- [x] The 12–13 Dec 2026 full run on the PR #14 tree records target, command,
       confusion matrix and false-positive definition: score 89.54%, TP 1,267,
       FN 148, FP 0, TN 1,325, all 2,740 cases. It is a chunked run (fresh
       process per category group); no transport-error case is scored.
