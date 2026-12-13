@@ -33,7 +33,10 @@ All notable, user-visible changes to Nyx. Format follows
   a target command automatically. CMDi gets a command prompt; SQLi, path
   traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL get a raw-payload
   prompt, so the operator can keep enumerating after the first confirmation.
-  The script is HMAC-signed with a per-boot secret shared only by the backend
+  The Auto Exploit screen exposes **Open terminal** before a PoC is generated
+  or executed; the curl/Python/JavaScript/HTML choices remain output formats
+  for code generation, not console modes. The script is HMAC-signed with a
+  per-boot secret shared only by the backend
   and the Electron main process, and the CWE is sanitized, so a compromised
   renderer cannot use the bridge to run its own script.
 - **Recommendations explain themselves.** Cards now carry `why`, confidence and
