@@ -50,7 +50,7 @@ if (/^https:\/\/(127\.0\.0\.1|localhost)(:|\/)/.test(baseUrl)) {
 
 const categoryMap = {
   pathtraver: { check: 'path', cwe: 'CWE-22', depth: 'fast', mode: 'dast' },
-  sqli: { check: 'sqli', cwe: 'CWE-89', depth: 'balanced', mode: 'dast' },
+  sqli: { checks: ['sqli', 'active_sqli_blind'], cwe: 'CWE-89', depth: 'balanced', mode: 'dast' },
   xss: { check: 'xss', cwe: 'CWE-79', depth: 'balanced', mode: 'dast' },
   ldapi: { check: 'ldap', cwe: 'CWE-90', depth: 'balanced', mode: 'dast' },
   xpathi: { check: 'xpath', cwe: 'CWE-643', depth: 'balanced', mode: 'dast' },
@@ -108,6 +108,7 @@ function sourceInfo(source) {
   const headerEnumeration = /getHeaderNames\(\)/.test(source)
   const parameterEnumeration = /getParameterNames\(\)/.test(source)
   const cookieEnumeration = /getCookies\(\)/.test(source) && !cookie
+  const streamInput = /getInputStream\(\)|getReader\(\)/.test(source)
   return {
     parameter,
     header,
@@ -116,6 +117,7 @@ function sourceInfo(source) {
     headerEnumeration,
     parameterEnumeration,
     cookieEnumeration,
+    streamInput,
     rawQuery,
   }
 }
@@ -134,7 +136,13 @@ function buildRequest(testCase, info, formMethod) {
   // is exactly what the servlet's own form would submit.
   const baseline = testCase.name
 
-  if (info.parameter) {
+  if (info.streamInput) {
+    // getInputStream()/getReader() only see a request body. A GET returns the
+    // servlet's "requires a POST" branch before the vulnerable sink runs.
+    method = 'POST'
+    headers['Content-Type'] = 'text/plain'
+    body = baseline
+  } else if (info.parameter) {
     if (info.rawQuery) {
       // getQueryString() cases read the URL even for a POST; a form body would
       // never be seen by the servlet.
@@ -155,8 +163,19 @@ function buildRequest(testCase, info, formMethod) {
     headers.BenchmarkTest = baseline
   } else if (info.cookieEnumeration) {
     headers.Cookie = `BenchmarkTest=${baseline}`
+  } else if (info.parameterEnumeration) {
+    if (method === 'POST') {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded'
+      body = `BenchmarkTest=${encodeURIComponent(baseline)}`
+    } else {
+      url.searchParams.set('BenchmarkTest', baseline)
+    }
+  } else if (info.rawQuery) {
+    // getQueryString() cases parse the raw query themselves. The parameter is
+    // normally the test case name; using "BenchmarkTest" would never match.
+    url.searchParams.set(info.parameter || testCase.name, baseline)
   } else {
-    // A few cases read the raw query string or a framework value. Give the
+    // A few cases read a framework value not visible in the source. Give the
     // scanner a conventional parameter rather than inventing a finding.
     url.searchParams.set('BenchmarkTest', baseline)
   }
@@ -265,8 +284,24 @@ try {
       const route = info.servletPath
         ? `/benchmark${info.servletPath}`
         : `/benchmark/${testCase.category}-00/${testCase.name}`
-      const method = mapping?.source ? 'GET' : await htmlMethod(new URL(route, baseUrl).toString())
+      // Choose the method from the servlet, not from the landing page. Many
+      // Benchmark servlets expose a form on GET and implement the vulnerable
+      // sink in doPost; fetching the page and looking for method=post missed
+      // every cookie/header/enumeration case whose GET is only a landing page.
+      const method = mapping?.source
+        ? 'GET'
+        : (info.streamInput || /void doPost\(/.test(source)
+            ? 'POST'
+            : await htmlMethod(new URL(route, baseUrl).toString()))
       const base_request = buildRequest(testCase, info, method)
+      const targetParams = info.streamInput
+        ? []
+        : [info.parameter || info.header || info.cookie || 'BenchmarkTest']
+      const injectionPoint = info.streamInput
+        ? 'body'
+        : (info.parameterEnumeration || info.headerEnumeration || info.cookieEnumeration)
+          ? 'name'
+          : 'value'
       const result = {
         name: testCase.name,
         category: testCase.category,
@@ -275,6 +310,8 @@ try {
         covered: Boolean(mapping),
         mode: mapping?.mode || 'uncovered',
         input: info,
+        injection: injectionPoint,
+        target_params: targetParams,
         method,
         url: base_request.url,
         detected: false,
@@ -304,10 +341,11 @@ try {
         }
       } else if (mapping) {
         try {
+          const checks = mapping.checks || (mapping.check ? [mapping.check] : [])
           const scan = await app.api('POST', '/api/active-scanner/run', {
             base_request,
-            target_params: [info.parameter || info.header || info.cookie || 'BenchmarkTest'],
-            checks: [mapping.check],
+            target_params: targetParams,
+            checks,
             depth: mapping.depth || 'fast',
             session_id: DEFAULT_SESSION_ID,
           }, { timeout: 120_000 })
