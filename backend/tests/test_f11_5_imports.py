@@ -81,6 +81,57 @@ def test_zap_json_messages_are_imported():
     assert exchanges[0].response_body == '{"id":1}'
 
 
+def test_zap_raw_message_strings_are_parsed():
+    # Shape of a real ZAP JSON export: both sides are raw HTTP messages.
+    text = """
+    {"messages": [{
+      "request": "POST http://example.test/login HTTP/1.1\\r\\nHost: example.test\\r\\nContent-Type: application/x-www-form-urlencoded\\r\\n\\r\\nuser=a&pass=b",
+      "response": "HTTP/1.1 302 Found\\r\\nLocation: /home\\r\\nSet-Cookie: session=abc\\r\\n\\r\\n"
+    }]}
+    """
+    exchanges, skipped = parse_zap_json(text)
+
+    assert skipped == 0
+    assert len(exchanges) == 1
+    ex = exchanges[0]
+    assert ex.method == "POST"
+    assert ex.url == "http://example.test/login"
+    assert ex.request_headers["Host"] == "example.test"
+    assert ex.request_body == "user=a&pass=b"
+    assert ex.response_status == 302
+    assert ex.response_reason == "Found"
+    assert ex.response_headers["Location"] == "/home"
+
+
+def test_zap_raw_message_uses_the_url_field_for_relative_targets():
+    text = """
+    {"messages": [{
+      "url": "https://api.test/v1/orders",
+      "request": "GET /orders HTTP/1.1\\r\\nHost: api.test\\r\\n\\r\\n",
+      "response": "HTTP/1.1 200 OK\\r\\n\\r\\n[]"
+    }]}
+    """
+    exchanges, skipped = parse_zap_json(text)
+
+    assert skipped == 0
+    assert exchanges[0].url == "https://api.test/v1/orders"
+
+
+def test_zap_malformed_message_is_skipped_not_fatal():
+    text = """
+    {"messages": [
+      {"request": "GET /no-host HTTP/1.1\\r\\n\\r\\n"},
+      {"request": "GET http://ok.test/ HTTP/1.1\\r\\n\\r\\n",
+       "response": "HTTP/1.1 200 OK\\r\\n\\r\\nok"}
+    ]}
+    """
+    exchanges, skipped = parse_zap_json(text)
+
+    assert len(exchanges) == 1
+    assert skipped == 1
+    assert exchanges[0].url == "http://ok.test/"
+
+
 def test_har_entries_are_imported():
     text = """
     {"log": {"entries": [{
@@ -199,6 +250,34 @@ async def test_burp_route_persists_captures(import_client):
     assert stored.request_headers["Cookie"] == "a=b"
     assert stored.response_status == 200
     assert stored.tags == ["import:burp"]
+
+
+@pytest.mark.asyncio
+async def test_zap_route_imports_raw_messages(import_client):
+    client, session_maker, session_id = import_client
+    body = """
+    {"messages": [{
+      "request": "GET http://example.test/ HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n",
+      "response": "HTTP/1.1 200 OK\\r\\nContent-Type: text/html\\r\\n\\r\\nok"
+    }]}
+    """
+    resp = await client.post(
+        f"/api/import/zap?session_id={session_id}",
+        content=body.encode(),
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["imported"] == 1
+    assert data["skipped"] == 0
+
+    async with session_maker() as db:
+        stored = (await db.execute(select(Request))).scalar_one()
+    assert stored.method == "GET"
+    assert stored.host == "example.test"
+    assert stored.response_status == 200
+    assert stored.response_body == "ok"
 
 
 @pytest.mark.asyncio

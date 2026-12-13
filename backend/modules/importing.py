@@ -178,9 +178,74 @@ def parse_burp_xml(text: str) -> tuple[list[Exchange], int]:
     return exchanges, skipped
 
 
+def _zap_raw_exchange(message: dict) -> Exchange | None:
+    """Parse a ZAP message whose request/response are raw HTTP strings.
+
+    ZAP's JSON export writes both sides as complete HTTP messages, while the
+    in-app fixtures used objects. Accept both shapes: the request line of a
+    raw message carries the absolute URL, and an optional ``url`` field is
+    used when it only carries the path.
+    """
+    request_text = message.get("request")
+    if not isinstance(request_text, str) or not request_text.strip():
+        return None
+
+    req_start, req_headers, req_body = _split_http(
+        request_text.encode("utf-8", errors="replace")
+    )
+    parts = req_start.split()
+    method = (parts[0] if parts else "GET").upper()
+    if method not in _HTTP_METHODS:
+        return None
+
+    raw_url = parts[1] if len(parts) > 1 else ""
+    if raw_url.lower().startswith(("http://", "https://")):
+        url = raw_url
+    else:
+        # ZAP's ``url`` field is the authoritative full URL of the message;
+        # the request line only carries the path.
+        hint = message.get("url")
+        if not isinstance(hint, str) or not hint.strip():
+            return None
+        url = hint
+    url = _valid_url(url)
+
+    status = None
+    reason = None
+    resp_headers: dict[str, str] = {}
+    resp_body: str | None = None
+    response_text = message.get("response")
+    if isinstance(response_text, str) and response_text.strip():
+        resp_start, resp_headers, resp_bytes = _split_http(
+            response_text.encode("utf-8", errors="replace")
+        )
+        resp_parts = resp_start.split()
+        if resp_parts and resp_parts[0].upper().startswith("HTTP/"):
+            status = _parse_status(resp_parts[1]) if len(resp_parts) > 1 else None
+            reason = " ".join(resp_parts[2:]) or None
+        resp_body, _ = _text(resp_bytes)
+
+    req_body_text, req_truncated = _text(req_body)
+    return Exchange(
+        method=method,
+        url=url,
+        request_headers=req_headers,
+        request_body=req_body_text,
+        response_status=status,
+        response_reason=reason,
+        response_headers=resp_headers,
+        response_body=resp_body,
+        request_body_truncated=req_truncated,
+    )
+
+
 def _zap_message(message: dict) -> Exchange | None:
-    request = message.get("request") or {}
-    response = message.get("response") or {}
+    request = message.get("request")
+    response = message.get("response")
+    if isinstance(request, str) or isinstance(response, str):
+        return _zap_raw_exchange(message)
+    request = request or {}
+    response = response or {}
     url = request.get("url") or message.get("url")
     if not url:
         return None
@@ -266,7 +331,9 @@ def parse_zap_json(text: str) -> tuple[list[Exchange], int]:
     for entry in entries[:MAX_ITEMS]:
         try:
             parsed = parser(entry) if isinstance(entry, dict) else None
-        except ImportParseError:
+        except (ImportParseError, AttributeError, TypeError, ValueError):
+            # One malformed message is skipped; it must not abort the import
+            # or surface as a 500.
             parsed = None
         if parsed is None:
             skipped += 1
