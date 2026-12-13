@@ -11,8 +11,7 @@
         "dist:win": "electron-builder --win",
         "dist:mac": "electron-builder --mac",
         "dist:linux": "electron-builder --linux",
-        "build:collab": "cd ../collaborator && go build -ldflags=\"-s -w\" -o ../dist/nyx-collaborator.exe .",
-        "build:backend": "cd .. && pyinstaller --noconfirm desktop/nyx-backend.spec && cd desktop && npm run build:collab",
+        "build:backend": "cd .. && pyinstaller --noconfirm desktop/nyx-backend.spec",
         "demo": "node demo/run-demo.mjs",
         "demo:electron": "node demo/electron-smoke.mjs",
         "demo:browser": "node demo/browser-smoke.mjs",
@@ -53,8 +52,7 @@
                 "from": "../dist",
                 "to": "backend",
                 "filter": [
-                    "nyx-backend*",
-                    "nyx-collaborator*"
+                    "nyx-backend*"
                 ]
             },
             {

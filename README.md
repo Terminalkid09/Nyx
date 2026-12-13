@@ -29,7 +29,7 @@
 
 **Nyx** is a next-generation, **local-first web security testing suite**: an intercepting proxy with LAN MITM, passive + active scanning, fuzzing, repeater, crawler, self-hosted OAST, and professional reporting — shipped as an **Electron desktop app** (no Python required), a **Docker stack**, or a **source checkout**.
 
-Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43 · FastAPI + mitmproxy · SQLite/PostgreSQL · Go collaborator.
+Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43 · FastAPI + mitmproxy · SQLite/PostgreSQL · embedded OAST collaborator.
 
 > **Production-readiness status.** The 2.0.0 builds are **unsigned** and this
 > branch is a release candidate. Windows/Ubuntu clean-install jobs and the

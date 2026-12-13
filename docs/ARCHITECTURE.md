@@ -7,8 +7,31 @@ Nyx is a local-first web security testing platform.
 - **Desktop**: Electron shell (`desktop/main.js`, `preload.js`, `browser-*.js`) spawns the packaged backend, picks ports, creates `NYX_HOME`, persists a per-boot session token, and loads packaged frontend assets.
 - **Backend**: FastAPI (`backend/main.py`) + mitmproxy (`core.proxy.engine.ProxyEngine`) + SQLAlchemy async persistence (`core.storage`) + async event bus (`core.events.bus.EventBus`).
 - **Frontend**: React/Vite (`frontend/src`) calls the API through `frontend/src/api`, receives WebSocket updates, renders proxy/scanner/MITM/tools pages.
-- **OAST**: Go collaborator (`collaborator/`) for blind SSRF/XXE/DNS/HTTP interactions.
+- **OAST**: embedded Python collaborator (`backend/modules/collaborator/embedded.py`) for blind SSRF/XXE/DNS/HTTP interactions. It runs inside the backend process, so there is no third process to spawn, supervise or kill. The Go implementation in `collaborator/` is kept as a reference standalone server for remote deployments, not as a packaged runtime dependency.
 - **Packaged backend**: PyInstaller (`desktop/nyx-backend.spec`) embeds backend, mitmproxy native transports, scanner checks, wordlists, templates, frontend dist is supplied by Electron as extra resource.
+
+## Process model
+
+A packaged Nyx run has two long-lived processes:
+
+1. **Electron shell** (`Nyx.exe`): window, docked browser, terminal hand-off and
+   lifecycle. Hardware acceleration is disabled because the UI is tables/forms
+   and software compositing removes the GPU process from the idle footprint.
+2. **Python backend** (`nyx-backend.exe`): FastAPI, proxy engine, database,
+   scanner, crawler, fuzzer, collaborator listeners, scheduler and report
+   generation.
+
+The collaborator DNS/HTTP listeners are asyncio servers inside process 2. They
+are started by the backend lifespan and stopped with it; binding DNS on port 53
+may fail without privileges, in which case `/api/collaborator/health` reports a
+degraded listener instead of crashing the app. No `nyx-collaborator` process is
+spawned by the desktop shell.
+
+Terminal hand-off is deliberately narrow: the renderer asks the backend for a
+script, the backend validates the URL/parameter and HMAC-signs the script with
+a per-boot secret shared only with the Electron main process, and main verifies
+the signature before writing the file and opening the operator's terminal. The
+renderer never supplies executable content and cannot forge the signature.
 
 ## Request flow
 
@@ -82,7 +105,7 @@ SQLite `nyx.db` default; PostgreSQL via `DATABASE_URL=postgresql+asyncpg://...`.
 
 ## Packaging and demos
 
-- `desktop/nyx-backend.spec` collects `curl_cffi` submodules and native libraries; the Docker image installs `requirements-stealth.txt`; CI verifies `import curl_cffi` before PyInstaller.
+- `desktop/nyx-backend.spec` collects `curl_cffi` submodules and native libraries; the Docker image installs `requirements-stealth.txt`; CI verifies `import curl_cffi` before PyInstaller. The packaged resources contain the backend and frontend only: the embedded collaborator replaced the Go binary, so installers no longer ship an unused executable.
 - `desktop/demo/run-demo.mjs` builds and serves the frontend, then `workbench-demo.mjs` mocks the API at the network layer and captures `workbench-history.png`, `workbench-repeater.png` and `settings-stealth-preview.png`. The release workflow runs it on every `v*` tag and attaches the screenshots to the GitHub release.
 - `desktop/demo/browser-smoke.mjs` (npm run demo:browser) launches the real Electron shell in token mode, browses a local target, asserts the record is `source=browser`, records `browser-demo.webm`, and checks that the webview survives a Workbench tool switch. It is documented in [DEMO.md](DEMO.md).
 - `desktop/demo/electron-smoke.mjs` (npm run demo:electron) launches the source Electron shell and captures a shell screenshot without a backend.

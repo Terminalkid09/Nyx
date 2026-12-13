@@ -111,6 +111,20 @@ async def lifespan(app: FastAPI):
         raise
     TrafficStorageService(event_bus, settings.MAX_BODY_SIZE_BYTES)
 
+    # The collaborator used to be a third OS process (a Go helper). Its DNS
+    # and HTTP listeners now run on this event loop; a privileged DNS bind may
+    # fail, in which case OAST is reported as degraded instead of crashing.
+    app.state.collaborator = None
+    if settings.COLLABORATOR_EMBEDDED:
+        from modules.collaborator.embedded import EmbeddedCollaborator
+
+        collaborator = EmbeddedCollaborator(
+            http_port=settings.COLLABORATOR_HTTP_PORT,
+            dns_port=settings.COLLABORATOR_DNS_PORT,
+        )
+        await collaborator.start()
+        app.state.collaborator = collaborator
+
     ws_manager = WebSocketManager(event_bus)
     app.state.ws_manager = ws_manager
     app.state.event_bus = event_bus
@@ -332,6 +346,9 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down...")
     _shutdown_event.set()
     _shutdown_started.set()
+    collaborator = getattr(app.state, "collaborator", None)
+    if collaborator is not None:
+        await collaborator.stop()
     auto_scan_engine.stop()
     scheduled_scan_service.stop()
     await session_handling_engine.stop()

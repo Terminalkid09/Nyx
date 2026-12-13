@@ -17,4 +17,5 @@ contextBridge.exposeInMainWorld('nyxDesktop', {
   installLinuxCapture: () => ipcRenderer.invoke('install-linux-capture'),
   getApiKey: () => ipcRenderer.invoke('get-api-key'),
   getSessionToken: () => ipcRenderer.invoke('get-session-token'),
+  openTerminalHandoff: (payload) => ipcRenderer.invoke('open-terminal-handoff', payload),
 });

@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     API_PORT: int = 8000
     COLLABORATOR_URL: str = "http://localhost:8000"
     COLLABORATOR_DOMAIN: str = "localhost"
+    # The DNS/HTTP listener now runs inside the backend. 53 is the real DNS
+    # port but needs a privileged bind; a failure is reported as degraded
+    # rather than stopping the app.
+    COLLABORATOR_EMBEDDED: bool = True
+    COLLABORATOR_DNS_PORT: int = 53
+    COLLABORATOR_HTTP_PORT: int = 9999
     MAX_BODY_SIZE_BYTES: int = 10 * 1024 * 1024
     DEFAULT_SESSION_NAME: str = "Default Session"
     SECRET_KEY: str = ""

@@ -56,13 +56,13 @@ badges and exits without closing the running app.
 
 ### Build the Windows artifacts
 
-Build the backend and collaborator first, then the frontend and the installer:
+Build the backend first, then the frontend and the installer. The collaborator
+is embedded in the backend; no separate Go binary is packaged:
 
 ```bash
 python backend/scripts/install_deps.py
 pyinstaller --noconfirm desktop/nyx-backend.spec
-cd collaborator && go build -ldflags="-s -w" -o ../dist/nyx-collaborator.exe .
-cd ../frontend && npm ci && npm run build
+cd frontend && npm ci && npm run build
 cd ../desktop && npm ci && npm run dist -- --win --publish never
 npm run packaging:check
 npm run packaging:checksums
@@ -85,8 +85,9 @@ install. It is the test that decides whether the release is downloadable.
    (`%LOCALAPPDATA%\Programs\nyx-desktop`).
 4. Launch Nyx. Check the dashboard, the proxy port, `PROXIED` browser traffic,
    History and a Repeater request against a local target.
-5. Quit Nyx. Confirm no `Nyx.exe`, `nyx-backend.exe` or `nyx-collaborator.exe`
-   remains, the Windows system proxy is clear and IP forwarding is off.
+5. Quit Nyx. Confirm no `Nyx.exe` or `nyx-backend.exe` remains, the Windows
+   system proxy is clear and IP forwarding is off. The collaborator has no
+   process of its own.
 6. Reinstall over the previous version with Nyx closed. Confirm the data
    directory survives and the app starts.
 7. Uninstall from Settings → Apps. Confirm the program directory is removed and

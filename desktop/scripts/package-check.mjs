@@ -57,10 +57,6 @@ const version = pkg.version
 const platform = process.platform
 
 await requireFile(path.join(repo, 'dist', platform === 'win32' ? 'nyx-backend.exe' : 'nyx-backend'), 20_000_000)
-await requireFile(
-  path.join(repo, 'dist', platform === 'win32' ? 'nyx-collaborator.exe' : 'nyx-collaborator'),
-  1_000_000,
-)
 
 if (platform === 'win32') {
   const installer = path.join(dist, `Nyx-Setup-${version}.exe`)

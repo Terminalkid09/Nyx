@@ -43,7 +43,7 @@ The goal is to make Nyx feel like **one workbench**:
 | MITM | ARP/DHCP/NDP/RA, reactive ARP, Wi-Fi AP, CA portal, QUIC blocking, device discovery | Diagnostics live on a separate page; packet and HTTP views do not cross-link; IPv6 transparent interception is limited |
 | Stealth | `core/stealth.py`: per-host pacing, jitter, browser-like headers, backoff | No TLS fingerprint (JA3/JA4), no HTTP/2 settings/header-order control, no UA-CH, no per-tool profile, no detection regression suite |
 | Data | SQLite/PostgreSQL, requests, findings, sessions, projects, backup/export, retention | Retention FK bug (#5); no pagination/virtualization budget for 100k+ rows; Postgres test gap |
-| Desktop | Electron 43, PyInstaller backend, electron-builder, NSIS/MSI, auto-update, Go collaborator | Unsigned macOS builds; no Playwright browser shipped; Npcap not bundled/checked; installer/UAC path not exercised in CI |
+| Desktop | Electron 43, PyInstaller backend, electron-builder, NSIS/MSI, auto-update, embedded OAST collaborator | Unsigned macOS builds; no Playwright browser shipped; Npcap not bundled/checked; installer/UAC path not exercised in CI |
 | Docs | README, REFERENCE, ARCHITECTURE, PACKAGING, security/test docs | No contributor guide/CLA; no ADRs; roadmap and workbench behavior undocumented |
 
 ### 3.1 Delivered foundation (2026-12-07)
