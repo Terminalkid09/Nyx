@@ -83,6 +83,58 @@ def test_curl_is_shell_quoted_and_has_no_raw_newlines():
     assert "--data-raw" in cmd
 
 
+def test_sensitive_headers_are_redacted_in_snapshots():
+    snap = request_snapshot(
+        _captured(
+            request_headers={
+                "Authorization": "Bearer live-secret",
+                "Cookie": "session=live-secret",
+                "X-Api-Key": "live-key",
+                "X-Test": "keep",
+            }
+        )
+    )
+
+    assert snap["headers"]["Authorization"] == "[REDACTED]"
+    assert snap["headers"]["Cookie"] == "[REDACTED]"
+    assert snap["headers"]["X-Api-Key"] == "[REDACTED]"
+    assert snap["headers"]["X-Test"] == "keep"
+
+
+def test_response_snapshot_redacts_set_cookie():
+    snap = response_snapshot(
+        _captured(
+            response_headers={
+                "Set-Cookie": "session=live-secret",
+                "Content-Type": "text/html",
+            }
+        )
+    )
+
+    assert snap["headers"]["Set-Cookie"] == "[REDACTED]"
+    assert snap["headers"]["Content-Type"] == "text/html"
+
+
+def test_curl_redacts_credentials_and_drops_derived_headers():
+    cmd = build_curl(
+        _captured(
+            request_headers={
+                "Authorization": "Bearer live-secret",
+                "Cookie": "session=live-secret",
+                "Host": "example.test",
+                "Content-Length": "19",
+                "X-Test": "keep",
+            }
+        )
+    )
+
+    assert "live-secret" not in cmd
+    assert "[REDACTED]" in cmd
+    assert "Host:" not in cmd
+    assert "Content-Length:" not in cmd
+    assert "X-Test: keep" in cmd
+
+
 def test_response_snapshot_is_none_without_a_response():
     assert response_snapshot(_captured(response_status=None, response_headers=None)) is None
 
@@ -107,7 +159,14 @@ async def evidence_client():
             url="https://example.test/login?next=/home",
             host="example.test",
             path="/login",
-            request_headers={"Content-Type": "application/json", "X-Test": "a'b"},
+            request_headers={
+                "Content-Type": "application/json",
+                "X-Test": "a'b",
+                "Authorization": "Bearer live-secret",
+                "Cookie": "session=live-secret",
+                "Host": "example.test",
+                "Content-Length": "19",
+            },
             request_body='{"user":"admin"}',
             response_status=200,
             response_reason="OK",
@@ -178,6 +237,14 @@ async def test_finding_evidence_returns_snapshots_curl_and_repeater(evidence_cli
     assert data["repeater"]["url"].endswith("/login?next=/home")
     assert data["repeater"]["body"] == '{"user":"admin"}'
     assert data["evidence"] == "payload: ' OR 1=1"
+
+    # Credentials never leave the machine inside evidence or a replay command.
+    assert data["request"]["headers"]["Authorization"] == "[REDACTED]"
+    assert data["request"]["headers"]["Cookie"] == "[REDACTED]"
+    assert data["repeater"]["headers"]["Authorization"] == "[REDACTED]"
+    assert "live-secret" not in data["curl"]
+    assert "Host:" not in data["curl"]
+    assert "Content-Length:" not in data["curl"]
 
 
 @pytest.mark.asyncio

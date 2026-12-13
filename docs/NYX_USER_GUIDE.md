@@ -162,6 +162,10 @@ Runs automatically on proxied traffic:
 - Findings appear in **Scanner → Passive Findings**
 - Filter by severity (Critical, High, Medium, Low, Info)
 - Click a finding for details, evidence, and remediation
+- Evidence and the copyable `curl` command redact `Authorization`, `Cookie`,
+  `Set-Cookie`, `Proxy-Authorization`, `X-API-Key`, `X-Auth-Token` and
+  `X-CSRF-Token` as `[REDACTED]`, and omit `Host`/`Content-Length`. Add your
+  own token before replaying
 - Use **Retest** to verify if the vulnerability persists
 
 ### Active Scanner
