@@ -283,8 +283,12 @@ class PacketCapture:
             with self._stats_lock:
                 self._stats["packets_received"] += 1
                 self._stats["bytes_received"] += len(raw_pkt.raw_bytes)
+            # Never block the sniffer thread on a full queue: a 0.5s put
+            # timeout turns a busy capture into a slow Stop (scapy's stop
+            # joins this callback) and holds the capture while the consumer
+            # drains. Drop the packet and count it instead.
             try:
-                self._packet_queue.put(raw_pkt, timeout=0.5)
+                self._packet_queue.put_nowait(raw_pkt)
             except queue.Full:
                 with self._stats_lock:
                     self._stats["packets_dropped"] += 1
@@ -294,19 +298,32 @@ class PacketCapture:
             logger.debug("Capture handler error: %s", e)
 
     def stop(self) -> None:
-        """Stop the sniffer and drain its thread."""
+        """Stop the sniffer and drain its thread in bounded time.
+
+        ``AsyncSniffer.stop()`` joins by default, so under load it could wait
+        for a callback that was blocked on the packet queue. The callback no
+        longer blocks and the join is bounded: a stuck driver call must not
+        hold the whole Stop request for five seconds.
+        """
         if not self._running:
             return
         self._running = False
         if self._sniffer is not None:
             try:
+                self._sniffer.stop(join=False)
+            except TypeError:
+                # Older scapy without the join keyword.
                 self._sniffer.stop()
             except Exception as e:
                 logger.debug("Sniffer stop error: %s", e)
             try:
-                self._sniffer.join(timeout=5)
+                self._sniffer.join(timeout=2)
             except Exception:
                 pass
+            if self._sniffer.thread is not None and self._sniffer.thread.is_alive():
+                logger.warning(
+                    "Sniffer thread still alive 2s after stop; detaching it"
+                )
             self._sniffer = None
         with self._stats_lock:
             received = self._stats["packets_received"]

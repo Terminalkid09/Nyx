@@ -20,7 +20,7 @@ import logging
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -46,6 +46,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/network", tags=["network"])
 
 _network_engine = None
+# The last stopped capture. Its bounded buffers stay readable (packets,
+# frames, streams, QUIC, .pcap export) until a new capture starts, so Stop no
+# longer wipes the capture the user just made.
+_last_engine = None
+_last_meta: Optional[dict] = None
 _capture_task: Optional[asyncio.Task] = None
 _event_bus = None
 _stats_collector = StatsCollector()
@@ -216,11 +221,13 @@ class NetworkStatus(BaseModel):
     arp_detector: Optional[dict] = None
     # Aggregated QUIC connection summaries (one row per DCID, not per datagram).
     quic_connections: int = 0
-    # "live" | "import" | "idle" — the read endpoints serve the import engine
-    # while no capture is running.
+    # "live" | "stopped" | "import" | "idle" — the read endpoints serve the
+    # last stopped capture or the import engine while no capture is running.
     mode: str = "idle"
     import_file: Optional[str] = None
     import_packets: int = 0
+    # Present in "stopped": when the snapshot was taken and what it holds.
+    last_capture: Optional[dict] = None
 
 
 class CaptureStartRequest(BaseModel):
@@ -314,8 +321,13 @@ def _proxy_link(ft: FiveTuple) -> Optional[dict]:
 
 
 def _read_engine():
-    """Engine served by read-only endpoints: live capture, else offline import."""
-    return _network_engine or _import_engine
+    """Engine served by read-only endpoints: live, import, else last stopped.
+
+    Keeping the stopped engine referenced preserves its bounded buffers: the
+    old code dropped it, so the packets/frames/streams and the .pcap export
+    vanished the moment Stop completed.
+    """
+    return _network_engine or _import_engine or _last_engine
 
 
 def _clear_import() -> None:
@@ -393,13 +405,22 @@ async def get_status():
     else:
         # Offline import: keep its own collector so live counters are untouched
         # and switching back to a capture does not mix the two.
-        stats = read_engine.stats_collector.get_stats(tcp_count, udp_count)
+        collector = getattr(read_engine, "stats_collector", None) or _stats_collector
+        stats = collector.get_stats(tcp_count, udp_count)
+
+    stopped = engine is None and read_engine is _last_engine
+    mode = (
+        "live" if engine is not None
+        else "import" if read_engine is _import_engine
+        else "stopped"
+    )
+    meta = _last_meta or {}
 
     return NetworkStatus(
         running=engine is not None,
-        interface=engine.interface if engine is not None else "",
-        bpf_filter=engine.bpf_filter if engine is not None else "",
-        pcap_path=engine.pcap_path if engine is not None else None,
+        interface=engine.interface if engine is not None else meta.get("interface", ""),
+        bpf_filter=engine.bpf_filter if engine is not None else meta.get("bpf_filter", ""),
+        pcap_path=engine.pcap_path if engine is not None else meta.get("pcap_path"),
         stats=stats.to_dict(),
         tcp_streams=tcp_count,
         udp_flows=udp_count,
@@ -419,9 +440,10 @@ async def get_status():
             if engine is not None and hasattr(engine, "arp_detector") else None
         ),
         quic_connections=len(getattr(read_engine, "quic_connections", {}) or {}),
-        mode="live" if engine is not None else "import",
+        mode=mode,
         import_file=(_import_meta or {}).get("filename"),
         import_packets=(_import_meta or {}).get("packets", 0),
+        last_capture=meta if stopped else None,
     )
 
 
@@ -559,7 +581,7 @@ async def clear_import():
 
 @router.post("/capture/start", response_model=dict)
 async def start_capture(request: CaptureStartRequest):
-    global _network_engine, _capture_task
+    global _network_engine, _capture_task, _last_engine, _last_meta
 
     async with _capture_lock:
         if _network_engine:
@@ -626,6 +648,11 @@ async def start_capture(request: CaptureStartRequest):
                 detail="Capture start failed — check the interface and BPF filter",
             ) from e
 
+        # The new capture replaces the previous snapshot only now that the
+        # sniffer is actually running: a failed start keeps the last capture.
+        _last_engine = None
+        _last_meta = None
+
         _capture_task = asyncio.create_task(engine.run_async())
 
         # Wire the stats aggregation task to the engine's live collector
@@ -668,13 +695,14 @@ async def start_capture(request: CaptureStartRequest):
 
 @router.post("/capture/stop", response_model=CaptureStopResponse)
 async def stop_capture():
-    global _network_engine, _capture_task
+    global _network_engine, _capture_task, _last_engine, _last_meta
 
     async with _capture_lock:
         if not _network_engine:
             return CaptureStopResponse(packets_captured=0, pcap_path=None)
 
-        pcap_path = _network_engine.pcap_path
+        engine = _network_engine
+        pcap_path = engine.pcap_path
         packet_count = _stats_collector._stats.packets_total
 
         # Stop the stats aggregation task
@@ -703,13 +731,31 @@ async def stop_capture():
                 pass
             _cleanup_task = None
 
-        await _network_engine.stop()
+        await engine.stop()
+        # Keep the stopped engine readable instead of dropping its buffers.
+        _last_engine = engine
+        _last_meta = {
+            "stopped_at": datetime.now(timezone.utc).isoformat(),
+            "packets": packet_count,
+            "frames": len(engine.recent_frames),
+            "interface": engine.interface,
+            "bpf_filter": engine.bpf_filter,
+            "pcap_path": pcap_path,
+        }
         _network_engine = None
 
         if _capture_task:
-            _capture_task.cancel()
+            # Let the drain loop hand the packets already queued to the
+            # decoders before cancelling: cancelling first threw away the
+            # last moments of the capture.
             try:
-                await _capture_task
+                await asyncio.wait_for(_capture_task, timeout=2.0)
+            except asyncio.TimeoutError:
+                _capture_task.cancel()
+                try:
+                    await _capture_task
+                except asyncio.CancelledError:
+                    pass
             except asyncio.CancelledError:
                 pass
             _capture_task = None

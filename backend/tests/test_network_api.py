@@ -6,6 +6,8 @@ Tests the actual HTTP endpoints: /api/network/status, /capture/start,
 import asyncio
 import threading
 import time
+from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -87,6 +89,8 @@ def stub_engine(monkeypatch):
     monkeypatch.setattr(engine_module, "NetworkEngine", _StubNetworkEngine)
     monkeypatch.setattr(net_module, "_network_engine", None)
     monkeypatch.setattr(net_module, "_capture_task", None)
+    monkeypatch.setattr(net_module, "_last_engine", None)
+    monkeypatch.setattr(net_module, "_last_meta", None)
     _StubNetworkEngine.instances = []
     yield _StubNetworkEngine
     # Ensure a stopped state for whatever runs next (order-independence).
@@ -211,6 +215,61 @@ class TestCaptureStopAPI:
         resp = client.get("/api/network/status", headers=auth_headers)
         assert resp.json()["running"] is False
 
+    def test_stop_keeps_the_last_capture_readable(
+        self, client, auth_headers, stub_engine
+    ):
+        """Stop must not drop the buffers: the snapshot stays queryable."""
+        from api.routes import network as net_module
+
+        client.post("/api/network/capture/start",
+                   json={"interface": "Wi-Fi"}, headers=auth_headers)
+        engine = net_module._network_engine
+        engine.recent_packets = [{"seq": 1}]
+        engine.recent_frames = [{"frame_type": "tcp_frame"}]
+
+        resp = client.post("/api/network/capture/stop", headers=auth_headers)
+        assert resp.status_code == 200
+
+        status = client.get("/api/network/status", headers=auth_headers).json()
+        assert status["running"] is False
+        assert status["mode"] == "stopped"
+        assert status["packets_buffered"] == 1
+        assert status["frames_buffered"] == 1
+        assert status["last_capture"]["interface"] == "Wi-Fi"
+        assert status["last_capture"]["stopped_at"]
+
+    def test_stop_keeps_the_lists_after_the_capture(
+        self, client, auth_headers, stub_engine
+    ):
+        """The read endpoints serve the snapshot, not an empty list."""
+        from api.routes import network as net_module
+
+        client.post("/api/network/capture/start",
+                   json={"interface": "Wi-Fi"}, headers=auth_headers)
+        engine = net_module._network_engine
+        engine.recent_packets = [{"seq": 1}]
+        client.post("/api/network/capture/stop", headers=auth_headers)
+
+        assert net_module._read_engine() is engine
+        assert client.get("/api/network/packets", headers=auth_headers).status_code == 200
+
+    def test_start_replaces_the_stopped_snapshot(
+        self, client, auth_headers, stub_engine
+    ):
+        """A new capture drops the previous snapshot after it starts."""
+        from api.routes import network as net_module
+
+        client.post("/api/network/capture/start",
+                   json={"interface": "Wi-Fi"}, headers=auth_headers)
+        client.post("/api/network/capture/stop", headers=auth_headers)
+        assert net_module._last_engine is not None
+
+        client.post("/api/network/capture/start",
+                   json={"interface": "Wi-Fi"}, headers=auth_headers)
+        assert net_module._last_engine is None
+        assert client.get("/api/network/status", headers=auth_headers).json()["mode"] == "live"
+        client.post("/api/network/capture/stop", headers=auth_headers)
+
 
 class TestNetworkDataAPI:
     """GET /api/network/packets, /frames, /streams"""
@@ -265,6 +324,22 @@ class TestExportAPI:
         assert resp.status_code in (200, 404)
         if resp.status_code == 200:
             assert resp.headers["content-type"] == "application/vnd.tcpdump.pcap"
+
+    def test_export_works_after_stop(self, client, auth_headers, stub_engine):
+        """The stopped snapshot is still exported as .pcap."""
+        from api.routes import network as net_module
+
+        client.post("/api/network/capture/start",
+                   json={"interface": "Wi-Fi"}, headers=auth_headers)
+        net_module._network_engine.recent_raw_packets = [
+            SimpleNamespace(timestamp=datetime.now(), raw_bytes=b"\x00" * 60)
+        ]
+        client.post("/api/network/capture/stop", headers=auth_headers)
+
+        resp = client.get("/api/network/export", headers=auth_headers)
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "application/vnd.tcpdump.pcap"
+        assert len(resp.content) > 24  # pcap global header + one packet
 
 
 class TestStreamFramesAPI:
