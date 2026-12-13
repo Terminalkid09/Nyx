@@ -54,6 +54,50 @@ The exact table and the discovery counts are in
 real end-to-end check, not a statistical benchmark: it has few cases, and it
 does not replace the OWASP ground truth.
 
+## Format, exploit and hand-off lab (Docker)
+
+`lab/` is a deliberately vulnerable Python stdlib target for the multi-format
+layer. It binds only to `127.0.0.1:18099`; `docker-compose.yml` puts it on the
+private network `nyx-format-lab`, and the test runner is a separate image.
+
+```bash
+docker compose -f benchmarks/lab/docker-compose.yml build lab runner
+docker compose -f benchmarks/lab/docker-compose.yml up -d lab
+NYX_DOCKER_LAB=http://127.0.0.1:18099 PYTHONPATH=backend \
+  python -m pytest backend/tests/integration/test_format_matrix_docker.py -q
+docker compose -f benchmarks/lab/docker-compose.yml down -v
+```
+
+Last local run: **48 passed in 11.20 s**. The matrix covers CMDi, SQLi and path
+traversal across query, form, JSON, XML, multipart, GraphQL variables, cookie,
+header and path locations (27 family×location combinations), 18 specialized
+checks, signed CMDi/SQLi PoCs and a signed terminal hand-off. The hand-off test
+only proves that the generated script runs inside the disposable runner; it is
+not executed on the host. CI runs the same suite in the **Format lab (Docker)**
+job. This is plumbing/exploit verification, not a detection percentage.
+
+## Passive scan of an authorized real site
+
+The harness sends only GET requests, same origin, at most the configured page
+count and rate. It does not submit forms, log in, guess paths or fuzz query
+strings unless the operator explicitly changes the flags.
+
+```bash
+PYTHONPATH=backend python benchmarks/passive_scan.py \
+  --base-url https://www.photosamo.com/ --max-pages 300 --rps 2 \
+  --output benchmarks/results/photosamo-passive.json
+```
+
+On 13 December 2026 (owner-authorized), the run fetched **14 canonical URLs**,
+ran **2,954 checks**, and found **14 findings, 0 critical, no confirmed SQLi,
+XSS, CMDi, traversal, GraphQL or open redirect**. The real issues were missing
+CSP, HSTS, X-Frame-Options, X-Content-Type-Options and Referrer-Policy; the
+remaining items were a proxy `Server` header and cache-busting static assets
+(informational). The version-aware fingerprint reported WordPress 7.2 and
+AIOSEO 5.0.4; the latter is a version-range advisory, not an executed exploit.
+Details and limits are in [../docs/BENCHMARKS.md](../docs/BENCHMARKS.md) section
+5. The raw JSON is ignored by git.
+
 ## ZAP baseline
 
 ```bash
@@ -153,12 +197,12 @@ run is not one atomic process.
 `cd desktop && npm run e2e` runs the real Electron shell, backend and proxy
 against `desktop/demo/target_server.py`. The last run passed **28/28 checks, 0
 skipped**: Repeater, Interceptor, WebSocket pause/edit/forward, active scanner,
-Crawler (**7 URLs, 3 forms**), Site Map directory discovery (**3 paths from 79
-requests**), Attack Path (**100 nodes, 142 edges**), Intruder (**45/45 payload
-requests**), Recommendations, Reporter (**114 stored findings**), terminal
-hand-off, differential verifier, Auto Exploit (**8 probes**), A/B Test, OpenAPI
-import, Match & Replace, QUIC policy, external testfire.net and live RoE
-deactivation. These are functional results, not a detection rate.
+Crawler (**7 URLs, 3 forms**), Site Map directory discovery (**3 paths**),
+Attack Path (**98 nodes, 151 edges**), Intruder (**45/45 payload requests**),
+Recommendations, Reporter (**98 stored findings**), terminal hand-off,
+differential verifier, Auto Exploit (**8 probes**), A/B Test, OpenAPI import,
+Match & Replace, QUIC policy, external testfire.net and live RoE deactivation.
+These are functional results, not a detection rate.
 
 `cd desktop && NYX_SOAK_MINUTES=2 npm run soak` passed four samples with no
 failures. Windows 11, source Electron + source backend: Electron **498–528
