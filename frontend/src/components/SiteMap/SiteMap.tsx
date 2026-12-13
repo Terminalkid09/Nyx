@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ChevronDown,
@@ -10,7 +10,12 @@ import {
   RefreshCw,
   Search,
   AlertTriangle,
+  FolderSearch,
+  Play,
+  Square,
+  X,
 } from 'lucide-react'
+import { WordlistSelect } from '../Wordlists/WordlistSelect'
 import { apiClient } from '../../api/client'
 import { useSessionStore } from '../../store/useSessionStore'
 
@@ -33,6 +38,15 @@ interface SiteMapData {
   total_hosts: number
   total_paths: number
   truncated: boolean
+}
+
+interface DiscoveredPath {
+  url: string
+  path: string
+  method: string
+  status_code: number
+  size: number
+  time_ms: number
 }
 
 const statusColor = (status: number) => {
@@ -63,6 +77,16 @@ export function SiteMap() {
   const [filter, setFilter] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [copied, setCopied] = useState<string | null>(null)
+  const [showDiscovery, setShowDiscovery] = useState(false)
+  const [discoveryTarget, setDiscoveryTarget] = useState('')
+  const [discoveryWordlist, setDiscoveryWordlist] = useState('')
+  const [discoveryExtensions, setDiscoveryExtensions] = useState('')
+  const [discoveryJobId, setDiscoveryJobId] = useState<string | null>(null)
+  const [discoveryStatus, setDiscoveryStatus] = useState('')
+  const [discoveryProgress, setDiscoveryProgress] = useState({ completed: 0, total: 0 })
+  const [discovered, setDiscovered] = useState<DiscoveredPath[]>([])
+  const [discoveryError, setDiscoveryError] = useState('')
+  const discoveryPoll = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -88,6 +112,86 @@ export function SiteMap() {
   useEffect(() => {
     load()
   }, [load])
+
+  useEffect(() => () => {
+    if (discoveryPoll.current) clearInterval(discoveryPoll.current)
+  }, [])
+
+  const stopDiscoveryPoll = () => {
+    if (discoveryPoll.current) {
+      clearInterval(discoveryPoll.current)
+      discoveryPoll.current = null
+    }
+  }
+
+  const pollDiscovery = (jobId: string) => {
+    stopDiscoveryPoll()
+    discoveryPoll.current = setInterval(async () => {
+      try {
+        const { data: job } = await apiClient.get(`/api/content-discovery/status/${jobId}`)
+        setDiscoveryStatus(job.status)
+        setDiscoveryProgress({ completed: job.completed, total: job.total })
+        if (Array.isArray(job.discovered) && job.discovered.length > 0) {
+          setDiscovered(job.discovered)
+        }
+        if (['done', 'cancelled', 'error', 'blocked'].includes(job.status)) {
+          stopDiscoveryPoll()
+          if (job.status === 'done') load()
+        }
+      } catch (err: any) {
+        stopDiscoveryPoll()
+        setDiscoveryError(err?.response?.data?.detail || err?.message || 'Discovery status failed')
+      }
+    }, 2000)
+  }
+
+  const startDiscovery = async () => {
+    if (!discoveryTarget.trim() || !discoveryWordlist) {
+      setDiscoveryError('A target URL and a wordlist are required.')
+      return
+    }
+    if (!activeSessionId) {
+      setDiscoveryError('Select an active session before running discovery.')
+      return
+    }
+    setDiscoveryError('')
+    setDiscovered([])
+    setDiscoveryProgress({ completed: 0, total: 0 })
+    setDiscoveryStatus('pending')
+    try {
+      const extensions = discoveryExtensions
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean)
+      const { data } = await apiClient.post('/api/content-discovery/start', {
+        target_url: discoveryTarget.trim(),
+        wordlist_path: discoveryWordlist,
+        extensions: extensions.length > 0 ? extensions : [''],
+        methods: ['GET'],
+        throttle_ms: 0,
+        session_id: activeSessionId,
+        concurrency: 20,
+        recursive: false,
+        max_depth: 1,
+      })
+      setDiscoveryJobId(data.job_id)
+      pollDiscovery(data.job_id)
+    } catch (err: any) {
+      setDiscoveryError(err?.response?.data?.detail || err?.message || 'Could not start discovery')
+      setDiscoveryStatus('')
+    }
+  }
+
+  const stopDiscovery = async () => {
+    if (!discoveryJobId) return
+    try {
+      await apiClient.post(`/api/content-discovery/stop/${discoveryJobId}`)
+      setDiscoveryStatus('cancelled')
+      stopDiscoveryPoll()
+    } catch (err: any) {
+      setDiscoveryError(err?.response?.data?.detail || err?.message || 'Could not stop discovery')
+    }
+  }
 
   const hosts = useMemo(() => {
     if (!data) return []
@@ -139,15 +243,147 @@ export function SiteMap() {
               Every host and path captured in this session, aggregated like Burp's target tree.
             </p>
           </div>
-          <button
-            onClick={load}
-            disabled={loading}
-            className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-gray-700 bg-gray-900 hover:bg-gray-800 disabled:opacity-50 text-gray-300 transition-colors"
-          >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            Refresh
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => {
+                setShowDiscovery((visible) => !visible)
+                if (!discoveryTarget && data?.hosts[0]) {
+                  setDiscoveryTarget(`http://${data.hosts[0].host}`)
+                }
+              }}
+              className={`flex items-center gap-2 px-3 py-2 text-xs rounded-lg border transition-colors ${
+                showDiscovery
+                  ? 'border-purple-700 bg-purple-900/30 text-purple-200'
+                  : 'border-gray-700 bg-gray-900 hover:bg-gray-800 text-gray-300'
+              }`}
+            >
+              <FolderSearch size={13} />
+              Discover
+            </button>
+            <button
+              onClick={load}
+              disabled={loading}
+              className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-gray-700 bg-gray-900 hover:bg-gray-800 disabled:opacity-50 text-gray-300 transition-colors"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              Refresh
+            </button>
+          </div>
         </div>
+
+        {showDiscovery && (
+          <div className="mb-4 rounded-xl border border-purple-900/50 bg-purple-950/10 p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-gray-200 flex items-center gap-2">
+                  <FolderSearch size={14} className="text-purple-400" />
+                  Directory discovery
+                </h2>
+                <p className="text-xs text-gray-500 mt-1">
+                  Runs the bundled content-discovery engine against this base URL. It is wordlist-bound:
+                  a miss means the path was not in the list, not that it does not exist.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowDiscovery(false)}
+                className="p-1 rounded text-gray-500 hover:text-gray-200 hover:bg-gray-800"
+                aria-label="Close directory discovery"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] text-gray-500 mb-1">Base URL</label>
+                <input
+                  value={discoveryTarget}
+                  onChange={(event) => setDiscoveryTarget(event.target.value)}
+                  placeholder="http://127.0.0.1:4280"
+                  className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs text-gray-200 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-gray-500 mb-1">Wordlist</label>
+                <WordlistSelect value={discoveryWordlist} onChange={setDiscoveryWordlist} compact />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[10px] text-gray-500 mb-1">
+                  Extensions (comma-separated; empty means the raw word)
+                </label>
+                <input
+                  value={discoveryExtensions}
+                  onChange={(event) => setDiscoveryExtensions(event.target.value)}
+                  placeholder=".php,.bak,.txt"
+                  className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs text-gray-200 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={startDiscovery}
+                disabled={['pending', 'running'].includes(discoveryStatus) || !discoveryWordlist || !discoveryTarget.trim()}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-xs font-medium text-white"
+              >
+                <Play size={12} /> Start discovery
+              </button>
+              {['pending', 'running'].includes(discoveryStatus) && (
+                <button
+                  onClick={stopDiscovery}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-red-800 text-red-300 hover:bg-red-950/40 text-xs"
+                >
+                  <Square size={11} /> Stop
+                </button>
+              )}
+              {discoveryStatus && (
+                <span className="text-[11px] text-gray-400">
+                  {discoveryStatus}
+                  {discoveryProgress.total > 0 &&
+                    ` · ${discoveryProgress.completed}/${discoveryProgress.total} requests`}
+                </span>
+              )}
+              {discovered.length > 0 && (
+                <span className="text-[11px] text-emerald-400">{discovered.length} paths found</span>
+              )}
+            </div>
+
+            {discoveryError && (
+              <div role="alert" className="text-[11px] text-red-300 bg-red-950/30 border border-red-900/50 rounded p-2">
+                {discoveryError}
+              </div>
+            )}
+
+            {discovered.length > 0 && (
+              <div className="max-h-64 overflow-auto rounded border border-gray-800 bg-gray-950/60">
+                <table className="w-full text-[11px]">
+                  <thead className="sticky top-0 bg-gray-950 text-gray-500">
+                    <tr className="border-b border-gray-800">
+                      <th className="text-left px-2 py-1.5 font-medium">Status</th>
+                      <th className="text-left px-2 py-1.5 font-medium">Path</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Size</th>
+                      <th className="text-right px-2 py-1.5 font-medium">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {discovered.map((item) => (
+                      <tr key={`${item.method}-${item.url}`} className="border-b border-gray-900/70 hover:bg-gray-900/50">
+                        <td className="px-2 py-1 font-mono">
+                          <span className={`px-1.5 py-0.5 rounded border ${statusColor(item.status_code)}`}>
+                            {item.status_code}
+                          </span>
+                        </td>
+                        <td className="px-2 py-1 font-mono text-gray-300 break-all">{item.path || item.url}</td>
+                        <td className="px-2 py-1 text-right text-gray-500">{item.size}B</td>
+                        <td className="px-2 py-1 text-right text-gray-500">{item.time_ms}ms</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-3 mb-4">
           <div className="flex-1 min-w-[220px] flex items-center gap-2 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 focus-within:border-purple-500">

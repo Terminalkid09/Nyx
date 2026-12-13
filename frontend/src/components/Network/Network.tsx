@@ -309,11 +309,11 @@ export function Network() {
     // first 2s tick of a running capture.
     loadLists()
     const interval = setInterval(() => {
-      if (status?.running) {
+      if (!document.hidden && status?.running) {
         loadStatus()
         loadLists()
       }
-    }, 2000)
+    }, 4000)
     return () => clearInterval(interval)
   }, [loadStatus, loadLists, loadInterfaces, status?.running])
 

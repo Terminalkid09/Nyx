@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Globe, Play, XCircle, Settings, List, FileText, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import {  } from '../../api/client'
 import {
@@ -7,6 +8,7 @@ import {
 } from '../../api/endpoints/crawler'
 import { useJobsStore } from '../../store/useJobsStore'
 import { useSessionStore } from '../../store/useSessionStore'
+import { EmptyState } from '../ui/EmptyState'
 
 function KeyValueEditor({ pairs, onChange, keyPlaceholder, valuePlaceholder }: {
   pairs: [string, string][]
@@ -179,6 +181,8 @@ function LoginMacroEditor({ steps, onChange }: {
 
 export function Crawler() {
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const location = useLocation()
+  const appliedNav = useRef('')
   const { jobs: storedJobs, setJob: storeJob, clearJob: clearStoredJob } = useJobsStore()
   const [startUrl, setStartUrl] = useState('')
   const [maxDepth, setMaxDepth] = useState(3)
@@ -210,6 +214,13 @@ export function Crawler() {
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const startTimeRef = useRef<number>(0)
+
+  useEffect(() => {
+    if (appliedNav.current === location.key) return
+    appliedNav.current = location.key
+    const state = (location.state || {}) as { url?: string }
+    if (state.url) setStartUrl(state.url)
+  }, [location.key, location.state])
 
   const startCrawlHandler = async () => {
     if (!startUrl) return
@@ -573,7 +584,15 @@ export function Crawler() {
                   <span className="text-xs text-gray-500">Forms: {forms.length}</span>
                 </div>
                 <div className="bg-gray-900 border border-gray-800 rounded p-2 max-h-60 overflow-auto">
-                  {discovered.length === 0 && <div className="text-xs text-gray-600 italic">No URLs discovered yet</div>}
+                  {discovered.length === 0 && (
+                    <EmptyState
+                      icon={Globe}
+                      title="No URLs discovered yet"
+                      description="Start a crawl; discovered pages appear here as the scope allows."
+                      compact
+                      className="border-0 bg-transparent"
+                    />
+                  )}
                   {(discovered || []).map((url, i) => (
                     <div key={i} className="text-xs text-gray-400 font-mono truncate py-0.5 hover:text-gray-200 cursor-pointer" title={url}>
                       {url}
@@ -595,7 +614,13 @@ export function Crawler() {
                     </button>
                   </div>
                   {endpoints.length === 0 && (
-                    <div className="text-xs text-gray-600 italic">No endpoints discovered yet</div>
+                    <EmptyState
+                      icon={FileText}
+                      title="No endpoints discovered yet"
+                      description="The Site Map fills after a crawl or a directory-discovery run."
+                      compact
+                      className="border-0 bg-transparent"
+                    />
                   )}
                   <div className="max-h-40 overflow-auto space-y-0.5">
                     {endpoints.map((endpoint, i) => (

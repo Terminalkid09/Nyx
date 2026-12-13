@@ -10,7 +10,8 @@
  *   - browser -> proxy -> unified history capture
  *   - Repeater round trip
  *   - SQLi/XSS active scanner detection
- *   - differential verifier, PoC executor, A/B IDOR and OpenAPI import
+ *   - crawler discovery, Intruder job, recommendations and report generation
+ *   - differential verifier, PoC executor, terminal hand-off, A/B IDOR and OpenAPI import
  *   - Match & Replace rewrite + persisted trace
  *   - HTTP request interception with an edited forward
  *   - WebSocket text/binary capture and frame interception
@@ -366,6 +367,87 @@ async function main() {
     assert.ok(findings.total >= 2, 'findings persisted')
     await gotoRoute(app, '/scanner')
     await screenshot(app.page, path.join(artifacts, '04-findings.png'))
+
+    // ── Crawler: real links and forms, not only a rendered route ──────────
+    const crawl = await app.api('POST', '/api/crawler/start', {
+      start_url: `${target.target}/`,
+      max_depth: 1,
+      max_pages: 8,
+      respect_robots_txt: true,
+      session_id: DEFAULT_SESSION_ID,
+    })
+    const crawlDone = await waitFor(async () => {
+      const job = await app.api('GET', `/api/crawler/status/${crawl.id}`)
+      return ['completed', 'stopped', 'failed'].includes(job.status) ? job : null
+    }, 120_000, 500, 'crawler job')
+    assert.equal(crawlDone.status, 'completed', `crawler status ${crawlDone.status}`)
+    assert.ok(crawlDone.discovered_urls.length >= 3, 'crawler discovered fewer than three URLs')
+    assert.ok(
+      crawlDone.discovered_urls.some((url) => url.includes('/product')),
+      'crawler did not discover the product links',
+    )
+    assert.ok(crawlDone.forms_found.length >= 1, 'crawler did not extract the search form')
+    record('Crawler discovered live links and forms', `${crawlDone.discovered_urls.length} URLs, ${crawlDone.forms_found.length} forms`)
+
+    // ── Intruder: a real job with a bundled wordlist ───────────────────────
+    const baseRequestId = findings.items?.[0]?.request_id || browserRecord.request_id || browserRecord.id
+    assert.ok(baseRequestId, 'a base request id is required for the Intruder job')
+    const fuzz = await app.api('POST', '/api/fuzzer/jobs', {
+      session_id: DEFAULT_SESSION_ID,
+      base_request_id: baseRequestId,
+      request_template: `GET /search?q=§q§ HTTP/1.1\r\nHost: ${new URL(target.target).host}\r\n\r\n`,
+      attack_type: 'sniper',
+      positions: [{ name: 'q', wordlist_path: 'xss.txt', processors: [] }],
+      grep_matches: [],
+      extractors: [],
+      rate_limit_rps: 20,
+      options: {},
+    })
+    const fuzzDone = await waitFor(async () => {
+      const job = await app.api('GET', `/api/fuzzer/jobs/${fuzz.id}`)
+      return ['done', 'failed', 'cancelled'].includes(job.status) ? job : null
+    }, 90_000, 500, 'Intruder job')
+    assert.equal(fuzzDone.status, 'done', `Intruder status ${fuzzDone.status}`)
+    assert.ok(fuzzDone.completed_requests > 0, 'Intruder completed no requests')
+    record('Intruder ran a real wordlist job', `${fuzzDone.completed_requests}/${fuzzDone.total_requests} requests`)
+
+    // ── Recommendations: why/confidence/prefill and a real execute action ──
+    const recs = await waitFor(async () => {
+      const body = await app.api('GET', '/api/recommendations?limit=50')
+      return body.recommendations?.length > 0 ? body : null
+    }, 30_000, 250, 'recommendations from findings')
+    const recommendation = recs.recommendations[0]
+    assert.ok(recommendation.why, 'recommendation has no explanation')
+    assert.equal(typeof recommendation.confidence, 'number')
+    assert.ok(recommendation.limits, 'recommendation has no limits')
+    assert.ok(recommendation.prefill, 'recommendation has no prefill')
+    const recAction = await app.api('POST', '/api/recommendations/execute', { rec_id: recommendation.id })
+    assert.ok(recAction.action?.redirect, 'recommendation execute returned no redirect')
+    assert.ok(recAction.action?.params?.url, 'recommendation execute returned no target URL')
+    record('Recommendations explain themselves and prefill the target tool', recommendation.rule_id)
+
+    // ── Reporter: a real report from the stored findings ───────────────────
+    const report = await app.api(
+      'POST',
+      `/api/reports/generate?session_id=${DEFAULT_SESSION_ID}&format=json`,
+    )
+    assert.ok(Array.isArray(report.findings), 'report JSON has no findings array')
+    assert.ok(report.findings.length >= 2, 'report contains fewer findings than the scanner stored')
+    record('Reporter generated a JSON report from stored findings', `${report.findings.length} findings`)
+
+    // ── Terminal hand-off: the script is generated, not executed ──────────
+    const terminalHandoff = await app.api('POST', '/api/auto-exploit/handoff', {
+      finding: { cwe: 'CWE-89', title: 'SQL Injection', url: `${target.target}/product?id=1`, param: 'id', location: 'query' },
+      url: `${target.target}/product?id=1`,
+      param: 'id',
+      session_id: DEFAULT_SESSION_ID,
+    })
+    assert.ok(terminalHandoff.filename, 'hand-off has no filename')
+    assert.ok(terminalHandoff.content.includes('NYX_TARGET'), 'hand-off script has no target variable')
+    assert.ok(terminalHandoff.content.includes('nyx-inject'), 'hand-off script has no injection helper')
+    assert.ok(!terminalHandoff.content.includes('\nnyx-inject '), 'hand-off must not auto-execute the helper')
+    assert.match(terminalHandoff.signature, /^[a-f0-9]{64}$/, 'hand-off is not signed for the desktop bridge')
+    record('Auto Exploit generated a signed terminal hand-off without executing it', terminalHandoff.shell)
 
     // ── Verifier / PoC / A-B / import ──────────────────────────────────────
     const verdict = await app.api('POST', '/api/auto-exploit/verify', {

@@ -7,6 +7,7 @@ import {
   type AttackPathNode,
 } from '../../api/endpoints/attackPath'
 import { useSessionStore } from '../../store/useSessionStore'
+import { EmptyState } from '../ui/EmptyState'
 
 const SEVERITY_COLUMNS = ['info', 'low', 'medium', 'high', 'critical'] as const
 const SEVERITY_RANK: Record<string, number> = {
@@ -205,13 +206,12 @@ export function AttackPath() {
       {loading ? (
         <div className="text-center py-16 text-gray-500 text-sm">Building attack path…</div>
       ) : !graph || graph.nodes.length === 0 ? (
-        <div className="text-center py-16 border border-dashed border-gray-800 rounded-lg">
-          <Waypoints className="w-9 h-9 text-gray-700 mx-auto mb-2" />
-          <p className="text-sm text-gray-400">No findings for this session yet.</p>
-          <p className="text-xs text-gray-600 mt-1">
-            Run passive or active scanning; the graph updates as findings are stored.
-          </p>
-        </div>
+        <EmptyState
+          icon={Waypoints}
+          title="No findings for this session yet"
+          description="Run passive or active scanning; the graph updates as findings are stored."
+          hint="Edges are inferred from stored findings and shared requests, not from exploitation."
+        />
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-4 text-[10px] text-gray-500">

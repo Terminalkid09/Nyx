@@ -48,7 +48,7 @@ export function Metrics() {
       }
     }
     load()
-    const interval = setInterval(load, 5000) // refresh every 5s
+    const interval = setInterval(() => { if (!document.hidden) load() }, 15000)
     return () => clearInterval(interval)
   }, [])
 

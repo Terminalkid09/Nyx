@@ -10,6 +10,7 @@ import { useSessionStore } from '../../store/useSessionStore'
 import { retestFinding, updateFinding } from '../../api/endpoints/triage'
 import { NyxFinding } from '../../types'
 import { Loader2, RefreshCw, AlertTriangle } from 'lucide-react'
+import { EmptyState } from '../ui/EmptyState'
 
 interface PassiveStats {
   available: boolean
@@ -53,6 +54,7 @@ export function PassiveFindings() {
   useEffect(() => {
     let mounted = true
     const loadStats = async () => {
+      if (document.hidden) return
       try {
         const { data } = await apiClient.get<PassiveStats>('/api/findings/passive/stats')
         if (mounted) setStats(data)
@@ -61,7 +63,7 @@ export function PassiveFindings() {
       }
     }
     loadStats()
-    const interval = setInterval(loadStats, 5000)
+    const interval = setInterval(loadStats, 15000)
     return () => { mounted = false; clearInterval(interval) }
   }, [])
 
@@ -193,9 +195,13 @@ export function PassiveFindings() {
           </div>
         )}
         {!loadingFindings && findings.length === 0 && !loadError ? (
-          <div className="text-gray-500 text-xs p-4 text-center">
-            No findings yet. Traffic is analyzed automatically as it passes through the proxy.
-          </div>
+          <EmptyState
+            compact
+            icon={AlertTriangle}
+            title="No passive findings yet"
+            description="The passive scanner analyses every captured exchange against 211 checks. An empty list means no check matched, not that the target is safe."
+            hint="Browse the target through the proxy, then retry. Active checks and authenticated areas are not covered by this panel."
+          />
         ) : (
           findings.map((f) => {
             const retestState = retesting[f.id] || 'idle'

@@ -118,7 +118,16 @@ export function Fuzzer() {
       headerLines = Object.entries(navState.headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')
     }
     const hdrs = headerLines ? headerLines.replace(/\r?\n/g, '\r\n') + '\r\n' : ''
-    const template = `${navState.method || 'GET'} ${path} HTTP/1.1\r\nHost: ${host}\r\n${hdrs}\r\n${navState.body || ''}`
+    let template = `${navState.method || 'GET'} ${path} HTTP/1.1\r\nHost: ${host}\r\n${hdrs}\r\n${navState.body || ''}`
+    // A recommendation knows the exact parameter. Mark its value with the
+    // Intruder §marker§ so the operator does not have to find it by hand.
+    if (navState.param) {
+      const name = String(navState.param).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const queryMarker = new RegExp(`([?&]${name}=)([^&\\s\\r\\n]+)`)
+      if (queryMarker.test(template)) {
+        template = template.replace(queryMarker, `$1§${navState.param}§`)
+      }
+    }
     setFuzzerTarget(navState.request_id || '', template)
     // The navigation state belongs to this location.key. Keep the effect from
     // re-applying it on every later render while the panel stays mounted.

@@ -71,7 +71,7 @@ export function Interceptor() {
 
   useEffect(() => {
     loadData()
-    const interval = setInterval(loadData, 3000)
+    const interval = setInterval(() => { if (!document.hidden) loadData() }, 5000)
     return () => clearInterval(interval)
   }, [])
 

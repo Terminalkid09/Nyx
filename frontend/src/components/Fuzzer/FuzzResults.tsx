@@ -1,4 +1,6 @@
 import { useState, useMemo } from 'react'
+import { ListChecks } from 'lucide-react'
+import { EmptyState } from '../ui/EmptyState'
 
 interface ResultRow {
   payload: Record<string, string>
@@ -188,9 +190,12 @@ export function FuzzResults({ results, grepMatchNames, extractorNames, loading, 
 
   if (results.length === 0) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <div className="text-gray-500 text-sm">No results yet.</div>
-      </div>
+      <EmptyState
+        icon={ListChecks}
+        title="No results yet"
+        description="Start an Intruder run or widen the match filters. Results appear one row per payload."
+        compact
+      />
     )
   }
 

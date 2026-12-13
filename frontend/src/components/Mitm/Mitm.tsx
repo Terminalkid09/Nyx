@@ -167,7 +167,7 @@ export function MitmPage() {
 
   useEffect(() => {
     fetchStatus()
-    const id = setInterval(fetchStatus, 3000)
+    const id = setInterval(() => { if (!document.hidden) fetchStatus() }, 5000)
     return () => clearInterval(id)
   }, [fetchStatus])
 

@@ -263,7 +263,7 @@ compares against the original response.
 | Source-assisted | `POST /api/source-scan` analyzes caller-supplied source text for weak hash/crypto and weak-random/trust-boundary patterns. It reads only the text in the request; the backend never opens a path from the payload. The OWASP adapter uses it for the hash/crypto cases whose digest/ciphertext is written to a file that is not served over HTTP. |
 | Non-query inputs | Checks declare `supported_locations`; the scanner passes the selected form/JSON/cookie/header parameter to checks that can mutate it, instead of silently running them with an empty query list. |
 | Retest/triage | Retest with a stored outcome, severity override, false-positive dismissal with evidence kept. |
-| Recommendations | When a finding is created, the recommender suggests the next action (fuzz, exploit, scan). |
+| Recommendations | When a finding is created, the recommender suggests the next action (fuzz, exploit, scan) with **why**, confidence and known limits. The card stays short; the click prefills the target tool (URL, parameter, finding and request id) so the operator does not retype context. |
 
 ### Scope of "all checks tested"
 
@@ -280,6 +280,7 @@ Do not read a green suite as "every check was proven against a live target".
 | Tool | What it does |
 |---|---|
 | Crawler | BFS + optional Playwright rendering + form extraction, canonical URLs, disk checkpoint/resume, Site Map inventory and handoff to the scan queue. |
+| Site Map | Crawl inventory plus a directory-discovery panel that reuses `/api/content-discovery`: wordlist, extensions, start/stop, live results and status/size comparison. |
 | Content Discovery | Wordlist-driven path discovery with status/size/redirect comparison, shared wordlist catalog, bounded concurrency and scope/RoE. |
 | Intruder (Fuzzer) | Sniper, battering ram, pitchfork and cluster bomb; positions in URL/headers/body; grep/extract; per-attack transport options; resume after restart; results stored one row per payload. |
 | Wordlists | One catalog for Intruder, Content Discovery and Scanner: bundled lists, categories, preview with line numbers, source/license, SHA-256, dedupe and request estimate. Custom lists are uploaded to `NYX_HOME/wordlists` and appear in the same picker. |
@@ -304,11 +305,11 @@ opt-in. These are the tools and the question each answers:
 | Tool | Question it answers | Status |
 |---|---|---|
 | **Comparer** | "What changed between these two responses?" | Shipped |
-| **Auto Exploit** | "Given this CWE/finding, what is a runnable PoC?" | Shipped. Generates PoCs for 22 CWE families (curl/Python/JS/HTML) and can execute the probe. CSRF and missing-auth are PoC-only because a 200 response is not proof. |
+| **Auto Exploit** | "Given this CWE/finding, what is a runnable PoC?" | Shipped. Generates PoCs for 22 CWE families (curl/Python/JS/HTML), can execute the probe, and can generate a **terminal hand-off** script for the host shell. The script contains the target, parameter, injection and helpers, but never auto-executes; the operator reviews it in their own terminal. It is HMAC-signed by the backend and verified by the Electron main process before it is written, so the renderer cannot inject its own script. CSRF and missing-auth are PoC-only because a 200 response is not proof. |
 | **Exploit Verifier** | "Is the injected response materially different from the baseline?" | Shipped. Sends baseline + injected, classifies status/body/time delta as confirmed/probable/unverified. It is evidence, not proof. |
 | **A/B Test** | "Does user B see user A's data, or does anonymous see it?" | Shipped. This is an access-control/IDOR differential, not UI experimentation: two identities plus an optional anonymous leg, same request, diffed response. It is useful precisely when a single-identity scanner cannot tell authorization from a shared public page. |
 | **Import API** | "I already have an OpenAPI document or a Burp export; can Nyx start from it?" | Shipped. Parses OpenAPI 2.0/3.x and Burp XML locally into an endpoint inventory with contract warnings; applying declared servers to the session scope is a separate opt-in. It sends no traffic. |
-| **Attack Path** | "Which findings chain into a path?" | Shipped graph view. |
+| **Attack Path** | "Which findings chain into a path?" | Shipped graph view built from stored findings and their target/parameter relationships. It is an investigation aid, not a claim that every edge was exploited. |
 | **WebSocket MSG** | "What frames were captured?" | Shipped; interception lives in the Interceptor page, the viewer is read-only evidence. |
 | **Smart Triage** | "What should I fix first?" | Shipped: severity grouping, retest, override, dismissal. |
 | **Auth Scan** | "Are there authentication/session weaknesses?" | Shipped (auth checks + auth tester). |
@@ -332,8 +333,10 @@ main Workflow.
 - **Compliance reports**: OWASP Top 10, PCI-DSS v4.0, GDPR Art. 32, NIS2
   Art. 21(2), ISO/IEC 27001:2022. Measures a scan cannot evidence are marked
   `NOT ASSESSED`, not "pass".
-- **OAST collaborator**: self-hosted Go server for DNS/HTTP callbacks; the
-  active OAST check uses it for blind XXE/SSRF.
+- **OAST collaborator**: embedded Python DNS/HTTP listener inside the backend
+  process; the active OAST check uses it for blind XXE/SSRF. The Go server in
+  `collaborator/` remains a reference standalone deployment, not a packaged
+  process.
 - **Live Audit**: passively audits traffic as it arrives.
 - **Metrics**: Prometheus endpoint and in-app counters.
 - **Backup/restore**: database backup endpoint and a documented restore path.

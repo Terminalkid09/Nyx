@@ -25,6 +25,7 @@ export function Sidebar() {
 
   useEffect(() => {
     const fetchBadges = async () => {
+      if (document.hidden) return
       try {
         const r = await apiClient.get('/api/recommendations/stats')
         const total = r.data.total || 0
@@ -32,7 +33,7 @@ export function Sidebar() {
       } catch {}
     }
     fetchBadges()
-    const interval = setInterval(fetchBadges, 10000)
+    const interval = setInterval(fetchBadges, 30000)
     return () => clearInterval(interval)
   }, [])
 

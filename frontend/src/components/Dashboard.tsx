@@ -96,6 +96,7 @@ export function Dashboard() {
   const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const loadData = () => {
+    if (document.hidden) return
     const params = activeSessionId ? { session_id: activeSessionId } : {}
     apiClient.get('/api/dashboard/stats', { params })
       .then(r => { setStats(r.data); setError('') })
@@ -117,7 +118,7 @@ export function Dashboard() {
         setActivePipelineId(running?.id || null)
       })
       .catch(() => {})
-    pollingRef.current = setInterval(loadData, 8000)
+    pollingRef.current = setInterval(loadData, 15000)
     return () => { if (pollingRef.current) clearInterval(pollingRef.current) }
   }, [activeSessionId])
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Globe, Trash2, RefreshCw, Binary } from 'lucide-react'
 import { listWSMessages, deleteWSMessage, WSMessage } from '../../api/endpoints/wsMessages'
+import { EmptyState } from '../ui/EmptyState'
 
 export function WebSocketMessages() {
   const [messages, setMessages] = useState<WSMessage[]>([])
@@ -25,7 +26,12 @@ export function WebSocketMessages() {
       {loading ? (
         <div className="text-center py-12 text-gray-500">Loading...</div>
       ) : messages.length === 0 ? (
-        <div className="text-center py-12 text-gray-500">No WebSocket messages captured.</div>
+        <EmptyState
+          icon={Globe}
+          title="No WebSocket frames captured"
+          description="Nyx records WebSocket text and binary frames only when a page opens a socket while capture is running."
+          hint="Open the target in the docked Browser from the Workbench, keep proxy capture on, then interact with the page. Frames appear here and in the WebSocket Viewer."
+        />
       ) : (
         <div className="space-y-2">
           {messages.map(m => (

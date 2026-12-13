@@ -115,6 +115,35 @@ one click. The map is aggregated in the backend, so it stays fast on sessions
 with tens of thousands of requests. When the capture is larger than the map
 limit, the header shows **partial** instead of silently hiding hosts.
 
+#### Directory discovery
+
+The same page has a **Directory discovery** panel for paths that no link points
+to. It is the gobuster-style step, but it runs in the backend and respects the
+session scope and RoE:
+
+1. Choose a wordlist, optional extensions (`php,html,js`) and the target base
+   URL.
+2. Start the run and watch the results table: status, size, redirect and
+   response time. The run can be stopped at any time.
+3. Soft-404 calibration marks catch-all responses as not-found instead of
+   reporting every path as a hit. A `200` that is identical to the calibration
+   page is not a discovery.
+4. Scope/RoE are checked for every probe. Out-of-scope targets fail closed.
+
+The panel reuses `/api/content-discovery`, so the wordlist catalog and the
+scanner share the same lists. A discovered path can be sent to the Crawler or
+the active scanner without copy-paste.
+
+#### Attack Path
+
+**Attack Path** builds a graph from the findings stored in the current session.
+Nodes are findings or exposures; edges mean "the same HTTP exchange" or
+"this exposure enables that finding". Use it to review a chain (for example a
+leaked key → an admin endpoint → an IDOR) before writing the report. It is an
+investigation aid: an edge is a correlation from stored evidence, not proof
+that the chain was exploited. The graph is capped (500 nodes / 100 edges per
+host) so a long session cannot exhaust memory.
+
 ### Beyond the LAN (WAN / VPN)
 
 Nyx intercepts any device that can reach the proxy port; the physical LAN is
