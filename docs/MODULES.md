@@ -18,7 +18,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/auth/models.py` | no module docstring; see source |
 | `backend/modules/auth/store.py` | no module docstring; see source |
 | `backend/modules/auto_exploit/engine.py` | no module docstring; see source |
-| `backend/modules/auto_exploit/handoff.py` | Terminal hand-off for a generated exploit. |
+| `backend/modules/auto_exploit/handoff.py` | Interactive terminal hand-off for a generated exploit. |
 | `backend/modules/auto_exploit/payloads.py` | no module docstring; see source |
 | `backend/modules/auto_exploit/verifier.py` | Exploit verification (F-04). |
 | `backend/modules/automation/engine.py` | no module docstring; see source |
