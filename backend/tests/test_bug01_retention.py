@@ -134,6 +134,55 @@ async def test_fuzz_job_survives_with_null_base_request(db):
 
 
 @pytest.mark.asyncio
+async def test_ttl_purge_keeps_the_fuzz_job_it_referenced(db):
+    """The age limit must clear the pointer too, not only the row cap."""
+    session_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    async with db() as session:
+        session.add(Session(id=session_id, name="retention"))
+        await session.flush()
+        old = Request(
+            id=uuid.uuid4(),
+            session_id=session_id,
+            timestamp=now - timedelta(days=30),
+            method="GET",
+            url="http://example.test/old",
+            host="example.test",
+            path="/old",
+        )
+        fresh = Request(
+            id=uuid.uuid4(),
+            session_id=session_id,
+            timestamp=now - timedelta(minutes=1),
+            method="GET",
+            url="http://example.test/new",
+            host="example.test",
+            path="/new",
+        )
+        session.add_all([old, fresh])
+        await session.flush()
+        job = FuzzJob(
+            session_id=session_id,
+            base_request_id=old.id,
+            request_template="GET /old HTTP/1.1",
+            wordlist_name="params.txt",
+        )
+        session.add(job)
+        await session.commit()
+        old_id, fresh_id, job_id = old.id, fresh.id, job.id
+
+    await TrafficStorageService._purge_old_requests(0, 1)
+
+    async with db() as session:
+        assert await session.get(Request, old_id) is None
+        assert await session.get(Request, fresh_id) is not None
+        job = await session.get(FuzzJob, job_id)
+        assert job is not None
+        assert job.base_request_id is None
+        assert job.request_template == "GET /old HTTP/1.1"
+
+
+@pytest.mark.asyncio
 async def test_websocket_messages_cascade_with_their_request(db):
     session_id = await _seed_requests(db, count=10)
     async with db() as session:
