@@ -118,18 +118,14 @@ number proves that the reporter reads the stored session, not a detection rate.
 
 ### Visual check
 
-These are real screenshots from the run, not mockups. The local `127.0.0.1`
-target is the synthetic fixture.
-
-![Site Map with directory discovery](screenshots/site-map-discovery.png)
-
-![Attack Path graph](screenshots/attack-path.png)
-
-The Site Map discovery run found `login`, `.env` and `robots.txt`. The Attack
-Path screen reports 115 stored findings and 185 connections; the visible slice
-is capped to the 100 highest-severity nodes. An edge is a correlation from
-stored evidence, not proof that the chain was exploited. See
-[`screenshots/README.md`](screenshots/README.md) for the exact provenance.
+The E2E writes the screenshots under `desktop/e2e/artifacts/` and they are
+intentionally **not committed**: they are generated artifacts, not source.
+The last run produced `07-sitemap.png`, `08-sitemap-discovery.png` and
+`09-attack-path.png` against the synthetic local target. The Site Map discovery
+run found `login`, `.env` and `robots.txt`; the Attack Path screen reports 115
+stored findings and 185 connections, with the visible slice capped to the 100
+highest-severity nodes. An edge is a correlation from stored evidence, not
+proof that the chain was exploited.
 
 ## 5. Resource footprint
 

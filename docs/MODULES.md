@@ -18,6 +18,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/auth/models.py` | no module docstring; see source |
 | `backend/modules/auth/store.py` | no module docstring; see source |
 | `backend/modules/auto_exploit/engine.py` | no module docstring; see source |
+| `backend/modules/auto_exploit/handoff.py` | Terminal hand-off for a generated exploit. |
 | `backend/modules/auto_exploit/payloads.py` | no module docstring; see source |
 | `backend/modules/auto_exploit/verifier.py` | Exploit verification (F-04). |
 | `backend/modules/automation/engine.py` | no module docstring; see source |
@@ -30,6 +31,8 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/base.py` | no module docstring; see source |
 | `backend/modules/ca_portal.py` | On-demand, LAN-bound CA portal. |
 | `backend/modules/clickbandit/service.py` | no module docstring; see source |
+| `backend/modules/collaborator/embedded.py` | Embedded out-of-band collaborator. |
+| `backend/modules/collaborator/service.py` | Persist out-of-band collaborator interactions. |
 | `backend/modules/compliance/reporter.py` | Compliance report generator — OWASP Top 10, PCI-DSS, GDPR, NIS2, ISO 27001. |
 | `backend/modules/content_discovery/service.py` | no module docstring; see source |
 | `backend/modules/crawler/checkpoints.py` | Small durable checkpoints for long crawls. |
@@ -656,6 +659,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/Workbench/HistoryPanel.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Workbench/OastPanel.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Workbench/Workbench.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/ui/EmptyState.tsx` | source file; see architecture/API contract |
 | `frontend/src/hooks/useGlobalShortcuts.ts` | source file; see architecture/API contract |
 | `frontend/src/hooks/useRequest.ts` | source file; see architecture/API contract |
 | `frontend/src/hooks/useWebSocket.ts` | source file; see architecture/API contract |
