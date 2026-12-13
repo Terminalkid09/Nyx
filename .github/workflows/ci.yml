@@ -366,3 +366,42 @@ jobs:
           path: docs/assets/demo/tour/**
           if-no-files-found: warn
           retention-days: 14
+
+  format-lab:
+    name: Format lab (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Build and start the disposable lab
+        run: |
+          docker compose -f benchmarks/lab/docker-compose.yml build lab runner
+          docker compose -f benchmarks/lab/docker-compose.yml up -d lab
+
+      - name: Wait for the lab health endpoint
+        run: |
+          for i in $(seq 1 30); do
+            python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18099/health', timeout=2)" && exit 0
+            sleep 1
+          done
+          echo "lab did not become healthy" >&2
+          exit 1
+
+      - name: Run format, exploit and hand-off tests
+        env:
+          PYTHONPATH: backend
+          NYX_DOCKER_LAB: http://127.0.0.1:18099
+        run: python -m pytest backend/tests/integration/test_format_matrix_docker.py -q --tb=short
+
+      - name: Tear down the disposable lab
+        if: always()
+        run: docker compose -f benchmarks/lab/docker-compose.yml down -v
