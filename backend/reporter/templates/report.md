@@ -1,4 +1,4 @@
-# Nyx Security Assessment Report
+# {{ brand.name }}
 
 **Session:** {{ session_id }} · **Generated:** {{ generated_at }}
 {% if target_url %}**Target:** {{ target_url }} · {% endif %}

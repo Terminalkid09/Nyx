@@ -3,7 +3,7 @@ import enum
 from datetime import datetime, timezone
 from sqlalchemy import (
     String, Text, Integer, Boolean, DateTime, ForeignKey,
-    Enum, Index, JSON, LargeBinary, Uuid
+    Enum, Index, JSON, LargeBinary, Uuid, false
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -107,6 +107,13 @@ class Finding(Base):
     cwe: Mapped[str | None] = mapped_column(String(32))
     cvss_score: Mapped[float | None] = mapped_column(nullable=True)
     cvss_vector: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_false_positive: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    retest_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    retested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     session: Mapped["Session"] = relationship(back_populates="findings")
     request: Mapped["Request | None"] = relationship(back_populates="findings")

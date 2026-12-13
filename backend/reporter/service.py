@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from collections import Counter
@@ -32,7 +33,14 @@ class ReporterService:
         request_count: int,
         format: str = "html",
         target_url: str | None = None,
+        brand_name: str | None = None,
+        brand_color: str | None = None,
+        logo_url: str | None = None,
     ) -> bytes:
+        if brand_color and not re.fullmatch(r"#[0-9a-fA-F]{6}", brand_color):
+            raise ValueError("brand_color must be a #RRGGBB value")
+        if logo_url and not logo_url.startswith(("http://", "https://")):
+            raise ValueError("logo_url must be an http(s) URL")
         by_severity = dict(Counter(f.get("severity", "info") for f in findings))
         severity_order = ["critical", "high", "medium", "low", "info"]
 
@@ -48,6 +56,11 @@ class ReporterService:
             "by_severity_items": sorted(by_severity.items(), key=lambda x: severity_order.index(x[0]) if x[0] in severity_order else 99),
             "total_findings": len(findings),
             "request_count": request_count,
+            "brand": {
+                "name": brand_name or "Nyx Security Assessment Report",
+                "color": brand_color or "#a855f7",
+                "logo_url": logo_url,
+            },
         }
 
         if format == "json":

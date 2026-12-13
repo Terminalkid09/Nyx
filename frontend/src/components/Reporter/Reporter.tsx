@@ -8,6 +8,10 @@ export function Reporter() {
   const [format, setFormat] = useState('html')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [brandName, setBrandName] = useState('')
+  const [brandColor, setBrandColor] = useState('')
+  const [logoUrl, setLogoUrl] = useState('')
+  const [includeFalsePositives, setIncludeFalsePositives] = useState(false)
 
   const generateReport = async () => {
     if (!selectedSession) return
@@ -15,7 +19,14 @@ export function Reporter() {
     setError('')
     try {
       const { data } = await apiClient.post('/api/reports/generate', null, {
-        params: { session_id: selectedSession, format },
+        params: {
+          session_id: selectedSession,
+          format,
+          include_false_positives: includeFalsePositives,
+          ...(brandName ? { brand_name: brandName } : {}),
+          ...(brandColor ? { brand_color: brandColor } : {}),
+          ...(logoUrl ? { logo_url: logoUrl } : {}),
+        },
         responseType: format === 'pdf' ? 'blob' : 'text',
       })
 
@@ -52,6 +63,46 @@ export function Reporter() {
             ))}
           </select>
         </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="text-xs text-gray-500 block mb-1">Brand name</label>
+            <input
+              className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"
+              value={brandName}
+              onChange={(e) => setBrandName(e.target.value)}
+              placeholder="Nyx Security Report"
+            />
+          </div>
+          <div>
+            <label className="text-xs text-gray-500 block mb-1">Brand color</label>
+            <input
+              className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono"
+              value={brandColor}
+              onChange={(e) => setBrandColor(e.target.value)}
+              placeholder="#a855f7"
+            />
+          </div>
+          <div>
+            <label className="text-xs text-gray-500 block mb-1">Logo URL</label>
+            <input
+              className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"
+              value={logoUrl}
+              onChange={(e) => setLogoUrl(e.target.value)}
+              placeholder="https://..."
+            />
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-gray-400">
+          <input
+            type="checkbox"
+            checked={includeFalsePositives}
+            onChange={(e) => setIncludeFalsePositives(e.target.checked)}
+            className="accent-purple-500"
+          />
+          Include findings marked as false positive
+        </label>
 
         <div>
           <label className="text-xs text-gray-500 block mb-1">Format</label>

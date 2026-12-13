@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, RefreshCw, Zap, Bug, Repeat, Send } from 'lucide-react'
-import { getGroupedFindings, getTriageStats, getRecentFindings, TriageGroup, TriageStats, RecentFinding } from '../../api/endpoints/triage'
+import { getGroupedFindings, getTriageStats, getRecentFindings, updateFinding, recordRetest, TriageGroup, TriageStats, RecentFinding } from '../../api/endpoints/triage'
 import { useSessionStore } from '../../store/useSessionStore'
 
 const SEV_COLORS: Record<string, string> = {
@@ -23,6 +23,7 @@ export function Triage() {
   const [stats, setStats] = useState<TriageStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [severityFilter, setSeverityFilter] = useState('all')
+  const [actionId, setActionId] = useState('')
 
   const fetch = async () => {
     setLoading(true)
@@ -38,6 +39,11 @@ export function Triage() {
   useEffect(() => { fetch() }, [activeSessionId])
 
   const filtered = severityFilter === 'all' ? groups : groups.filter(g => g.severity === severityFilter)
+
+  const applyTriage = async (id: string, action: () => Promise<void>) => {
+    setActionId(id)
+    try { await action(); await fetch() } finally { setActionId('') }
+  }
 
   const requestState = (g: TriageGroup) => ({
     url: g.url,
@@ -140,8 +146,36 @@ export function Triage() {
                     <div className="text-sm font-medium text-gray-200 truncate">{f.title}</div>
                     <div className="text-xs text-gray-500 truncate"><span className="text-gray-600">{f.method}</span> {f.url}</div>
                   </div>
-                  <span className="text-[10px] text-gray-500 shrink-0">{new Date(f.created_at).toLocaleDateString()}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <select
+                      value={f.severity}
+                      disabled={actionId === f.id}
+                      onChange={(e) => applyTriage(f.id, () => updateFinding(f.id, { severity: e.target.value }))}
+                      className="bg-gray-800 border border-gray-700 rounded px-1 py-0.5 text-[10px] text-gray-300"
+                      title="Edit severity"
+                    >
+                      {['critical', 'high', 'medium', 'low', 'info'].map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                    <button
+                      disabled={actionId === f.id}
+                      onClick={() => applyTriage(f.id, () => recordRetest(f.id, 'confirmed'))}
+                      className="px-1.5 py-0.5 rounded text-[10px] bg-green-900/30 text-green-300 disabled:opacity-50"
+                      title="Mark retested / confirmed"
+                    >Retest</button>
+                    <button
+                      disabled={actionId === f.id}
+                      onClick={() => applyTriage(f.id, () => updateFinding(f.id, { is_false_positive: !f.is_false_positive }))}
+                      className={`px-1.5 py-0.5 rounded text-[10px] ${f.is_false_positive ? 'bg-yellow-900/40 text-yellow-300' : 'bg-gray-800 text-gray-400'} disabled:opacity-50`}
+                      title="Toggle false positive"
+                    >{f.is_false_positive ? 'FP' : 'Mark FP'}</button>
+                    <span className="text-[10px] text-gray-500">{new Date(f.created_at).toLocaleDateString()}</span>
+                  </div>
                 </div>
+                {f.retest_status && (
+                  <div className="text-[10px] text-gray-500 mt-1">
+                    Retest: {f.retest_status}{f.retested_at ? ` · ${new Date(f.retested_at).toLocaleString()}` : ''}
+                  </div>
+                )}
               </div>
             ))}
           </div>

@@ -14,11 +14,16 @@ async def generate_report(
     session_id: uuid.UUID,
     format: str = Query("html", pattern="^(html|pdf|json|md)$"),
     target_url: str | None = Query(None, description="Optional target domain/URL for the report"),
+    include_false_positives: bool = Query(False),
+    brand_name: str | None = Query(None, max_length=100),
+    brand_color: str | None = Query(None, pattern="^#[0-9a-fA-F]{6}$"),
+    logo_url: str | None = Query(None, max_length=2048),
     db: AsyncSession = Depends(get_db),
 ):
-    findings_result = await db.execute(
-        select(Finding).where(Finding.session_id == session_id)
-    )
+    query = select(Finding).where(Finding.session_id == session_id)
+    if not include_false_positives:
+        query = query.where(Finding.is_false_positive.is_(False))
+    findings_result = await db.execute(query)
     findings = list(findings_result.scalars().all())
 
     request_count_result = await db.execute(
@@ -37,6 +42,9 @@ async def generate_report(
             "module": f.module,
             "cvss_score": f.cvss_score,
             "cvss_vector": f.cvss_vector,
+            "is_false_positive": f.is_false_positive,
+            "retest_status": f.retest_status,
+            "retested_at": f.retested_at.isoformat() if f.retested_at else None,
         }
         for f in findings
     ]
@@ -49,6 +57,9 @@ async def generate_report(
             request_count=request_count,
             format=format,
             target_url=target_url,
+            brand_name=brand_name,
+            brand_color=brand_color,
+            logo_url=logo_url,
         )
     except ValueError as e:
         raise HTTPException(400, detail=str(e))

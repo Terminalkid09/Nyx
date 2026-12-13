@@ -39,6 +39,9 @@ export interface NyxFinding {
   cwe: string | null
   cvss_score: number | null
   cvss_vector?: string | null
+  is_false_positive?: boolean
+  retest_status?: string | null
+  retested_at?: string | null
   url?: string
   param?: string
 }

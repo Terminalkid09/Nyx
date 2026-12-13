@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from api.deps import get_db
@@ -5,10 +7,12 @@ from api.schemas.findings import (
     FindingEvidenceResponse,
     FindingListResponse,
     FindingResponse,
+    FindingRetestRequest,
+    FindingUpdate,
 )
 from core.storage.crud.findings import get_finding, list_findings
 from core.storage.evidence import build_finding_evidence
-from core.storage.models import Request
+from core.storage.models import Request, SeverityEnum
 import uuid
 
 router = APIRouter(prefix="/api/findings", tags=["scanner"])
@@ -37,6 +41,54 @@ async def list_all_findings(
         page=page,
         per_page=per_page,
     )
+
+
+@router.patch("/{finding_id}", response_model=FindingResponse)
+async def update_finding(
+    finding_id: uuid.UUID,
+    body: FindingUpdate,
+    db: AsyncSession = Depends(get_db),
+):
+    """Edit triage metadata: severity, CVSS or false-positive state."""
+    finding = await get_finding(db, finding_id)
+    if not finding:
+        raise HTTPException(404, detail="Finding not found")
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("severity") is not None:
+        finding.severity = SeverityEnum(changes["severity"])
+    if "cvss_score" in changes:
+        finding.cvss_score = changes["cvss_score"]
+    if "cvss_vector" in changes:
+        finding.cvss_vector = changes["cvss_vector"]
+    if changes.get("is_false_positive") is not None:
+        finding.is_false_positive = changes["is_false_positive"]
+    await db.commit()
+    await db.refresh(finding)
+    return FindingResponse.model_validate(finding)
+
+
+@router.post("/{finding_id}/retest", response_model=FindingResponse)
+async def record_retest(
+    finding_id: uuid.UUID,
+    body: FindingRetestRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Record a retest outcome and when it happened."""
+    finding = await get_finding(db, finding_id)
+    if not finding:
+        raise HTTPException(404, detail="Finding not found")
+    finding.retest_status = body.status
+    finding.retested_at = datetime.now(timezone.utc)
+    if body.status == "false_positive":
+        finding.is_false_positive = True
+    elif finding.is_false_positive:
+        finding.is_false_positive = False
+    if body.evidence:
+        suffix = f"\nRetest: {body.evidence}"
+        finding.evidence = ((finding.evidence or "") + suffix)[:20000]
+    await db.commit()
+    await db.refresh(finding)
+    return FindingResponse.model_validate(finding)
 
 
 @router.get("/{finding_id}/evidence", response_model=FindingEvidenceResponse)

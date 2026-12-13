@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_serializer
 import uuid
 from datetime import datetime
@@ -18,6 +20,10 @@ class FindingResponse(BaseModel):
     remediation: str | None
     cwe: str | None
     cvss_score: float | None
+    cvss_vector: str | None = None
+    is_false_positive: bool = False
+    retest_status: str | None = None
+    retested_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -32,6 +38,18 @@ class FindingListResponse(BaseModel):
     total: int
     page: int
     per_page: int
+
+
+class FindingUpdate(BaseModel):
+    severity: Literal["info", "low", "medium", "high", "critical"] | None = None
+    cvss_score: float | None = Field(default=None, ge=0, le=10)
+    cvss_vector: str | None = Field(default=None, max_length=64)
+    is_false_positive: bool | None = None
+
+
+class FindingRetestRequest(BaseModel):
+    status: Literal["confirmed", "fixed", "false_positive"]
+    evidence: str | None = Field(default=None, max_length=4096)
 
 
 class EvidenceRequestSnapshot(BaseModel):

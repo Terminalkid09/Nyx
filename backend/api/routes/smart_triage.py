@@ -200,6 +200,9 @@ async def get_recent_findings(
             "url": f.request.url if f.request else "",
             "status": f.request.response_status if f.request else None,
             "created_at": f.created_at.isoformat() if f.created_at else "",
+            "is_false_positive": f.is_false_positive,
+            "retest_status": f.retest_status,
+            "retested_at": f.retested_at.isoformat() if f.retested_at else None,
         }
         for f in findings
     ]

@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Nyx Security Report — {{ session_id[:8] }}</title>
+<title>{{ brand.name }} — {{ session_id[:8] }}</title>
 <style>
   :root {
-    --nyx: #a855f7;
+    --nyx: {{ brand.color }};
     --nyx-glow: #c084fc;
     --nyx-dark: #7c3aed;
     --bg: #0a0a0f;
@@ -135,7 +135,7 @@
 </head>
 <body>
 
-<h1>Nyx Security Assessment Report</h1>
+<h1>{% if brand.logo_url %}<img src="{{ brand.logo_url }}" alt="" style="height:32px;width:auto;">{% endif %}{{ brand.name }}</h1>
 <p class="meta">
   <strong>Session:</strong> {{ session_id }} &middot;
   {% if target_url %}<strong>Target:</strong> {{ target_url }} &middot;{% endif %}

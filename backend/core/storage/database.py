@@ -146,6 +146,9 @@ _ADD_COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "findings": [
         ("cvss_vector", "VARCHAR(64)"),
         ("cvss_score", "FLOAT"),
+        ("is_false_positive", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("retest_status", "VARCHAR(16)"),
+        ("retested_at", "DATETIME"),
     ],
 }
 

@@ -180,20 +180,47 @@ GDPR_ARTICLES = {
     "Art.33": {"title": "Notification of breach to supervisory authority", "owasp_match": ["A09:2021"]},
 }
 
+NIS2_MEASURES = {
+    "21.2.a": {"title": "Risk analysis and information system security policies", "owasp_match": ["A05:2021", "A06:2021"]},
+    "21.2.b": {"title": "Incident handling", "owasp_match": ["A09:2021"]},
+    "21.2.c": {"title": "Business continuity and crisis management", "owasp_match": ["A04:2021"]},
+    "21.2.d": {"title": "Supply chain security", "owasp_match": ["A06:2021", "A08:2021"]},
+    "21.2.e": {"title": "Security in acquisition, development and maintenance", "owasp_match": ["A03:2021", "A08:2021"]},
+    "21.2.f": {"title": "Effectiveness assessment and vulnerability handling", "owasp_match": ["A06:2021", "A10:2021"]},
+    "21.2.g": {"title": "Cyber hygiene and security training", "owasp_match": ["A05:2021", "A07:2021"]},
+    "21.2.h": {"title": "Cryptography and encryption", "owasp_match": ["A02:2021"]},
+    "21.2.i": {"title": "Access control and asset management", "owasp_match": ["A01:2021", "A07:2021"]},
+    "21.2.j": {"title": "Multi-factor authentication and secure communications", "owasp_match": ["A02:2021", "A07:2021"]},
+}
+
+ISO_27001_CONTROLS = {
+    "A.5.7": {"title": "Threat intelligence", "owasp_match": ["A06:2021", "A09:2021"]},
+    "A.8.5": {"title": "Secure authentication", "owasp_match": ["A07:2021"]},
+    "A.8.8": {"title": "Management of technical vulnerabilities", "owasp_match": ["A06:2021", "A10:2021"]},
+    "A.8.9": {"title": "Configuration management", "owasp_match": ["A05:2021"]},
+    "A.8.16": {"title": "Monitoring activities", "owasp_match": ["A09:2021"]},
+    "A.8.24": {"title": "Use of cryptography", "owasp_match": ["A02:2021"]},
+    "A.8.28": {"title": "Secure coding", "owasp_match": ["A03:2021", "A08:2021"]},
+}
+
 
 # ── Report generation ───────────────────────────────────────────────────────
 
 class ComplianceReportGenerator:
     """Generate compliance reports from findings in the database."""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, include_false_positives: bool = False):
         self.db = db
+        self.include_false_positives = include_false_positives
         self._findings: list[dict] | None = None
 
     async def _load_findings(self) -> list[dict]:
         if self._findings is not None:
             return self._findings
-        result = await self.db.execute(select(Finding))
+        query = select(Finding)
+        if not self.include_false_positives:
+            query = query.where(Finding.is_false_positive.is_(False))
+        result = await self.db.execute(query)
         rows = result.scalars().all()
         self._findings = [
             {
@@ -351,6 +378,47 @@ class ComplianceReportGenerator:
             "articles": articles,
         }
 
+    async def _generate_control_report(
+        self, framework: str, controls: dict, item_key: str, list_key: str
+    ) -> dict:
+        findings = await self._load_findings()
+        owasp_mapped = self._findings_to_owasp(findings)
+        items = []
+        for control_id, meta in controls.items():
+            violations: list[dict] = []
+            for owasp_id in meta["owasp_match"]:
+                violations.extend(owasp_mapped.get(owasp_id, []))
+            items.append({
+                item_key: control_id,
+                "title": meta["title"],
+                "status": "FAIL" if violations else "PASS",
+                "violations": violations,
+                "violation_count": len(violations),
+            })
+        failed = sum(1 for item in items if item["status"] == "FAIL")
+        return {
+            "report_id": str(uuid.uuid4()),
+            "framework": framework,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "summary": {
+                "total_controls": len(items),
+                "passed": len(items) - failed,
+                "failed": failed,
+                "total_violations": sum(item["violation_count"] for item in items),
+            },
+            list_key: items,
+        }
+
+    async def generate_nis2_report(self) -> dict:
+        return await self._generate_control_report(
+            "NIS2 Article 21", NIS2_MEASURES, "measure", "measures"
+        )
+
+    async def generate_iso27001_report(self) -> dict:
+        return await self._generate_control_report(
+            "ISO/IEC 27001:2022 Annex A", ISO_27001_CONTROLS, "control", "controls"
+        )
+
     async def generate_full_report(self) -> dict:
         """Generate all compliance reports in one call."""
         return {
@@ -360,4 +428,6 @@ class ComplianceReportGenerator:
             "owasp": await self.generate_owasp_report(),
             "pci_dss": await self.generate_pci_dss_report(),
             "gdpr": await self.generate_gdpr_report(),
+            "nis2": await self.generate_nis2_report(),
+            "iso_27001": await self.generate_iso27001_report(),
         }

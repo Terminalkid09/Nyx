@@ -19,6 +19,7 @@ export interface TriageStats {
 export interface RecentFinding {
   id: string; title: string; severity: string; method: string
   url: string; status: number | null; created_at: string
+  is_false_positive?: boolean; retest_status?: string | null; retested_at?: string | null
 }
 
 export async function getGroupedFindings(sessionId: string): Promise<{ groups: TriageGroup[] }> {
@@ -29,6 +30,21 @@ export async function getGroupedFindings(sessionId: string): Promise<{ groups: T
 export async function retestFinding(id: string): Promise<{ result: string; evidence: string; status_code: number }> {
   const r = await apiClient.get(`/api/triage/findings/${id}/retest`)
   return r.data
+}
+
+export async function updateFinding(
+  id: string,
+  patch: { severity?: string; cvss_score?: number; cvss_vector?: string; is_false_positive?: boolean },
+): Promise<void> {
+  await apiClient.patch(`/api/findings/${id}`, patch)
+}
+
+export async function recordRetest(
+  id: string,
+  status: 'confirmed' | 'fixed' | 'false_positive',
+  evidence?: string,
+): Promise<void> {
+  await apiClient.post(`/api/findings/${id}/retest`, { status, evidence })
 }
 
 export async function getTriageStats(sessionId: string): Promise<TriageStats> {
