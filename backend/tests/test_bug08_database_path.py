@@ -103,8 +103,13 @@ def test_relative_path_cannot_escape_the_data_dir(tmp_path):
         )
 
 
-def test_legacy_backend_db_is_adopted_once(tmp_path):
+def test_legacy_backend_db_is_adopted_once(tmp_path, monkeypatch):
+    from core.storage import database as database_module
     from core.storage.database import adopt_legacy_sqlite_database
+
+    # Pin the SQLite adoption path even when the suite runs on PostgreSQL
+    # (the module flag is read once at import time).
+    monkeypatch.setattr(database_module, "_is_sqlite", True)
 
     legacy = tmp_path / "backend" / "nyx.db"
     legacy.parent.mkdir()

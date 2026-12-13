@@ -20,6 +20,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _TMP_DB_DIR = tempfile.mkdtemp(prefix="nyx-test-db-")
 _DB_FILE = (Path(_TMP_DB_DIR) / "nyx-test.db").as_posix()
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_DB_FILE}")
+# PostgreSQL only: every request runs in its own event loop here, and a pooled
+# asyncpg connection belongs to the loop that opened it. A connection per
+# checkout keeps the suite deterministic (see core.storage.database).
+os.environ.setdefault("NYX_DB_NULL_POOL", "1")
 
 # Test clients send synthetic Host headers ("test" via httpx base_url,
 # "testserver" via Starlette TestClient). The production Host allowlist only

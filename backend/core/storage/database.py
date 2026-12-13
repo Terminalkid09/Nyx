@@ -29,12 +29,19 @@ else:
 
 _is_sqlite = _db_url.startswith("sqlite")
 _connect_args = {"check_same_thread": False} if _is_sqlite else {}
-engine = create_async_engine(
-    _db_url,
-    echo=settings.DEBUG,
-    connect_args=_connect_args,
-    **( {} if _is_sqlite else {"pool_size": 20, "max_overflow": 10} ),
-)
+_engine_kwargs: dict = {"connect_args": _connect_args} if _is_sqlite else {}
+if not _is_sqlite:
+    if os.environ.get("NYX_DB_NULL_POOL") == "1":
+        # Test harnesses run each request in its own event loop. An asyncpg
+        # connection is bound to the loop that created it, so a pooled one
+        # fails with "another operation is in progress" when reused; a fresh
+        # connection per checkout avoids that. Production keeps the pool.
+        from sqlalchemy.pool import NullPool
+
+        _engine_kwargs["poolclass"] = NullPool
+    else:
+        _engine_kwargs.update(pool_size=20, max_overflow=10)
+engine = create_async_engine(_db_url, echo=settings.DEBUG, **_engine_kwargs)
 # Inject PRAGMA key if SQLCipher is active
 configure_sqlcipher_engine(engine)
 
