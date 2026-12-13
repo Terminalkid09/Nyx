@@ -137,12 +137,24 @@ the active scanner without copy-paste.
 #### Attack Path
 
 **Attack Path** builds a graph from the findings stored in the current session.
-Nodes are findings or exposures; edges mean "the same HTTP exchange" or
-"this exposure enables that finding". Use it to review a chain (for example a
-leaked key → an admin endpoint → an IDOR) before writing the report. It is an
-investigation aid: an edge is a correlation from stored evidence, not proof
-that the chain was exploited. The graph is capped (500 nodes / 100 edges per
-host) so a long session cannot exhaust memory.
+Nodes are findings. The five columns are severity lanes,
+not attack steps: a box further right is more
+severe, not necessarily later. An edge has one
+of two reasons: "the same HTTP exchange" or
+"a lower-severity exposure precedes a severe
+finding on the same host". Arrows can point left;
+they describe stored evidence, not chronology.
+Use it to review a chain (for example a leaked
+key → an admin endpoint → an IDOR) before
+writing the report. The default **Connected
+only** view hides findings with no edge;
+**Show all** audits the full session. It is
+an investigation aid: an edge is a correlation
+from stored evidence, not proof that the
+chain was exploited. The graph is capped
+(500 nodes / 100 edges per host) so a long
+session cannot exhaust memory. The UI draws
+at most 100 visible nodes.
 
 ### Beyond the LAN (WAN / VPN)
 

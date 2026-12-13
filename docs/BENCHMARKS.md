@@ -162,9 +162,10 @@ The E2E writes the screenshots under `desktop/e2e/artifacts/` and they are
 intentionally **not committed**: they are generated artifacts, not source.
 The last run produced `07-sitemap.png`, `08-sitemap-discovery.png` and
 `09-attack-path.png` against the synthetic local target. The Site Map discovery
-run found `login`, `.env` and `robots.txt`; the Attack Path screen reports 98
-stored findings and 151 connections, with the visible slice capped to the 100
-highest-severity nodes. An edge is a correlation from stored evidence, not
+run found `login`, `.env` and `robots.txt`; the Attack Path screen shows 95 of
+the 98 stored findings (the 3 isolated findings are hidden by Connected
+only) and 151 connections; the E2E also clicks Show all and confirms the view
+returns to 98 nodes. An edge is a correlation from stored evidence, not
 proof that the chain was exploited.
 
 ## 5. Passive scan of a real site (authorized)

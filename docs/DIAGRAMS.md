@@ -115,6 +115,24 @@ The finding boxes show the fields added to make the new depth useful:
 `details`. Without them, a larger check matrix produces duplicate-looking
 findings instead of evidence an operator can act on.
 
+## 5. Attack Path graph (data view, not a sequence)
+
+`/attack-path` is not a fifth runtime diagram. It is a data view over stored
+findings, so there is no `.drawio` source for it. Read it with these rules:
+
+| Visual | Meaning |
+|---|---|
+| Five columns INFO → LOW → MEDIUM → HIGH → CRITICAL | Severity lane. The x axis is severity, not time. |
+| Purple arrow | Two findings share one HTTP exchange. |
+| Amber arrow | A lower-severity exposure precedes a severe finding on the same host. |
+| Arrow pointing left | Valid: the target is less severe. It is evidence, not a step backwards. |
+| **Connected only** | Default; hides findings with no edge. |
+| **Show all** | Includes isolated findings for a full-session audit. |
+
+The UI draws at most 100 visible nodes while the API can return up to 500;
+the counters show the shown/total split. An edge is a stored correlation, not
+proof of exploitation, and the view is not a kill chain.
+
 ## Editing and exporting
 
 Open the `.drawio` in [draw.io desktop](https://www.drawio.com/) or the web app.

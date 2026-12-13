@@ -104,6 +104,8 @@ All notable, user-visible changes to Nyx. Format follows
 - Documented the real resource floor in [docs/BENCHMARKS.md](docs/BENCHMARKS.md):
   two processes, ≈670–702 MiB idle total, <0.2% idle CPU in a two-minute
   sample. The 350 MB total target is explicitly **not met**.
+- The Attack Path graph now states that its five columns are severity lanes, not attack steps, and that arrows are evidence and may point left. A default **Connected only** view hides isolated findings; **Show all** restores them.
+- The Electron E2E target port can be set with `NYX_E2E_TARGET_PORT` to avoid conflict with a running soak on port 8099.
 
 ### Fixed
 

@@ -44,6 +44,12 @@ renderer never supplies executable content and cannot forge the signature.
 7. Events flow over EventBus to persistence, WebSocket manager, recommender, live audit, automation, auto-report.
 8. API persists sessions/projects/findings/requests; scanner results stored as findings; `GET /api/findings`, `GET /api/scanner`, `GET /api/findings/passive/stats`. The workbench API is `/api/workbench` (history, record detail, execute, replay, HAR and sitemap). The legacy `/api/requests` router was removed; no compatibility shim remains.
 
+## Attack Path graph
+
+`GET /api/attack-path/{session_id}` reads stored findings and returns a bounded graph (up to 500 nodes, 100 edges per host). The builder has two conservative rules: findings sharing a `request_id` are one exchange, and on one host a lower-severity exposure points at the most severe finding. It never invents a step and does not execute anything.
+
+The UI groups nodes into five severity lanes, left to right: info, low, medium, high, critical. The lane is a severity axis, not an attack sequence; an arrow can point left. Purple edges mean same exchange, amber edges mean exposure precedes a severe finding. **Connected only** is the default view; **Show all** includes isolated findings. Selecting a node dims unrelated nodes and lists the reasons for its incoming/outgoing edges. The graph is capped to 100 rendered nodes, independent of the API cap.
+
 ## Scope and authorization
 
 Two hard gates before traffic generation:

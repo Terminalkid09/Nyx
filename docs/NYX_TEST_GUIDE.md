@@ -132,12 +132,15 @@ and copy a path's URL. When the capture exceeds the map limit, the header says
 
 ### Attack Path
 
-1. Open **Attack Path** with at least one stored finding. Confirm the nodes are
-   grouped by severity and clicking a node shows its evidence.
+1. Open **Attack Path** with at least one stored finding. Confirm the five
+   columns are severity lanes (not attack order), clicking a node shows its
+   evidence, and **Connected only** hides isolated findings while **Show all**
+   restores them.
 2. With an empty session, confirm the shared empty state explains that passive
    or active scanning is required (it must not look like a broken graph).
 3. Confirm edges say whether they are the same exchange or an exposure that
-   enables a finding; do not read an edge as proof of exploitation.
+   precedes a severe finding, and that an arrow pointing left is explained.
+   Do not read an edge as proof of exploitation.
 
 ---
 

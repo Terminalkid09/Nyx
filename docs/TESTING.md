@@ -27,12 +27,15 @@
 real backend, real proxy and `desktop/demo/target_server.py`. The current suite
 has **28 checks** covering version/executor contracts, per-window token, signed
 RoE and scope fail-closed, all 41 sidebar routes, docked browser provenance,
-WebSocket capture and edit, Repeater, History→Verifier, active scanner, Crawler
-(7 URLs/3 forms), Site Map directory discovery (3 paths), Attack Path (98
-nodes/151 edges), Intruder (45/45 requests), Recommendations prefill, Reporter
-(98 stored findings), terminal hand-off, differential verifier, Auto Exploit
-(8 probes), A/B Test, OpenAPI import, Match & Replace, paused Interceptor, QUIC
-policy, an external testfire.net request and live RoE deactivation. Last run:
+WebSocket capture and edit, Repeater, History→Verifier, active
+scanner, Crawler (7 URLs/3 forms), Site Map directory
+discovery (3 paths), Attack Path (95 of 98 shown,
+151 edges), Intruder (45/45 requests), Recommendations
+prefill, Reporter (98 stored findings), terminal
+hand-off, differential verifier, Auto Exploit
+(8 probes), A/B Test, OpenAPI import, Match & Replace,
+paused Interceptor, QUIC policy, an external
+testfire.net request and live RoE deactivation. Last run:
 **28 passed, 0 skipped**. This proves feature wiring, not detection coverage.
 
 `cd desktop && NYX_SOAK_MINUTES=2 npm run soak` is a diagnostic. It cycles the

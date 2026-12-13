@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowRight, GitBranch, RefreshCw, Waypoints } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Filter, GitBranch, RefreshCw, Waypoints } from 'lucide-react'
 import {
   getAttackPath,
   type AttackPathEdge,
@@ -28,7 +28,7 @@ const SEVERITY_STYLE: Record<string, { fill: string; stroke: string; text: strin
 
 const REASON_LABEL: Record<string, string> = {
   same_request: 'Same HTTP exchange',
-  exposure_enables_finding: 'Exposure enables finding',
+  exposure_enables_finding: 'Exposure precedes a severe finding',
 }
 
 const REASON_COLOR: Record<string, string> = {
@@ -40,7 +40,7 @@ const NODE_W = 220
 const NODE_H = 66
 const GAP_X = 90
 const GAP_Y = 18
-const PAD = 24
+const PAD = 36
 const MAX_RENDERED_NODES = 100
 const MAX_LISTED_EDGES = 40
 
@@ -50,6 +50,10 @@ function truncate(value: string, max: number): string {
 
 function severityStyle(node: AttackPathNode) {
   return SEVERITY_STYLE[node.severity] || SEVERITY_STYLE.info
+}
+
+function reasonLabel(reason: string): string {
+  return REASON_LABEL[reason] || reason
 }
 
 interface Position {
@@ -119,6 +123,7 @@ export function AttackPath() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [connectedOnly, setConnectedOnly] = useState(true)
 
   const load = async () => {
     setLoading(true)
@@ -137,7 +142,30 @@ export function AttackPath() {
     load()
   }, [activeSessionId])
 
-  const layout = useMemo(() => (graph ? buildLayout(graph) : null), [graph])
+  const connectedIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const edge of graph?.edges || []) {
+      ids.add(edge.source)
+      ids.add(edge.target)
+    }
+    return ids
+  }, [graph])
+
+  const displayGraph = useMemo(() => {
+    if (!graph) return null
+    if (!connectedOnly || connectedIds.size === 0) return graph
+    return {
+      nodes: graph.nodes.filter((node) => connectedIds.has(node.id)),
+      edges: graph.edges,
+    }
+  }, [graph, connectedOnly, connectedIds])
+
+  const layout = useMemo(() => (displayGraph ? buildLayout(displayGraph) : null), [displayGraph])
+
+  const nodeById = useMemo(
+    () => new Map((displayGraph?.nodes || []).map((node) => [node.id, node])),
+    [displayGraph],
+  )
 
   const selected = selectedId && graph
     ? graph.nodes.find((node) => node.id === selectedId) || null
@@ -151,13 +179,32 @@ export function AttackPath() {
     }
   }, [graph, selectedId])
 
+  const relatedIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (!selectedId) return ids
+    for (const edge of graph?.edges || []) {
+      if (edge.source === selectedId) ids.add(edge.target)
+      if (edge.target === selectedId) ids.add(edge.source)
+    }
+    return ids
+  }, [graph, selectedId])
+
   const severityCounts = useMemo(() => {
     const counts: Record<string, number> = {}
-    for (const node of graph?.nodes || []) {
+    for (const node of displayGraph?.nodes || []) {
       counts[node.severity] = (counts[node.severity] || 0) + 1
     }
     return counts
-  }, [graph])
+  }, [displayGraph])
+
+  const totalNodes = graph?.nodes.length || 0
+  const shownNodes = displayGraph?.nodes.length || 0
+  const canFilter = connectedIds.size > 0 && totalNodes > connectedIds.size
+
+  const toggleConnectedOnly = () => {
+    setConnectedOnly((value) => !value)
+    setSelectedId(null)
+  }
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-5 overflow-y-auto h-full">
@@ -167,7 +214,7 @@ export function AttackPath() {
           <div>
             <h1 className="text-xl font-bold text-gray-100">Attack Path</h1>
             <p className="text-xs text-gray-500 mt-0.5">
-              How findings chain into reachable impact for the active session.
+              How stored findings relate. Lanes are severity; arrows are evidence, not an attack timeline.
             </p>
           </div>
         </div>
@@ -183,7 +230,7 @@ export function AttackPath() {
       {graph && graph.nodes.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           <span className="px-2 py-0.5 rounded-full bg-purple-400/10 text-purple-300 border border-purple-800/40">
-            {graph.nodes.length} finding{graph.nodes.length === 1 ? '' : 's'}
+            {shownNodes} shown{shownNodes !== totalNodes ? ` of ${totalNodes}` : ''} finding{totalNodes === 1 ? '' : 's'}
           </span>
           <span className="px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 border border-gray-700">
             {graph.edges.length} connection{graph.edges.length === 1 ? '' : 's'}
@@ -197,6 +244,17 @@ export function AttackPath() {
                 {severityCounts[severity]} {severity}
               </span>
             ) : null,
+          )}
+          {canFilter && (
+            <button
+              onClick={toggleConnectedOnly}
+              aria-pressed={connectedOnly}
+              title={connectedOnly ? 'Show every finding, including isolated ones' : 'Hide findings with no evidence edge'}
+              className="ml-auto flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-gray-700 text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors"
+            >
+              <Filter size={11} />
+              {connectedOnly ? `Show all ${totalNodes}` : `Connected only (${connectedIds.size})`}
+            </button>
           )}
         </div>
       )}
@@ -214,14 +272,15 @@ export function AttackPath() {
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-4 text-[10px] text-gray-500">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] text-gray-500">
+            <span className="font-medium uppercase tracking-wider text-gray-600">Severity lane</span>
             <span className="flex items-center gap-1.5">
-              <span className="inline-block w-4 border-t-2 border-purple-500" /> same exchange
+              <span className="inline-block w-4 border-t-2 border-purple-500" /> same HTTP exchange
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="inline-block w-4 border-t-2 border-amber-500" /> exposure enables finding
+              <span className="inline-block w-4 border-t-2 border-amber-500" /> exposure precedes a severe finding
             </span>
-            <span>Left = reconnaissance, right = impact. Click a node for details.</span>
+            <span>Arrow direction is evidence, not chronology: it can point left.</span>
           </div>
 
           <div className="border border-gray-800 rounded-lg bg-gray-950/60 overflow-auto max-h-[62vh]">
@@ -250,12 +309,15 @@ export function AttackPath() {
                   ))}
                 </defs>
 
+                <text x={PAD} y={10} className="fill-gray-600" fontSize={9} letterSpacing="0.10em">
+                  SEVERITY LANE · NOT EXECUTION ORDER
+                </text>
                 {SEVERITY_COLUMNS.map((severity, index) => (
                   <text
                     key={severity}
                     x={PAD + index * (NODE_W + GAP_X)}
-                    y={14}
-                    className="fill-gray-600"
+                    y={26}
+                    className="fill-gray-500"
                     fontSize={10}
                     letterSpacing="0.08em"
                   >
@@ -266,6 +328,8 @@ export function AttackPath() {
                 {layout.edges.map((edge) => {
                   const active =
                     !selectedId || edge.source === selectedId || edge.target === selectedId
+                  const source = nodeById.get(edge.source)
+                  const target = nodeById.get(edge.target)
                   return (
                     <path
                       key={`${edge.source}-${edge.target}-${edge.reason}`}
@@ -275,13 +339,20 @@ export function AttackPath() {
                       strokeWidth={1.5}
                       strokeOpacity={active ? 0.8 : 0.12}
                       markerEnd={`url(#arrow-${edge.reason})`}
-                    />
+                    >
+                      <title>
+                        {source && target
+                          ? `${reasonLabel(edge.reason)}: ${source.title} → ${target.title}`
+                          : reasonLabel(edge.reason)}
+                      </title>
+                    </path>
                   )
                 })}
 
                 {[...layout.positions.values()].map(({ node, x, y }) => {
                   const style = severityStyle(node)
                   const isSelected = node.id === selectedId
+                  const isRelated = !selectedId || isSelected || relatedIds.has(node.id)
                   return (
                     <g
                       key={node.id}
@@ -290,6 +361,8 @@ export function AttackPath() {
                       className="cursor-pointer"
                       role="button"
                       tabIndex={0}
+                      opacity={isRelated ? 1 : 0.28}
+                      aria-label={`${node.title}, ${node.severity}${node.host ? `, ${node.host}` : ''}`}
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' || event.key === ' ') {
                           setSelectedId(selectedId === node.id ? null : node.id)
@@ -328,7 +401,7 @@ export function AttackPath() {
 
           {layout && layout.hidden > 0 && (
             <div className="text-[10px] text-gray-500">
-              Showing the {MAX_RENDERED_NODES} highest-severity findings; {layout.hidden} more are
+              Showing the first {MAX_RENDERED_NODES} of {shownNodes} visible findings; {layout.hidden} more are
               hidden. Narrow the session or triage findings to see the rest.
             </div>
           )}
@@ -358,6 +431,19 @@ export function AttackPath() {
                   <div className="text-gray-400">
                     {relatedEdges.incoming.length} incoming, {relatedEdges.outgoing.length} outgoing
                   </div>
+                  {(relatedEdges.incoming.length > 0 || relatedEdges.outgoing.length > 0) && (
+                    <div className="space-y-1 text-[10px] text-gray-500">
+                      {relatedEdges.incoming.length > 0 && (
+                        <div>Incoming: {[...new Set(relatedEdges.incoming.map((edge) => reasonLabel(edge.reason)))].join(' · ')}</div>
+                      )}
+                      {relatedEdges.outgoing.length > 0 && (
+                        <div>Outgoing: {[...new Set(relatedEdges.outgoing.map((edge) => reasonLabel(edge.reason)))].join(' · ')}</div>
+                      )}
+                    </div>
+                  )}
+                  <p className="text-[10px] text-gray-500">
+                    This is a stored correlation, not proof that the finding was exploited.
+                  </p>
                   <button
                     onClick={() => setSelectedId(null)}
                     className="text-[11px] text-purple-400 hover:text-purple-300"
@@ -392,7 +478,7 @@ export function AttackPath() {
                             <ArrowRight size={10} className="inline mx-1 text-gray-600" />
                             {truncate(target.title, 28)}
                             <span className="block text-[10px] text-gray-600">
-                              {REASON_LABEL[edge.reason] || edge.reason}
+                              {reasonLabel(edge.reason)}
                             </span>
                           </span>
                         </button>
@@ -408,13 +494,18 @@ export function AttackPath() {
                 <AlertTriangle size={13} className="text-amber-400" /> How to read this
               </div>
               <p>
-                Nodes are stored findings, not guesses. An edge is only drawn when two findings
-                share the same HTTP exchange, or when a lower-severity exposure on the same host
-                precedes a more severe finding.
+                Each box is a stored finding. The five columns are severity lanes, not attack
+                steps; a box further right is more severe, not necessarily later.
               </p>
               <p>
-                The graph is bounded to the highest-severity findings and a fixed number of edges
-                per host so a long-lived session cannot exhaust the API process.
+                An arrow is drawn only from stored evidence: the findings share the same HTTP
+                exchange, or a lower-severity exposure precedes a more severe finding on the same
+                host. It can point left. It never means Nyx exploited the chain.
+              </p>
+              <p>
+                <strong className="text-gray-300">Connected only</strong> hides findings with no
+                edge; use <strong className="text-gray-300">Show all</strong> to audit the full
+                session. The graph is capped to keep a long session responsive.
               </p>
             </div>
           </div>
