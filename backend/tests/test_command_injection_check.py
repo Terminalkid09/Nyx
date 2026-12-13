@@ -13,7 +13,11 @@ def test_cmdi_mutates_header_cookie_and_query():
 
     assert "2811" in _inject(base, "id", "; echo 2811")["url"]
     assert _inject(base, "X-Test", "; echo 2811")["headers"]["X-Test"] == "; echo 2811"
-    assert "sid=; echo 2811" in _inject(base, "sid", "; echo 2811")["headers"]["Cookie"]
+    # Cookie values are percent-encoded so the Cookie header stays valid; a
+    # container that URL-decodes (the servlet idiom) sees the raw payload.
+    from urllib.parse import unquote
+    cookie = _inject(base, "sid", "; echo 2811")["headers"]["Cookie"]
+    assert unquote(cookie) == "sid=; echo 2811"
 
 
 def test_every_cmdi_probe_has_a_marker_not_present_in_the_payload():

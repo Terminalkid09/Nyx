@@ -10,13 +10,22 @@ class SecureCookieCheck(BaseCheck):
     name = "active_secure_cookie"
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
+        # The scanner normalises the captured event before checks run: `body`
+        # is already `content`. Reading only the legacy keys sent a stream-input
+        # POST with an empty body, so the servlet never set the vulnerable
+        # cookie.
+        content = base_request.get("content")
+        if content is None:
+            content = base_request.get("body")
+        if content is None:
+            content = base_request.get("request_body")
         try:
             async with httpx.AsyncClient(verify=False, timeout=10) as client:
                 response = await client.request(
                     method=base_request.get("method", "GET"),
                     url=base_request["url"],
                     headers=base_request.get("headers") or base_request.get("request_headers") or {},
-                    content=base_request.get("body") or base_request.get("request_body"),
+                    content=content,
                 )
         except Exception:
             return []

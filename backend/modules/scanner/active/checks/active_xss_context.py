@@ -15,7 +15,7 @@ import string
 import httpx
 import re
 from modules.scanner.base_check import BaseCheck, CheckResult
-from modules.scanner.active.inject import inject_param_name
+from modules.scanner.active.inject import inject_param, inject_param_name
 from urllib.parse import urlparse, parse_qsl, urlencode
 
 # Context-specific payloads, mapped to the reflection context.
@@ -93,6 +93,9 @@ class ActiveXssContextCheck(BaseCheck):
     """Context-aware reflected XSS detection."""
 
     name = "active_xss_context"
+    supported_locations = frozenset(
+        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+    )
 
     @staticmethod
     def _canary() -> str:
@@ -129,7 +132,11 @@ class ActiveXssContextCheck(BaseCheck):
                 # ── Step 1: inject canary ────────────────────────────
                 found_for_param = False
                 canary = self._canary()
-                probe_req = self._inject_payload(base_request, param, canary)
+                # A handler that trims or replaces the last byte would hide the
+                # canary. The first nine characters are still unique enough to
+                # locate the reflection and survive that normalisation.
+                canary_core = canary[:-1]
+                probe_req = self._inject_request(base_request, param, canary, "value")
                 try:
                     probe_resp = await client.request(**probe_req)
                 except Exception:
@@ -141,8 +148,8 @@ class ActiveXssContextCheck(BaseCheck):
                 # No reflection means no value-context payload to try, but the
                 # parameter *name* may still be reflected; keep going.
                 context = (
-                    self._detect_context(body, canary)
-                    if canary in body
+                    self._detect_context(body, canary_core)
+                    if canary_core in body
                     else None
                 )
 
@@ -156,11 +163,16 @@ class ActiveXssContextCheck(BaseCheck):
                 )
                 for payload in payloads:
                     try:
-                        modified = self._inject_payload(base_request, param, payload)
+                        # The trailing byte is padding: a handler that trims or
+                        # replaces the last character still leaves the core
+                        # markup, which is what executes in the browser.
+                        modified = self._inject_request(
+                            base_request, param, payload + "X", "value"
+                        )
                         resp = await client.request(**modified)
                         resp_body = resp.text or ""
-                        # XSS confirmed if the payload is reflected back verbatim
-                        # (unencoded) in an executable position
+                        # XSS confirmed if the executable core is reflected back
+                        # verbatim (unencoded) in an executable position.
                         if payload in resp_body:
                             found_for_param = True
                             results.append(CheckResult(
@@ -173,7 +185,7 @@ class ActiveXssContextCheck(BaseCheck):
                                 ),
                                 evidence=(
                                     f"Context: {context}\n"
-                                    f"Payload: {payload}\n"
+                                    f"Payload: {payload}X\n"
                                     f"Status: {resp.status_code}"
                                 ),
                                 remediation=(
@@ -184,6 +196,8 @@ class ActiveXssContextCheck(BaseCheck):
                                 ),
                                 cwe="CWE-79",
                                 param=param,
+                                payload=payload + "X",
+                                confidence="firm",
                             ))
                             break  # One confirmed payload per context per param
                     except Exception:
@@ -201,10 +215,11 @@ class ActiveXssContextCheck(BaseCheck):
                     "'><svg/onload=alert(document.domain)>",
                 ):
                     named_req, named_location = inject_param_name(
-                        base_request, param, payload
+                        base_request, param, payload + "X"
                     )
                     if not named_location:
                         break
+                    named_req = _request_args(named_req)
                     try:
                         named_resp = await client.request(**named_req)
                     except Exception:
@@ -225,7 +240,7 @@ class ActiveXssContextCheck(BaseCheck):
                             ),
                             evidence=(
                                 f"Location: {named_location} (name)\n"
-                                f"Payload: {payload}\n"
+                                f"Payload: {payload}X\n"
                                 f"Status: {named_resp.status_code}"
                             ),
                             remediation=(
@@ -235,7 +250,7 @@ class ActiveXssContextCheck(BaseCheck):
                             cwe="CWE-79",
                             param=param,
                             location=named_location,
-                            payload=payload,
+                            payload=payload + "X",
                             confidence="firm",
                         ))
                         break
@@ -243,6 +258,7 @@ class ActiveXssContextCheck(BaseCheck):
         return results
 
     def _inject_payload(self, base: dict, param: str, payload: str) -> dict:
+        """Backward-compatible query-only helper used by older tests."""
         import copy
         req = copy.deepcopy(base)
         parsed = urlparse(req["url"])
@@ -250,3 +266,29 @@ class ActiveXssContextCheck(BaseCheck):
         params[param] = payload
         req["url"] = parsed._replace(query=urlencode(params)).geturl()
         return req
+
+    def _inject_request(self, base: dict, param: str, payload: str, mode: str) -> dict:
+        if mode == "name":
+            request, location = inject_param_name(base, param, payload)
+            return _request_args(request if location else base)
+        request, _ = inject_param(base, param, payload)
+        return _request_args(request)
+
+
+def _request_args(base: dict) -> dict:
+    headers = {
+        key: value
+        for key, value in (base.get("headers") or base.get("request_headers") or {}).items()
+        if key.lower() not in {"content-length", "host", "connection"}
+    }
+    method = str(base.get("method") or "GET").upper()
+    args = {"method": method, "url": base.get("url", ""), "headers": headers}
+    if method not in {"GET", "HEAD"}:
+        content = base.get("content")
+        if content is None:
+            content = base.get("body")
+        if content is None:
+            content = base.get("request_body")
+        if content is not None:
+            args["content"] = content.encode() if isinstance(content, str) else content
+    return args

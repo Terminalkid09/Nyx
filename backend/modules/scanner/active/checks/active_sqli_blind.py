@@ -17,7 +17,7 @@ import re
 
 import httpx
 
-from modules.scanner.active.inject import inject_param
+from modules.scanner.active.inject import inject_param, inject_param_name
 from modules.scanner.base_check import BaseCheck, CheckResult, cap_payloads
 
 # Paired payloads: (TRUE, FALSE, operator)
@@ -70,23 +70,27 @@ class ActiveSqliBlindCheck(BaseCheck):
                 return results
 
             for param in target_params:
-                for true_payload, false_payload, operator in cap_payloads(BLIND_PAIRS):
-                    try:
-                        result = await self._test_pair(
-                            client,
-                            base_request,
-                            param,
-                            true_payload,
-                            false_payload,
-                            operator,
-                            baseline,
-                            baseline_norm,
-                        )
-                        if result:
-                            results.append(result)
-                            break  # One confirmed pair per parameter is enough
-                    except Exception:
+                for mode in ("value", "name"):
+                    if mode == "name" and not _has_name(base_request, param):
                         continue
+                    for true_payload, false_payload, operator in cap_payloads(BLIND_PAIRS):
+                        try:
+                            result = await self._test_pair(
+                                client,
+                                base_request,
+                                param,
+                                true_payload,
+                                false_payload,
+                                operator,
+                                baseline,
+                                baseline_norm,
+                                mode,
+                            )
+                            if result:
+                                results.append(result)
+                                break  # One confirmed pair per parameter is enough
+                        except Exception:
+                            continue
         return results
 
     async def _test_pair(
@@ -99,12 +103,13 @@ class ActiveSqliBlindCheck(BaseCheck):
         operator: str,
         baseline: httpx.Response,
         baseline_norm: str,
+        mode: str = "value",
     ) -> CheckResult | None:
         true_resp = await client.request(
-            **self._inject_payload(base, param, true_payload)
+            **self._inject(base, param, true_payload, mode)
         )
         false_resp = await client.request(
-            **self._inject_payload(base, param, false_payload)
+            **self._inject(base, param, false_payload, mode)
         )
 
         # A status split is not a SQL predicate: a 500 on the FALSE branch is
@@ -124,7 +129,9 @@ class ActiveSqliBlindCheck(BaseCheck):
         if true_norm == false_norm:
             return None
 
-        threshold = max(40, int(min(len(true_norm), len(false_norm)) * 0.08))
+        # A one-row page can differ by only ~30 bytes after whitespace
+        # normalisation; a 40-byte floor missed real boolean predicates.
+        threshold = max(20, int(min(len(true_norm), len(false_norm)) * 0.08))
         if abs(len(true_norm) - len(false_norm)) <= threshold:
             return None
 
@@ -154,8 +161,9 @@ class ActiveSqliBlindCheck(BaseCheck):
             severity="high",
             title=f"Boolean-blind SQL Injection ({operator})",
             description=(
-                f"Parameter '{param}' responds differently to TRUE vs FALSE "
-                f"SQL conditions, while both branches stay close to the baseline."
+                f"The {mode} of input '{param}' responds differently to TRUE "
+                f"vs FALSE SQL conditions, while both branches stay close to "
+                "the baseline."
             ),
             evidence="\n".join(evidence),
             remediation=(
@@ -164,6 +172,7 @@ class ActiveSqliBlindCheck(BaseCheck):
             ),
             cwe="CWE-89",
             param=param,
+            location=_location(base, param, mode),
             confidence="firm",
             payload=true_payload,
         )
@@ -178,5 +187,26 @@ class ActiveSqliBlindCheck(BaseCheck):
         }
 
     def _inject_payload(self, base: dict, param: str, payload: str) -> dict:
+        """Backward-compatible query-only helper used by older tests."""
         injected, _ = inject_param(base, param, payload)
         return self._build(injected)
+
+    def _inject(self, base: dict, param: str, payload: str, mode: str) -> dict:
+        if mode == "name":
+            injected, location = inject_param_name(base, param, payload)
+            return self._build(injected if location else base)
+        injected, _ = inject_param(base, param, payload)
+        return self._build(injected)
+
+
+def _has_name(base: dict, param: str) -> bool:
+    _, location = inject_param_name(base, param, "nyxcontrol")
+    return bool(location)
+
+
+def _location(base: dict, param: str, mode: str) -> str:
+    if mode == "name":
+        _, location = inject_param_name(base, param, "nyxcontrol")
+        return location or "query"
+    _, location = inject_param(base, param, "nyxcontrol")
+    return location or "query"

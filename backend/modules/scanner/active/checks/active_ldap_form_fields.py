@@ -10,6 +10,7 @@ import urllib.parse
 
 import httpx
 
+from modules.scanner.active.inject import inject_param, inject_param_name
 from modules.scanner.base_check import BaseCheck, CheckResult, cap_payloads
 
 PAYLOADS = [
@@ -43,6 +44,9 @@ def _normalise(text: str, values: tuple[str, ...]) -> str:
 
 class ActiveLdapFormFieldsCheck(BaseCheck):
     name = "active_ldap_form_fields"
+    supported_locations = frozenset(
+        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+    )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results: list[CheckResult] = []
@@ -55,9 +59,15 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
                 return results
 
             for param in target_params:
-                result = await self._probe_param(client, base_request, param, baseline)
-                if result:
-                    results.append(result)
+                for mode in ("value", "name"):
+                    if mode == "name" and not _has_name(base_request, param):
+                        continue
+                    result = await self._probe_param(
+                        client, base_request, param, baseline, mode
+                    )
+                    if result:
+                        results.append(result)
+                        break
         return results
 
     async def _probe_param(
@@ -66,6 +76,7 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
         base: dict,
         param: str,
         baseline: httpx.Response,
+        mode: str = "value",
     ) -> CheckResult | None:
         baseline_text = baseline.text or ""
         baseline_norm = _normalise(baseline_text, ())
@@ -73,11 +84,9 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
         for payload in cap_payloads(PAYLOADS):
             try:
                 resp = await client.request(
-                    **self._inject_payload(base, param, payload)
+                    **self._inject(base, param, payload, mode)
                 )
             except Exception:
-                continue
-            if resp.status_code >= 500:
                 continue
             body = resp.text or ""
             signature = next(
@@ -95,15 +104,18 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
                     payload,
                     f"LDAP error signature matched only for the probe ({signature})",
                     body,
+                    mode,
+                    base,
                 )
-
+            if resp.status_code >= 500:
+                continue
         for true_payload, false_payload in cap_payloads(PAYLOAD_PAIRS):
             try:
                 true_resp = await client.request(
-                    **self._inject_payload(base, param, true_payload)
+                    **self._inject(base, param, true_payload, mode)
                 )
                 false_resp = await client.request(
-                    **self._inject_payload(base, param, false_payload)
+                    **self._inject(base, param, false_payload, mode)
                 )
             except Exception:
                 continue
@@ -119,7 +131,7 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
             )
             if true_norm == false_norm:
                 continue
-            threshold = max(40, int(min(len(true_norm), len(false_norm)) * 0.08))
+            threshold = max(20, int(min(len(true_norm), len(false_norm)) * 0.08))
             if abs(len(true_norm) - len(false_norm)) <= threshold:
                 continue
             near = max(80, int(len(baseline_norm) * 0.05))
@@ -137,17 +149,27 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
                     f"baseline={len(baseline_norm)}B"
                 ),
                 true_resp.text or "",
+                mode,
+                base,
             )
         return None
 
-    def _finding(self, param: str, payload: str, evidence: str, body: str) -> CheckResult:
+    def _finding(
+        self,
+        param: str,
+        payload: str,
+        evidence: str,
+        body: str,
+        mode: str = "value",
+        base: dict | None = None,
+    ) -> CheckResult:
         return CheckResult(
             triggered=True,
             severity="high",
             title="LDAP Injection in Form Fields",
             description=(
-                "LDAP filter input changed the directory result or produced a "
-                "directory error absent from the baseline."
+                f"The {mode} of input '{param}' changed the directory result "
+                "or produced a directory error absent from the baseline."
             ),
             evidence=f"Payload: {payload}\n{evidence}\nResponse snippet: {body[:300]}",
             remediation=(
@@ -156,6 +178,7 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
             ),
             cwe="CWE-90",
             param=param,
+            location=_location(base, param, mode) if base else "query",
             confidence="firm",
             payload=payload,
         )
@@ -170,9 +193,30 @@ class ActiveLdapFormFieldsCheck(BaseCheck):
         }
 
     def _inject_payload(self, base: dict, param: str, payload: str) -> dict:
+        """Backward-compatible query-only helper used by older tests."""
         req = self._request(base)
         parsed = urllib.parse.urlparse(req["url"])
         params = dict(urllib.parse.parse_qsl(parsed.query))
         params[param] = payload
         req["url"] = parsed._replace(query=urllib.parse.urlencode(params)).geturl()
         return req
+
+    def _inject(self, base: dict, param: str, payload: str, mode: str) -> dict:
+        if mode == "name":
+            injected, location = inject_param_name(base, param, payload)
+            return self._request(injected if location else base)
+        injected, _ = inject_param(base, param, payload)
+        return self._request(injected)
+
+
+def _has_name(base: dict, param: str) -> bool:
+    _, location = inject_param_name(base, param, "nyxcontrol")
+    return bool(location)
+
+
+def _location(base: dict, param: str, mode: str) -> str:
+    if mode == "name":
+        _, location = inject_param_name(base, param, "nyxcontrol")
+        return location or "query"
+    _, location = inject_param(base, param, "nyxcontrol")
+    return location or "query"

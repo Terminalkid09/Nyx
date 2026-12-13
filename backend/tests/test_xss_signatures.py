@@ -47,5 +47,8 @@ async def test_raw_html_reflection_is_a_finding(monkeypatch):
     result = await XssCheck().run(
         {"method": "GET", "url": "http://target.test/search?q=x"}, ["q"]
     )
-    assert len(result) == 1
-    assert result[0].cwe == "CWE-79"
+    # The check probes both the value and the name of the input; the mock
+    # reflects the payload for either probe, so one finding per mode is the
+    # expected result.
+    assert len(result) == 2
+    assert all(item.cwe == "CWE-79" for item in result)

@@ -44,9 +44,14 @@ def inject_param(base: dict, param: str, payload: str) -> tuple[dict, str]:
 
     cookie = headers.get("Cookie") or headers.get("cookie")
     if isinstance(cookie, str):
+        # A raw payload can contain spaces or semicolons, which makes the
+        # Cookie header invalid and the container discards the whole cookie.
+        # Percent-encode the value; applications that read cookies through
+        # URLDecoder (the common servlet idiom) see the original payload.
+        encoded = urllib.parse.quote(payload, safe="")
         updated = re.sub(
             rf"(^|;\s*){re.escape(param)}=[^;]*",
-            lambda match: f"{match.group(1)}{param}={payload}",
+            lambda match: f"{match.group(1)}{param}={encoded}",
             cookie,
         )
         if updated != cookie:
