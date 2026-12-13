@@ -177,6 +177,7 @@ async def run_alembic_migration():
     alembic_dir = str(Path(__file__).parent.parent.parent)
     env = {**os.environ, "DATABASE_URL": settings.DATABASE_URL}
     env.setdefault("PYTHONPATH", alembic_dir)
+    migration_error: str | None = None
 
     async def _alembic(*args: str):
         proc = await asyncio.create_subprocess_exec(
@@ -187,22 +188,27 @@ async def run_alembic_migration():
             stderr=asyncio.subprocess.STDOUT,
         )
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-        return proc.returncode, out.decode()
+        return proc.returncode, out.decode(errors="replace")
 
     try:
         if await _needs_alembic_baseline():
             logger.info("Existing schema has no alembic version — adopting it (stamp head)")
             rc, out = await _alembic("stamp", "head")
             if rc != 0:
+                migration_error = out
                 logger.warning("Alembic stamp exited with code %d: %s", rc, out)
         rc, out = await _alembic("upgrade", "head")
         if rc == 0:
             logger.info("Database migrations applied successfully")
         else:
-            logger.warning("Alembic exited with code %d: %s", rc, out)
+            migration_error = out
+            logger.error("Alembic exited with code %d: %s", rc, out)
             raise RuntimeError(f"Alembic failed: {out}")
     except Exception as e:
-        logger.warning("Alembic migration failed (%s), falling back to create_all", e)
+        migration_error = migration_error or str(e)
+        # ERROR, not WARNING: the fallback creates the tables but leaves the
+        # migration version unset, so later migrations will not run.
+        logger.error("Alembic migration failed (%s), falling back to create_all", e)
     finally:
         # Safety net, ALWAYS runs (create_all is idempotent: it only creates
         # missing tables). This matters because the alembic subprocess uses
@@ -213,7 +219,14 @@ async def run_alembic_migration():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         await _apply_lightweight_migrations()
-        logger.info("Database schema verified (create_all)")
+        if migration_error is not None:
+            logger.error(
+                "Database schema was created by create_all WITHOUT an Alembic "
+                "revision. `alembic upgrade head` did not run; fix the error "
+                "above, then re-run the migration."
+            )
+        else:
+            logger.info("Database schema verified (create_all)")
 
 
 init_db = run_alembic_migration
