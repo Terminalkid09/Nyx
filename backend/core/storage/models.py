@@ -82,11 +82,12 @@ class Request(Base):
     session: Mapped["Session"] = relationship(back_populates="requests")
     findings: Mapped[list["Finding"]] = relationship(back_populates="request")
 
+    # No index on request_headers/response_headers: PostgreSQL cannot build a
+    # btree index on the json type (create_all failed outright), and SQLite
+    # gained nothing from an index over whole JSON blobs.
     __table_args__ = (
         Index("ix_requests_session_timestamp", "session_id", "timestamp"),
         Index("ix_requests_host_method", "host", "method"),
-        Index("ix_requests_req_headers", "request_headers"),
-        Index("ix_requests_resp_headers", "response_headers"),
     )
 
 

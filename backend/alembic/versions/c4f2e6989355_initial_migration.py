@@ -208,8 +208,10 @@ def upgrade() -> None:
     )
     op.create_index(op.f('ix_requests_host'), 'requests', ['host'], unique=False)
     op.create_index('ix_requests_host_method', 'requests', ['host', 'method'], unique=False)
-    op.create_index('ix_requests_req_headers', 'requests', ['request_headers'], unique=False)
-    op.create_index('ix_requests_resp_headers', 'requests', ['response_headers'], unique=False)
+    # No indexes on request_headers/response_headers: PostgreSQL rejects a
+    # btree index on the json type, so creating them made the whole migration
+    # fail on PostgreSQL. Existing SQLite databases drop them in
+    # b8c9d0e1f2a3_drop_json_header_indexes.
     op.create_index(op.f('ix_requests_response_status'), 'requests', ['response_status'], unique=False)
     op.create_index('ix_requests_session_timestamp', 'requests', ['session_id', 'timestamp'], unique=False)
     op.create_index(op.f('ix_requests_timestamp'), 'requests', ['timestamp'], unique=False)
@@ -396,8 +398,6 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_requests_timestamp'), table_name='requests')
     op.drop_index('ix_requests_session_timestamp', table_name='requests')
     op.drop_index(op.f('ix_requests_response_status'), table_name='requests')
-    op.drop_index('ix_requests_resp_headers', table_name='requests')
-    op.drop_index('ix_requests_req_headers', table_name='requests')
     op.drop_index('ix_requests_host_method', table_name='requests')
     op.drop_index(op.f('ix_requests_host'), table_name='requests')
     op.drop_table('requests')
