@@ -744,21 +744,34 @@ async def stop_capture():
         }
         _network_engine = None
 
-        if _capture_task:
+        task, _capture_task = _capture_task, None
+        if task is not None:
             # Let the drain loop hand the packets already queued to the
             # decoders before cancelling: cancelling first threw away the
-            # last moments of the capture.
+            # last moments of the capture. Await only on our own loop: a task
+            # created by another loop (test hosts, embedded use) raises
+            # "The future belongs to a different loop".
             try:
-                await asyncio.wait_for(_capture_task, timeout=2.0)
-            except asyncio.TimeoutError:
-                _capture_task.cancel()
+                same_loop = task.get_loop() is asyncio.get_running_loop()
+            except RuntimeError:
+                same_loop = False
+            if same_loop and not task.done():
                 try:
-                    await _capture_task
-                except asyncio.CancelledError:
+                    await asyncio.wait_for(task, timeout=2.0)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
                     pass
-            except asyncio.CancelledError:
-                pass
-            _capture_task = None
+                except Exception:
+                    pass
+            if not task.done():
+                try:
+                    task.cancel()
+                except RuntimeError:
+                    pass  # its loop is gone; nothing left to cancel
+                if same_loop:
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
 
         return CaptureStopResponse(
             packets_captured=packet_count,
