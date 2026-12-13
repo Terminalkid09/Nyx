@@ -7,6 +7,7 @@ throw-away curl container on the lab network, never on the host.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -164,6 +165,32 @@ def _stats() -> dict:
     return httpx.get(f"{LAB}/stats", timeout=5).json()
 
 
+def _run_handoff_in_runner(handoff: dict, lines: list[str]) -> subprocess.CompletedProcess:
+    """Run a generated script as a file inside the disposable runner.
+
+    Passing the script through ``bash -s`` lets bash parse the REPL input as
+    further script lines. Writing the script to a file first keeps stdin free
+    for the console, which is exactly what happens in a real system terminal.
+    """
+    encoded = base64.b64encode(handoff["content"].encode("utf-8")).decode("ascii")
+    script = (
+        f"printf '%s' '{encoded}' | base64 -d > /tmp/nyx-handoff.sh && "
+        "exec bash /tmp/nyx-handoff.sh"
+    )
+    return subprocess.run(
+        [
+            "docker", "run", "--rm", "-i",
+            "--network", LAB_NETWORK,
+            "--entrypoint", "bash",
+            "nyx-lab-runner",
+            "-c", script,
+        ],
+        input=("\n".join(lines) + "\n").encode("utf-8"),
+        capture_output=True,
+        timeout=120,
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "cwe,url,param,indicator",
@@ -208,23 +235,31 @@ def test_handoff_is_signed_and_executes_only_inside_the_lab_container():
     # Generating the script must not send anything to the target.
     assert _stats()["requests"] == before
 
-    completed = subprocess.run(
-        [
-            "docker", "run", "--rm", "-i",
-            "--network", LAB_NETWORK,
-            "--entrypoint", "bash",
-            "nyx-lab-runner",
-            "-s",
-        ],
-        # Send bytes: text-mode stdin on Windows translates LF to CRLF, which
-        # bash inside the container rejects.
-        input=(handoff["content"] + "\nnyx-cmd id\n").encode("utf-8"),
-        capture_output=True,
-        timeout=120,
-    )
+    completed = _run_handoff_in_runner(handoff, ["id", "pwd", "exit"])
     stdout = completed.stdout.decode("utf-8", errors="replace")
     stderr = completed.stderr.decode("utf-8", errors="replace")
     assert completed.returncode == 0, stderr
     assert "Nyx hand-off ready" in stdout
+    assert "nyx-cmd[lab:8099]>" in stdout, stdout
     assert "uid=" in stdout, stdout
+    assert "/app" in stdout, stdout
+    assert _stats()["requests"] > before
+
+
+def test_sql_handoff_is_an_interactive_raw_payload_console():
+    before = _stats()["requests"]
+    handoff = build_terminal_handoff(
+        url="http://lab:8099/api/query?mode=sqli",
+        param="value",
+        cwe="CWE-89",
+        context="query",
+        payload="' OR '1'='1",
+        shell="bash",
+    )
+    completed = _run_handoff_in_runner(handoff, ["' OR '1'='1", "exit"])
+    stdout = completed.stdout.decode("utf-8", errors="replace")
+    stderr = completed.stderr.decode("utf-8", errors="replace")
+    assert completed.returncode == 0, stderr
+    assert "nyx-sql[lab:8099]>" in stdout, stdout
+    assert "item-" in stdout, stdout
     assert _stats()["requests"] > before

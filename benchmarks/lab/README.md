@@ -26,9 +26,11 @@ NYX_DOCKER_LAB=http://127.0.0.1:18099 \
 ```
 
 The test covers three families (SQLi, CMDi, path traversal) in all nine
-locations, executes generated PoCs against the lab, then executes a generated
-terminal hand-off inside the disposable `nyx-lab-runner` container on the same
-network. The host never runs the hand-off script; only the container does.
+locations, executes generated PoCs against the lab, then runs the generated
+interactive terminal hand-off inside the disposable `nyx-lab-runner` container
+on the same network. The runner types `id`, `pwd`, `recon` and `exit` into the
+CMDi prompt, and a raw SQL payload into the SQLi prompt. The host never runs the
+hand-off script; only the container does.
 
 ## Teardown
 
