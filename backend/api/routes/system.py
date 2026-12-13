@@ -241,7 +241,12 @@ async def health(request: Request):
     proxy_alive = proxy_engine._master is not None if proxy_engine else False
     proxy_ok = proxy_alive and not getattr(proxy_engine, "_start_error", None) if proxy_engine else True
 
-    mem = psutil.Process().memory_info()
+    proc = psutil.Process()
+    mem = proc.memory_info()
+    # Non-blocking: the value covers the interval since the previous /health
+    # call. The desktop health poll runs every few seconds, so this is a useful
+    # steady-state sample without adding a blocking interval to the endpoint.
+    cpu_percent = proc.cpu_percent(interval=None)
     start_time = getattr(request.app.state, "_start_time", None)
     if start_time is None:
         import sys as _sys2
@@ -261,6 +266,8 @@ async def health(request: Request):
             "port": settings.PROXY_PORT,
             "mode": settings.PROXY_MODE,
         },
+        "pid": proc.pid,
+        "cpu_percent": round(cpu_percent, 1),
         "memory": {
             "rss_mb": round(mem.rss / (1024 * 1024), 1),
             "vms_mb": round(mem.vms / (1024 * 1024), 1),

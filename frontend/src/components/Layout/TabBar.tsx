@@ -117,6 +117,25 @@ export function TabBar() {
 
   const tabs = [...PINNED, ...recent]
 
+  // The global shortcut layer dispatches these events; keep the tab state in
+  // one place instead of teaching the hook about pinned/recent workspaces.
+  useEffect(() => {
+    const onCycle = (event: Event) => {
+      const direction = (event as CustomEvent<{ direction: number }>).detail?.direction || 1
+      const current = tabs.indexOf(location.pathname)
+      const base = current === -1 ? 0 : current
+      const next = (base + direction + tabs.length) % tabs.length
+      navigate(tabs[next])
+    }
+    const onClose = () => close(location.pathname)
+    window.addEventListener('nyx:cycle-tab', onCycle)
+    window.addEventListener('nyx:close-tab', onClose)
+    return () => {
+      window.removeEventListener('nyx:cycle-tab', onCycle)
+      window.removeEventListener('nyx:close-tab', onClose)
+    }
+  }, [location.pathname, navigate, tabs, close])
+
   return (
     <div className="flex items-center bg-gray-900 border-b border-gray-800">
       <nav

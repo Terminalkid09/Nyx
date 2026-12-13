@@ -40,7 +40,7 @@ vi.mock('../../api/endpoints/verifier', () => ({
   }),
 }))
 
-import { setRoEProfileActive } from '../../api/endpoints/roe'
+import { createRoEProfile, setRoEProfileActive } from '../../api/endpoints/roe'
 import { verifyExploit } from '../../api/endpoints/verifier'
 
 beforeEach(() => {
@@ -64,6 +64,24 @@ describe('RulesOfEngagement', () => {
     fireEvent.click(screen.getByTitle('Deactivate'))
     await waitFor(() =>
       expect(setRoEProfileActive).toHaveBeenCalledWith(PROFILE.id, false),
+    )
+  })
+
+  it('can sign a profile that accepts any target', async () => {
+    render(<RulesOfEngagement />)
+
+    await screen.findByText('ACME engagement')
+    fireEvent.click(screen.getByRole('button', { name: /New Profile/i }))
+    fireEvent.change(screen.getByPlaceholderText('ACME Q4 external engagement'), {
+      target: { value: 'Disposable lab' },
+    })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: /Create and sign/i }))
+
+    await waitFor(() =>
+      expect(createRoEProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Disposable lab', targets: ['*'] }),
+      ),
     )
   })
 })

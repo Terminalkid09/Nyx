@@ -1,12 +1,18 @@
 const { app, BrowserWindow, dialog, ipcMain, session, screen } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+
+// Nyx renders tables, forms and charts; it does not need GPU compositing. On
+// laptops, VMs and remote sessions the GPU process is a large part of the idle
+// footprint and a common source of driver crashes. Software compositing keeps
+// the UI deterministic and removes that process from the steady state.
+app.disableHardwareAcceleration();
 
 // E2E and demo launches get a private Electron profile. They must not share
 // the installed app's userData, database or single-instance lock: a previous
@@ -20,6 +26,11 @@ if (process.env.NYX_E2E_USER_DATA) {
 // validates it, tags the record source=browser and strips the header before
 // forwarding, so a page cannot spoof its own source.
 const browserProxyToken = crypto.randomBytes(24).toString('hex');
+
+// Shared with the backend for the terminal hand-off signature. The renderer
+// never receives this key, so a compromised renderer cannot ask the main
+// process to execute a script it wrote itself.
+const handoffSecret = crypto.randomBytes(32).toString('hex');
 
 // Ports are chosen before the backend starts, because a busy 8000/8080 is the
 // normal case on a developer machine (dev servers, another tool) and the app
@@ -61,8 +72,15 @@ async function choosePorts() {
   if (proxyPort !== wantedProxy) console.log(`[nyx] proxy port ${wantedProxy} busy -> ${proxyPort}`);
 }
 
-const PID_FILE = path.join(os.tmpdir(), 'nyx-backend.pid');
-const COLLAB_PID_FILE = path.join(os.tmpdir(), 'nyx-collaborator.pid');
+// Per-instance runtime files. A fixed temp path let two Electron profiles
+// (benchmark chunks, soak and E2E) overwrite each other's PID and log, which
+// made the first soak death impossible to diagnose: the log on disk belonged
+// to a different backend that had started later.
+const INSTANCE_DIR = path.join(app.getPath('userData'), 'runtime');
+const PID_FILE = path.join(INSTANCE_DIR, 'nyx-backend.pid');
+const BACKEND_LOG_FILE = process.env.NYX_BACKEND_LOG || path.join(INSTANCE_DIR, 'nyx-backend.log');
+const CAPTURE_HELPER_BIN = '/opt/nyx/backend/nyx-backend';
+const CAPTURE_DECLINED_FILE = path.join(app.getPath('userData'), 'capture-helper-declined.json');
 const WINDOW_STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
 
 autoUpdater.autoDownload = false;
@@ -113,11 +131,103 @@ function getFrontendDir() {
   return path.join(__dirname, '..', 'frontend', 'dist');
 }
 
+function fileSha256(file) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function captureHelperSupported() {
+  // The .deb already ships a root-owned backend with capabilities; only the
+  // read-only AppImage needs a one-time install outside the squashfs.
+  return process.platform === 'linux' && app.isPackaged && !!process.env.APPIMAGE;
+}
+
+function captureHelperStatus() {
+  const source = path.join(process.resourcesPath, 'backend', 'nyx-backend');
+  const sourceHash = fileSha256(source);
+  const installedHash = fileSha256(CAPTURE_HELPER_BIN);
+  let declinedVersion = null;
+  try {
+    declinedVersion = JSON.parse(fs.readFileSync(CAPTURE_DECLINED_FILE, 'utf8')).version || null;
+  } catch {}
+  return {
+    supported: captureHelperSupported(),
+    state: !captureHelperSupported() ? 'not-needed'
+      : !installedHash ? 'missing'
+      : sourceHash && installedHash === sourceHash ? 'ready' : 'stale',
+    installedPath: CAPTURE_HELPER_BIN,
+    declinedVersion,
+    version: app.getVersion(),
+  };
+}
+
+function rememberCaptureDecline() {
+  try {
+    fs.mkdirSync(path.dirname(CAPTURE_DECLINED_FILE), { recursive: true });
+    fs.writeFileSync(CAPTURE_DECLINED_FILE, JSON.stringify({ version: app.getVersion() }));
+  } catch {}
+}
+
+function installCaptureHelper() {
+  const source = path.join(process.resourcesPath, 'backend', 'nyx-backend');
+  const helper = path.join(process.resourcesPath, 'linux-capture-helper.sh');
+  if (!fs.existsSync(source) || !fs.existsSync(helper)) {
+    return { ok: false, error: 'The packaged capture helper is missing from this build.' };
+  }
+  const result = require('child_process').spawnSync('pkexec', ['/bin/bash', helper], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 120_000,
+  });
+  if (result.error) return { ok: false, error: result.error.message };
+  if (result.status !== 0) {
+    return { ok: false, error: (result.stderr || '').toString().trim() || `pkexec exited with ${result.status}` };
+  }
+  return { ok: true, status: captureHelperStatus() };
+}
+
+async function ensureLinuxCaptureHelper(interactive = false) {
+  if (!captureHelperSupported()) return captureHelperStatus();
+  const status = captureHelperStatus();
+  if (status.state === 'ready') return status;
+
+  const declined = status.declinedVersion === status.version;
+  if (!interactive && declined) return status;
+
+  const isStale = status.state === 'stale';
+  const answer = await dialog.showMessageBox({
+    type: 'question',
+    buttons: ['Install capture helper', 'Not now'],
+    defaultId: 0,
+    cancelId: 1,
+    title: 'Linux capture',
+    message: isStale ? 'Update the Linux capture helper?' : 'Enable transparent capture in the AppImage?',
+    detail: 'Nyx can capture regular HTTP/S traffic without elevation. Transparent MITM, LAN capture and raw sockets need CAP_NET_RAW and CAP_NET_ADMIN.\n\nInstall a root-owned copy of the backend in /opt/nyx once. The app itself keeps running as your user.',
+  });
+  if (answer.response !== 0) {
+    rememberCaptureDecline();
+    return captureHelperStatus();
+  }
+
+  const installed = installCaptureHelper();
+  if (!installed.ok) {
+    dialog.showErrorBox('Linux capture helper', installed.error || 'The helper could not be installed.');
+    return captureHelperStatus();
+  }
+  return installed.status;
+}
+
 function getBackendExec() {
   const dir = getBackendDir();
   if (app.isPackaged) {
     const ext = process.platform === 'win32' ? '.exe' : '';
-    return path.join(dir, 'nyx-backend' + ext);
+    const bundled = path.join(dir, 'nyx-backend' + ext);
+    if (captureHelperSupported() && captureHelperStatus().state === 'ready') {
+      return CAPTURE_HELPER_BIN;
+    }
+    return bundled;
   }
   return 'python';
 }
@@ -147,7 +257,7 @@ function killOrphanBackends() {
   // Kill only the PIDs that a previous Nyx session wrote to disk. We no
   // longer kill *any* process holding ports 8000/8080/8082 — that destroyed
   // unrelated dev servers / services the user might be running on those ports.
-  [PID_FILE, COLLAB_PID_FILE].forEach((f) => {
+  [PID_FILE].forEach((f) => {
     try {
       const oldPid = parseInt(fs.readFileSync(f, 'utf8').trim(), 10);
       if (!isNaN(oldPid)) {
@@ -158,14 +268,13 @@ function killOrphanBackends() {
   });
   // Packaged builds: also kill any stray Nyx backend processes left over from
   // previous multi-instance sessions (the PID-file race let several backends
-  // start at once). nyx-backend.exe / nyx-collaborator.exe are exclusively
-  // Nyx's own bundled binaries — never user processes — so killing them by
-  // image name is safe. In dev mode the backend runs as `python`, which we
-  // must NOT touch.
+  // start at once). nyx-backend.exe is exclusively Nyx's own bundled binary —
+  // never a user process — so killing it by image name is safe. In dev mode
+  // the backend runs as `python`, which we must NOT touch.
   if (app.isPackaged && process.platform === 'win32') {
     try {
       require('child_process').execSync(
-        'taskkill /IM nyx-backend.exe /F /T 2>nul & taskkill /IM nyx-collaborator.exe /F /T 2>nul',
+        'taskkill /IM nyx-backend.exe /F /T 2>nul',
         { stdio: 'ignore', timeout: 5000, windowsHide: true }
       );
     } catch {}
@@ -179,9 +288,10 @@ function startBackend() {
   const execPath = getBackendExec();
   const execArgs = getBackendArgs();
   const frontendDist = getFrontendDir();
-  const logPath = path.join(os.tmpdir(), 'nyx-backend.log');
+  const logPath = BACKEND_LOG_FILE;
   const nyxHome = path.join(app.getPath('userData'), 'data');
   try { fs.mkdirSync(nyxHome, { recursive: true }); } catch {}
+  try { fs.mkdirSync(path.dirname(logPath), { recursive: true }); } catch {}
 
   const env = {
     ...process.env,
@@ -195,6 +305,11 @@ function startBackend() {
     // picks another port.
     COLLABORATOR_URL: `http://127.0.0.1:${apiPort}`,
     BROWSER_PROXY_TOKEN: browserProxyToken,
+    HANDOFF_SECRET: handoffSecret,
+    // Keep a Python traceback in nyx-backend.log when a native extension
+    // crashes the backend; the release soak and benchmark found one such
+    // process death, and without this flag the log simply stops.
+    PYTHONFAULTHANDLER: '1',
   };
   if (app.isPackaged && fs.existsSync(frontendDist)) {
     env.NYX_FRONTEND_DIST = frontendDist;
@@ -292,78 +407,6 @@ function stopBackend() {
   killProcessTree(pid);
   if (backendProcess === child) backendProcess = null;
   try { fs.unlinkSync(PID_FILE); } catch {}
-}
-
-let collaboratorProcess = null;
-
-function getCollaboratorExec() {
-  const dir = getBackendDir();
-  if (app.isPackaged) {
-    const ext = process.platform === 'win32' ? '.exe' : '';
-    return path.join(dir, 'nyx-collaborator' + ext);
-  }
-  return process.platform === 'win32' ? path.join(__dirname, '..', 'dist', 'nyx-collaborator.exe') : path.join(__dirname, '..', 'dist', 'nyx-collaborator');
-}
-
-async function startCollaborator() {
-  const execPath = getCollaboratorExec();
-  if (!fs.existsSync(execPath)) {
-    console.log('[collaborator] Executable not found at:', execPath);
-    return;
-  }
-
-  // The Go helper also falls back on its own, but choosing free ports here
-  // keeps the normal case collision-free and makes the chosen values visible
-  // in the logs. DNS stays on 53 when possible: a real OOB callback cannot be
-  // pointed at an arbitrary port.
-  const collabHttpPort = await findFreePort(9999);
-  const collabApiPort = await findFreePort(9090);
-
-  // Packaged builds require X-Nyx-Token on API calls. The backend writes it
-  // next to its database; the collaborator must present it or every callback
-  // is rejected with 403 and never reaches the interactions table.
-  let webhookToken = '';
-  try {
-    webhookToken = fs.readFileSync(path.join(app.getPath('userData'), 'data', 'session.token'), 'utf8').trim();
-  } catch {}
-
-  const env = {
-    ...process.env,
-    COLLAB_DOMAIN: 'localhost',
-    COLLAB_SECRET: require('crypto').randomBytes(16).toString('hex'),
-    COLLAB_HTTP_PORT: String(collabHttpPort),
-    COLLAB_DNS_PORT: '53',
-    COLLAB_API_PORT: String(collabApiPort),
-    COLLAB_WEBHOOK_URL: `http://127.0.0.1:${apiPort}/api/collaborator/interactions`,
-    COLLAB_WEBHOOK_TOKEN: webhookToken,
-  };
-  console.log(`[collaborator] http port ${collabHttpPort}, api port ${collabApiPort}`);
-
-  collaboratorProcess = spawn(execPath, [], {
-    cwd: path.dirname(execPath),
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-
-  collaboratorProcess.stdout.on('data', (d) => process.stdout.write(`[collaborator] ${d}`));
-  collaboratorProcess.stderr.on('data', (d) => process.stderr.write(`[collaborator] ${d}`));
-  collaboratorProcess.on('error', (err) => console.error('Collaborator spawn error:', err));
-  collaboratorProcess.on('exit', (code, signal) => console.log(`Collaborator exited code=${code} signal=${signal}`));
-  collaboratorProcess.on('close', () => { collaboratorProcess = null; });
-
-  try { fs.writeFileSync(COLLAB_PID_FILE, String(collaboratorProcess.pid), 'utf8'); } catch {}
-}
-
-function stopCollaborator() {
-  if (!collaboratorProcess) return;
-  try {
-    const pid = collaboratorProcess.pid;
-    collaboratorProcess.killed = true;
-    killProcessTree(pid);
-  } catch {}
-  collaboratorProcess = null;
-  try { fs.unlinkSync(COLLAB_PID_FILE); } catch {}
 }
 
 function pollHealth(retries = 90) {
@@ -501,7 +544,7 @@ function createMainWindow() {
       'Nyx UI failed to load',
       `Could not load ${url}\n\n${desc} (${code})\n\n` +
       `The backend may have failed to start or moved to another port.\n` +
-      `Log: ${path.join(os.tmpdir(), 'nyx-backend.log')}`
+      `Log: ${BACKEND_LOG_FILE}`
     );
   });
 
@@ -867,6 +910,7 @@ app.whenReady().then(async () => {
   await choosePorts();
   console.log(`[nyx] startup: ports api=${apiPort} proxy=${proxyPort}`);
   showLoading();
+  await ensureLinuxCaptureHelper(false);
   startBackend();
 
   try {
@@ -884,10 +928,6 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
-
-  // Start it only after the backend has written session.token; the webhook
-  // needs that token in token-enforcing builds.
-  await startCollaborator();
 
   // Configure the browser partition before the Workbench <webview> or the
   // standalone browser window can attach to it.
@@ -911,6 +951,87 @@ app.whenReady().then(async () => {
 
 ipcMain.on('launch-browser', launchBrowser);
 ipcMain.on('download-ca', downloadCA);
+// Open the operator's own *system* terminal on a generated hand-off script.
+// Nyx does not embed a terminal. The renderer only sends the validated script
+// produced by the backend; the main process re-checks the dialect and filename,
+// writes the file under userData and starts PowerShell/Terminal/the Linux
+// emulator. The script is an interactive console: it sends only lines the
+// operator types, never a target command on its own.
+function openTerminalHandoff(payload) {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid terminal hand-off payload');
+  }
+  const shell = String(payload.shell || '');
+  if (!['powershell', 'bash', 'zsh'].includes(shell)) {
+    throw new Error(`Unsupported hand-off shell: ${shell}`);
+  }
+  const filename = path.basename(String(payload.filename || ''));
+  if (!/^nyx-handoff-[A-Za-z0-9._-]+\.(ps1|sh)$/.test(filename)) {
+    throw new Error('Invalid hand-off filename');
+  }
+  const content = String(payload.content || '');
+  if (!content || content.length > 200_000) {
+    throw new Error('Invalid hand-off script size');
+  }
+  const signature = String(payload.signature || '');
+  if (!/^[a-f0-9]{64}$/i.test(signature)) {
+    throw new Error('Missing or malformed hand-off signature');
+  }
+  const expected = crypto
+    .createHmac('sha256', handoffSecret)
+    .update(`${filename}\n${content}`)
+    .digest();
+  const given = Buffer.from(signature, 'hex');
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    throw new Error('Hand-off signature does not match the backend script');
+  }
+
+  const dir = path.join(app.getPath('userData'), 'handoffs');
+  fs.mkdirSync(dir, { recursive: true });
+  const scriptPath = path.join(dir, filename);
+  fs.writeFileSync(scriptPath, content, { encoding: 'utf8', mode: 0o700 });
+  try { fs.chmodSync(scriptPath, 0o700); } catch {}
+
+  if (process.platform === 'win32') {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoExit', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+      { cwd: dir, detached: true, stdio: 'ignore', windowsHide: false },
+    );
+    child.unref();
+    return { opened: true, shell: 'powershell', script: scriptPath };
+  }
+
+  if (process.platform === 'darwin') {
+    const child = spawn('open', ['-a', 'Terminal', scriptPath], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { opened: true, shell, script: scriptPath };
+  }
+
+  const candidates = [
+    ['x-terminal-emulator', ['-e', 'bash', scriptPath]],
+    ['gnome-terminal', ['--', 'bash', scriptPath]],
+    ['konsole', ['-e', 'bash', scriptPath]],
+    ['xterm', ['-e', 'bash', scriptPath]],
+  ];
+  const available = candidates.find(([command]) => {
+    try {
+      execFileSync('sh', ['-c', `command -v ${command}`], { stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!available) throw new Error('No terminal emulator found (tried x-terminal-emulator, gnome-terminal, konsole, xterm)');
+  const [command, args] = available;
+  const child = spawn(command, args, { cwd: dir, detached: true, stdio: 'ignore' });
+  child.unref();
+  return { opened: true, shell, script: scriptPath };
+}
+
+ipcMain.handle('open-terminal-handoff', (_event, payload) => openTerminalHandoff(payload));
+ipcMain.handle('linux-capture-status', () => captureHelperStatus());
+ipcMain.handle('install-linux-capture', async () => ensureLinuxCaptureHelper(true));
 ipcMain.handle('set-proxy-capture', (_event, active) => toggleProxyCapture(active));
 ipcMain.handle('ensure-proxy-capture', (_event, force = true) => ensureProxyCapture(force !== false));
 
@@ -975,7 +1096,6 @@ ipcMain.handle('get-session-token', async (event) => {
 
 app.on('before-quit', () => {
   stopBackend();
-  stopCollaborator();
 });
 
 app.on('window-all-closed', () => {

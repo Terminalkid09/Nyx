@@ -8,6 +8,140 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- **Format-aware active probes.** The shared `RequestContext`/`inject_param`
+  layer now applies CMDi, SQLi, blind SQLi, path traversal, XSS, SSTI, LDAP,
+  XPath and related checks to query, form, JSON, XML (text and attributes),
+  multipart, GraphQL variables, cookie, header and path inputs. GraphQL joins
+  the matrix as a first-class location; time-blind probes are location-aware
+  instead of query-only. Regression tests cover all nine locations and the
+  GraphQL/XML edge cases.
+- **Disposable Docker format lab.** `benchmarks/lab/` is an intentionally
+  vulnerable stdlib target bound to `127.0.0.1:18099` on the private
+  `nyx-format-lab` network. The 58-test matrix covers 27 family×location
+  combinations, 18 specialized checks, signed CMDi/SQLi PoCs and a signed
+  interactive terminal hand-offs executed only inside the runner, including
+  `cd` persistence and one raw-payload console for every terminal mode. The
+  **Format lab (Docker)** CI job runs it on Ubuntu; the app is not shipped.
+- **Version-aware passive fingerprint.** The technology check now keeps
+  `<meta name="generator">` values and WordPress plugin slugs, so an operator
+  can map an exposed CMS/plugin to a concrete CVE range instead of only seeing
+  "WordPress".
+- **Interactive terminal hand-off for Auto Exploit.** `POST /api/auto-exploit/handoff`
+  validates the finding URL/parameter and returns a PowerShell, bash or zsh
+  REPL script with the target, injection and `nyx-inject` helpers. The desktop
+  shell opens the operating system's terminal (PowerShell, Terminal or the
+  Linux emulator) on it; it never builds a terminal inside Nyx and never sends
+  a target command automatically. CMDi gets a command prompt; SQLi, path
+  traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL get a raw-payload
+    prompt, so the operator can keep enumerating after the first confirmation.
+  The command console keeps a `cd` chain and prepends it to every stateless
+  request, so `cd files` followed by `ls` stays in that directory. The Auto
+  Exploit screen exposes **Open terminal** before a PoC is generated or
+  executed; the curl/Python/JavaScript/HTML choices remain output formats for
+  code generation, not console modes. The script is HMAC-signed with a per-boot
+  secret shared only by the backend and the Electron main process, and the CWE
+  is sanitized, so a compromised renderer cannot use the bridge to run its own
+  script.
+- **Explicit accept-any-target RoE profile.** The Rules of Engagement form has
+  an **Accept any target (*)** checkbox that signs a profile with the wildcard
+  target. Exclusions, the time window and rate limit still apply, so a lab or
+  an authorized broad engagement can open a hand-off without editing raw
+  patterns, while the signature and the audit trail remain intact.
+- **Recommendations explain themselves.** Cards now carry `why`, confidence and
+  known limits; clicking prefills URL, parameter, finding and request id in
+  AutoExploit, Intruder, Crawler and Content Discovery instead of making the
+  operator retype context.
+- **Embedded OAST collaborator.** DNS/HTTP listeners run as asyncio servers in
+  the backend process (`backend/modules/collaborator/embedded.py`), started and
+  stopped by the backend lifespan. The desktop shell no longer spawns, tracks
+  or kills a `nyx-collaborator` process. The Go server remains a reference
+  standalone deployment.
+- **Site Map directory discovery.** The Site Map page now exposes a wordlist,
+  extensions, start/stop controls and a live results table backed by
+  `/api/content-discovery`, in addition to the crawl inventory.
+- **Shared empty state** for list screens (WebSocket messages/viewer, passive
+  findings, Auto Exploit, Recommendations, crawler/Site Map lists, Intruder
+  results, Attack Path) with a clear next action.
+- **Desktop functional E2E** expanded to 28 checks: Crawler, Site Map
+  directory discovery, Attack Path graph, Intruder, Recommendations, Reporter,
+  terminal hand-off, A/B, OpenAPI, WebSocket, Interceptor, Repeater, scanner
+  and verifier.
+- Active scanner coverage for the four OWASP Benchmark categories that were
+  previously unsupported: weak hash, weak cryptography, weak randomness and
+  trust boundary. Hash/crypto are source-assisted because the benchmark writes
+  the digest/ciphertext to a file that is not served; weak randomness and trust
+  boundary are black-box checks with a canary and a baseline.
+- `POST /api/source-scan` analyzes caller-supplied source text (1 MB/file,
+  50 files, 5 MB total) for weak hash/crypto, weak-random and trust-boundary
+  patterns, including `hashAlg1`/`cryptoAlg1` property resolution. The backend
+  reads only the supplied text, never a path from the payload.
+- `active_path_traversal` confirms a reflected traversal in a file-operation
+  response with a benign control; it does not claim a file read when the
+  response only shows a path or an existence check.
+- Checks can declare `supported_locations`; the scanner now passes a selected
+  cookie/header/form/JSON/XML/multipart input to checks that support it instead
+  of running them with an empty query list.
+
+### Changed
+
+- Passive open-redirect checks now compare the redirect against the request
+  host, so same-origin canonical redirects are not reported as open redirects.
+  Dynamic responses are only called cacheable when an explicit `public` or
+  `s-maxage` directive is present; missing `Cache-Control` is no longer treated
+  as cache poisoning. Cache-busting static asset URLs are informational, not a
+  medium finding.
+- Polling is slower and pauses while the window is hidden (Dashboard, sidebar
+  badges, findings, metrics, OAST, MITM, Interceptor, target packets, Network,
+  AutoScan). The idle CPU target is met in the short sample; polling no longer
+  runs at full speed behind a background window.
+- Electron runs with hardware acceleration disabled. Tables, forms and charts
+  do not need GPU compositing; this removes the GPU process from the idle
+  footprint (about 25–60 MiB) and a common crash source on VMs/remote sessions.
+- Installers no longer ship the unused `nyx-collaborator` binary; the backend
+  is the only packaged executable.
+- `/health` reports `pid` and a non-blocking `cpu_percent`; the soak report now
+  records backend and Electron CPU alongside RSS and working set.
+- Documented the real resource floor in [docs/BENCHMARKS.md](docs/BENCHMARKS.md):
+  two processes, ≈670–702 MiB idle total, <0.2% idle CPU in a two-minute
+  sample. The 350 MB total target is explicitly **not met**.
+
+### Fixed
+
+- Terminal hand-off content is normalized to LF before signing, so a Windows
+  checkout's CRLF script is accepted by bash inside the Docker lab while the
+  HMAC still covers exactly the written bytes.
+- Auto Exploit recognizes SQLite's `SQLITE_ERROR`/`unrecognized token`
+  diagnostics, so a real SQLi response is confirmed instead of falling through
+  the indicator list.
+- Site Map now keeps the full origin (including a non-default port) for each
+  host. Directory discovery prefilled `http://127.0.0.1` instead of
+  `http://127.0.0.1:8099`; the E2E found it and the regression test covers it.
+- The XSS context check now considers the parameter *name* as a reflection
+  point, not only its value, and the matrix recognises a raw executable tag
+  whose last characters were truncated or reformatted by the handler.
+- Extended XPath checks now run on header, cookie, form and JSON inputs instead
+  of probing every non-query sink as a query string.
+- Command injection adds Windows `set /a` arithmetic probes, so a handler that
+  returns the command result is detected even when `ver`/`where` output is
+  filtered.
+- Weak-randomness detection replays the remember-me cookie once, so the
+  `java.util.Random` diagnostic is seen instead of only the first-visit page.
+- Trust-boundary detection tolerates a one-character server-side trim and
+  probes both the value and the name of an input.
+
+## [2.0.0] - 2026-12-10
+
+Release candidate. The version is final only after the clean-install, benchmark
+and soak gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) pass.
+
+### Added
+
+- The command palette derives every sidebar entry and adds the tools that had no keyboard path (new scan, scope, crawler, decoder, API inspector, sequencer, clickbandit, custom checks). Every route now has a description, and the palette listens for the global `nyx:toggle-palette` event.
+- Eight configurable global keyboard actions with a Settings editor, conflict validation, reset-to-defaults and roving focus in the sidebar. The palette is reachable from the keyboard on every screen.
+- `npm run soak` runs the real Electron shell, samples `/health` and memory, and fails on an error boundary or unhealthy response. Nightly CI runs it for 60 minutes; the release gate is 72 hours.
+- The packaging workflow builds Windows and Ubuntu installers, inspects the AppImage/`.deb` payload, writes SHA256 manifests and, on a `v*` tag, creates a **draft** GitHub Release with the installers and checksums. Fresh Windows and Ubuntu runners install the package and smoke-test the installed renderer.
+- The AppImage includes a one-time `pkexec` helper that copies only the bundled backend to `/opt/nyx/backend/nyx-backend` and sets `cap_net_raw,cap_net_admin+eip`; Settings shows the status and offers installation. `.deb` packages keep using `linux-setup.sh` because `dpkg` can set capabilities at install time.
+- Reproducible Juice Shop, ZAP baseline and OWASP Benchmark harnesses under `benchmarks/`. The OWASP adapter reads each case's real input location, drives the real active-scanner API and writes an honest TPR/FPR/score report that counts unsupported categories as false negatives.
 - The sidebar now filters all 37 entries by name, keeps the matching groups expanded, shows a match count and has an explicit empty state. Reports is now a navigation entry, grouped with Triage, Compliance and Metrics under **Reporting**.
 - Release installers now ship a per-OS `SHA256SUMS-<OS>.txt` manifest, and `npm run packaging:check` verifies the installer, MSI/DMG/AppImage, update metadata and unpacked backend/frontend resources before upload.
 
@@ -17,6 +151,14 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- The DNS collaborator no longer panics on a truncated packet: it uses the offset returned by the name parser, validates QTYPE/QCLASS and recovers per datagram. A 13-byte regression test and `go vet` run in CI.
+- `/api/ws/intercept` and `/api/network/ws/live` now enforce both Origin and the per-boot session token before accepting; a local script without the token can no longer inject WebSocket messages or read live capture metadata.
+- The collaborator HTTP listener caps interaction bodies at 1 MiB, sets header/read timeouts and enforces `COLLAB_RATE_LIMIT` per source address, so a LAN host cannot exhaust its memory or storage.
+- Clickbandit escapes every label/URL/coordinate in the generated POC, rejects non-HTTP(S) frame URLs, adds a CSP and opens the blob with `noopener,noreferrer`; saved config URLs are validated on update and generation.
+- Startup rejects example `SECRET_KEY`/`COLLAB_SECRET` values. `.env.example` now defaults API and proxy to loopback and leaves secrets empty for generation.
+- Backup metadata uses the single `2.0.0` version source, omits the cookie jar unless explicitly requested, and redacts authorization/cookie/token headers. `backend/startup.err` is no longer tracked.
+- Custom regex checks run in a worker with input/pattern limits and a timeout, so catastrophic backtracking cannot freeze the API event loop.
+- Path traversal and LFI probes now start with ten-level payloads and cover both Unix and Windows targets. A packaged or deeply nested working directory sat further below the filesystem root than the previous six-level probes could escape, so real file reads were missed even on vulnerable endpoints. The scanner marks a finding only when the file contents appear for the traversal probe and not for the baseline or the benign control, so safe endpoints stay clean.
 - The first WebSocket frames are no longer lost when mitmproxy delivers the upgrade before the request hook. The upgrade itself is captured as the parent request, and frame inserts wait up to two seconds for that parent row instead of silently failing the foreign key.
 - The desktop shell now authenticates `POST /api/shutdown` with the boot token, so token-enforcing builds stop the backend gracefully instead of waiting for a timeout and force-killing it. The shell UI also loads through a direct session, so a stale system proxy cannot block the first window, and the exit handler no longer throws on a clean quit.
 - Tour route changes are in-app SPA transitions, including Workbench `?tool=` switches; the recordings no longer flash through a blank reload between segments.

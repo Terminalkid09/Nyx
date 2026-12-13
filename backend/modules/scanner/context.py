@@ -113,13 +113,37 @@ class RequestContext:
                 params.append(ParameterRef("form", name, name, value, index))
         elif "multipart/form-data" in content_type.lower():
             params.extend(self._parse_multipart(body))
-        elif "json" in content_type.lower() and body.strip():
+        elif (
+            "json" in content_type.lower()
+            or "graphql" in content_type.lower()
+        ) and body.strip():
             try:
                 document = json.loads(body)
             except (TypeError, ValueError):
                 document = None
             if document is not None:
+                graphql = _is_graphql_document(document)
+                variables = document.get("variables") if graphql else None
+                if isinstance(variables, dict):
+                    for pointer, value in _walk_json(variables):
+                        params.append(
+                            ParameterRef(
+                                "graphql",
+                                pointer.rsplit("/", 1)[-1],
+                                f"variables{pointer}",
+                                value,
+                            )
+                        )
                 for pointer, value in _walk_json(document):
+                    # GraphQL variables are mutated as ``graphql`` inputs; the
+                    # query text itself is not a request parameter. Keeping
+                    # both would probe the same value twice and mislabel it.
+                    if graphql and (
+                        pointer == "/query"
+                        or pointer == "/variables"
+                        or pointer.startswith("/variables/")
+                    ):
+                        continue
                     params.append(ParameterRef("json", pointer.rsplit("/", 1)[-1], pointer, value))
         elif "xml" in content_type.lower() and body.strip():
             try:
@@ -209,15 +233,15 @@ class RequestContext:
             pairs = parse_qsl(self.body or "", keep_blank_values=True)
             if ref.index < len(pairs):
                 pairs[ref.index] = (pairs[ref.index][0], payload)
-            request["content"] = urlencode(pairs)
+            _set_content(request, urlencode(pairs))
         elif ref.location == "multipart":
-            request["content"] = self._mutate_multipart(ref, payload)
-        elif ref.location == "json":
+            _set_content(request, self._mutate_multipart(ref, payload))
+        elif ref.location in ("json", "graphql"):
             document = json.loads(self.body or "{}")
             _set_json_pointer(document, ref.pointer, payload)
-            request["content"] = json.dumps(document)
+            _set_content(request, json.dumps(document))
         elif ref.location == "xml":
-            request["content"] = self._mutate_xml(ref, payload)
+            _set_content(request, self._mutate_xml(ref, payload))
         elif ref.location == "cookie":
             request["headers"] = self._mutate_cookie(ref, payload)
         elif ref.location == "header":
@@ -228,6 +252,60 @@ class RequestContext:
                     break
         elif ref.location == "path":
             request["url"] = self._mutate_path(ref, payload)
+        else:
+            raise ValueError(f"Unsupported parameter location: {ref.location}")
+        return request
+
+    def rename(self, ref: ParameterRef, replacement: str) -> dict:
+        """Return the request with one input *name* replaced.
+
+        Some handlers use the client-controlled input name as a file, query or
+        shell token. Value-only probes cannot reach those sinks. The location
+        layer owns the rename so every format stays consistent.
+        """
+        request = self.to_request()
+        if not replacement:
+            raise ValueError("A replacement input name is required")
+        if ref.location == "query":
+            parsed = urlparse(self.url)
+            pairs = parse_qsl(parsed.query, keep_blank_values=True)
+            if ref.index < len(pairs):
+                pairs[ref.index] = (replacement, pairs[ref.index][1])
+            request["url"] = urlunparse(parsed._replace(query=urlencode(pairs)))
+        elif ref.location == "form":
+            pairs = parse_qsl(self.body or "", keep_blank_values=True)
+            if ref.index < len(pairs):
+                pairs[ref.index] = (replacement, pairs[ref.index][1])
+            _set_content(request, urlencode(pairs))
+        elif ref.location == "multipart":
+            _set_content(request, self._rename_multipart(ref, replacement))
+        elif ref.location in ("json", "graphql"):
+            document = json.loads(self.body or "{}")
+            _rename_json_pointer(document, ref.pointer, replacement)
+            _set_content(request, json.dumps(document))
+        elif ref.location == "xml":
+            _set_content(request, self._rename_xml(ref, replacement))
+        elif ref.location == "cookie":
+            jar = SimpleCookie()
+            jar.load(self._header("cookie") or "")
+            if ref.name in jar:
+                jar[replacement] = jar[ref.name].value
+                del jar[ref.name]
+                request["headers"] = self._cookie_header(jar)
+        elif ref.location == "header":
+            headers = dict(request["headers"])
+            for key in list(headers):
+                if key.lower() == ref.name.lower():
+                    headers[replacement] = headers.pop(key)
+                    break
+            request["headers"] = headers
+        elif ref.location == "path":
+            parsed = urlparse(request["url"])
+            segments = parsed.path.split("/")
+            non_empty = [index for index, segment in enumerate(segments) if segment]
+            if ref.index < len(non_empty):
+                segments[non_empty[ref.index]] = quote(replacement, safe="")
+                request["url"] = urlunparse(parsed._replace(path="/".join(segments)))
         else:
             raise ValueError(f"Unsupported parameter location: {ref.location}")
         return request
@@ -244,13 +322,22 @@ class RequestContext:
     def _mutate_cookie(self, ref: ParameterRef, payload: str) -> dict[str, str]:
         jar = SimpleCookie()
         jar.load(self._header("cookie") or "")
-        jar[ref.name] = payload
+        # A raw ``;`` splits the Cookie header into a different cookie. Encode
+        # the value so the header stays valid; servlet-style decoders and the
+        # Docker lab decode it back to the original payload.
+        # Keep SQL quote metacharacters readable while encoding separators
+        # (``;``, spaces) that would otherwise split or truncate the header.
+        jar[ref.name] = quote(payload, safe="'")
+        return self._cookie_header(jar)
+
+    def _cookie_header(self, jar: SimpleCookie) -> dict[str, str]:
         headers = dict(self.headers)
+        value = "; ".join(f"{name}={morsel.value}" for name, morsel in jar.items())
         for key in list(headers):
             if key.lower() == "cookie":
-                headers[key] = "; ".join(f"{name}={morsel.value}" for name, morsel in jar.items())
+                headers[key] = value
                 return headers
-        headers["Cookie"] = "; ".join(f"{name}={morsel.value}" for name, morsel in jar.items())
+        headers["Cookie"] = value
         return headers
 
     def _mutate_path(self, ref: ParameterRef, payload: str) -> str:
@@ -260,7 +347,10 @@ class RequestContext:
         # preserved so the request still targets the same route shape.
         non_empty = [index for index, segment in enumerate(segments) if segment]
         if ref.index < len(non_empty):
-            segments[non_empty[ref.index]] = quote(payload, safe="/")
+            # Encode the separators too: a literal ``../`` segment is
+            # normalised away by HTTP clients before it reaches the target.
+            # The server still decodes ``%2F`` for the vulnerable handler.
+            segments[non_empty[ref.index]] = quote(payload, safe="")
         return urlunparse(parsed._replace(path="/".join(segments)))
 
     def _mutate_multipart(self, ref: ParameterRef, payload: str) -> str:
@@ -276,12 +366,55 @@ class RequestContext:
         value_end = start + value_match.end(1)
         return body[:value_start] + payload + body[value_end:]
 
+    def _rename_multipart(self, ref: ParameterRef, replacement: str) -> str:
+        body = self.body or ""
+        matches = list(_MULTIPART_NAME.finditer(body))
+        if ref.index >= len(matches):
+            return body
+        match = matches[ref.index]
+        return body[:match.start(1)] + replacement + body[match.end(1):]
+
     def _mutate_xml(self, ref: ParameterRef, payload: str) -> str:
         root = ElementTree.fromstring(self.body or "<root/>")
-        target = _find_xml_element(root, ref.pointer)
-        if target is not None:
-            target.text = payload
+        owner, attribute = _xml_attribute_owner(root, ref.pointer)
+        if attribute is not None:
+            if owner is not None:
+                owner.set(attribute, payload)
+        else:
+            target = _find_xml_element(root, ref.pointer)
+            if target is not None:
+                target.text = payload
         return ElementTree.tostring(root, encoding="unicode")
+
+    def _rename_xml(self, ref: ParameterRef, replacement: str) -> str:
+        root = ElementTree.fromstring(self.body or "<root/>")
+        owner, attribute = _xml_attribute_owner(root, ref.pointer)
+        if attribute is not None:
+            if owner is not None and attribute in owner.attrib:
+                owner.set(replacement, owner.attrib.pop(attribute))
+        else:
+            target = _find_xml_element(root, ref.pointer)
+            if target is not None:
+                target.tag = replacement
+        return ElementTree.tostring(root, encoding="unicode")
+
+
+def _is_graphql_document(document: Any) -> bool:
+    return (
+        isinstance(document, dict)
+        and isinstance(document.get("query"), str)
+        and "variables" in document
+        and isinstance(document.get("variables"), dict)
+    )
+
+
+def _set_content(request: dict, content: str) -> None:
+    headers = dict(request.get("headers") or {})
+    for key in list(headers):
+        if key.lower() == "content-length":
+            headers.pop(key, None)
+    request["headers"] = headers
+    request["content"] = content
 
 
 def _walk_json(value: Any, pointer: str = "") -> list[tuple[str, str]]:
@@ -328,6 +461,24 @@ def _set_json_pointer(document: Any, pointer: str, value: str) -> None:
         current[last] = value
 
 
+def _rename_json_pointer(document: Any, pointer: str, replacement: str) -> None:
+    parts = [_unescape_pointer(part) for part in pointer.split("/") if part]
+    if not parts:
+        return
+    current = document
+    for part in parts[:-1]:
+        if isinstance(current, list):
+            current = current[int(part)]
+        else:
+            current = current[part]
+    last = parts[-1]
+    if isinstance(current, list):
+        index = int(last)
+        current[index] = replacement
+    elif isinstance(current, dict) and last in current:
+        current[replacement] = current.pop(last)
+
+
 def _walk_xml(element: ElementTree.Element, pointer: str = "") -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     tag = element.tag.rsplit("}", 1)[-1]
@@ -343,7 +494,14 @@ def _walk_xml(element: ElementTree.Element, pointer: str = "") -> list[tuple[str
 
 def _find_xml_element(root: ElementTree.Element, pointer: str) -> ElementTree.Element | None:
     current = root
-    for part in [part for part in pointer.split("/") if part]:
+    parts = [part for part in pointer.split("/") if part]
+    # Pointers produced by ``_walk_xml`` include the root tag. The search
+    # starts at that root already, so consume it without looking for a child
+    # with the same name.
+    root_tag = root.tag.rsplit("}", 1)[-1]
+    if parts and parts[0] == root_tag:
+        parts = parts[1:]
+    for part in parts:
         if part.startswith("@"):
             return None
         match = None
@@ -355,6 +513,18 @@ def _find_xml_element(root: ElementTree.Element, pointer: str) -> ElementTree.El
             return None
         current = match
     return current
+
+
+def _xml_attribute_owner(
+    root: ElementTree.Element, pointer: str
+) -> tuple[ElementTree.Element | None, str | None]:
+    """Return ``(element, attribute)`` for an XML attribute pointer."""
+    parts = [part for part in pointer.split("/") if part]
+    if not parts or not parts[-1].startswith("@"):
+        return None, None
+    owner_pointer = "/".join(parts[:-1])
+    owner = _find_xml_element(root, owner_pointer) if owner_pointer else root
+    return owner, parts[-1][1:] or None
 
 
 def synthetic_request_id() -> str:

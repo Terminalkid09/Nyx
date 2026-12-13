@@ -111,6 +111,20 @@ async def lifespan(app: FastAPI):
         raise
     TrafficStorageService(event_bus, settings.MAX_BODY_SIZE_BYTES)
 
+    # The collaborator used to be a third OS process (a Go helper). Its DNS
+    # and HTTP listeners now run on this event loop; a privileged DNS bind may
+    # fail, in which case OAST is reported as degraded instead of crashing.
+    app.state.collaborator = None
+    if settings.COLLABORATOR_EMBEDDED:
+        from modules.collaborator.embedded import EmbeddedCollaborator
+
+        collaborator = EmbeddedCollaborator(
+            http_port=settings.COLLABORATOR_HTTP_PORT,
+            dns_port=settings.COLLABORATOR_DNS_PORT,
+        )
+        await collaborator.start()
+        app.state.collaborator = collaborator
+
     ws_manager = WebSocketManager(event_bus)
     app.state.ws_manager = ws_manager
     app.state.event_bus = event_bus
@@ -332,6 +346,9 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down...")
     _shutdown_event.set()
     _shutdown_started.set()
+    collaborator = getattr(app.state, "collaborator", None)
+    if collaborator is not None:
+        await collaborator.stop()
     auto_scan_engine.stop()
     scheduled_scan_service.stop()
     await session_handling_engine.stop()
@@ -606,6 +623,7 @@ from api.routes.crawler import router as crawler_router
 from api.routes.sequencer import router as sequencer_router
 from api.routes.api_inspector import router as api_inspector_router
 from api.routes.active_scanner import router as active_scanner_router
+from api.routes.source_scan import router as source_scan_router
 from api.routes.interceptor import router as interceptor_router
 from api.routes.session_handling import router as session_handling_router
 from api.routes.comparer import router as comparer_router
@@ -671,6 +689,7 @@ app.include_router(crawler_router)
 app.include_router(sequencer_router)
 app.include_router(api_inspector_router)
 app.include_router(active_scanner_router)
+app.include_router(source_scan_router)
 app.include_router(interceptor_router)
 app.include_router(session_handling_router)
 app.include_router(comparer_router)

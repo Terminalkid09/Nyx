@@ -119,6 +119,26 @@ with methods, status codes, hit counts and the last-seen time. Use the filter
 and copy a path's URL. When the capture exceeds the map limit, the header says
 **partial** instead of hiding hosts.
 
+### Directory discovery
+
+1. In the **Directory discovery** panel choose a wordlist and, optionally,
+   `php,html,js` extensions. Start against the local target.
+2. Confirm the result table shows status/size/redirect/time and that **Stop**
+   ends the run promptly.
+3. Point the panel at a server with a catch-all page. Confirm soft-404
+   calibration does **not** report every path as a hit.
+4. Put a host outside the session scope in the base URL and confirm the run
+   fails closed instead of probing it.
+
+### Attack Path
+
+1. Open **Attack Path** with at least one stored finding. Confirm the nodes are
+   grouped by severity and clicking a node shows its evidence.
+2. With an empty session, confirm the shared empty state explains that passive
+   or active scanning is required (it must not look like a broken graph).
+3. Confirm edges say whether they are the same exchange or an exposure that
+   enables a finding; do not read an edge as proof of exploitation.
+
 ---
 
 ## 7. Scan Stealth

@@ -142,6 +142,18 @@ and the `.svg` files are committed for slides and the docs site. They are part
 of the repository, not external attachments: a docs build does not need
 draw.io or network access to render them.
 
+## What the diagrams do not enumerate
+
+The diagrams describe process boundaries and data flow, not the scanner's check
+catalogue. Individual check families, the source-assisted hash/crypto path and
+the weak-random/trust-boundary/path-traversal checks are intentionally absent:
+checks change more often than the runtime path, and drawing them would make the
+diagram stale after every payload. The authoritative inventory is the generated
+[MODULES.md](MODULES.md); measured category coverage is in
+[benchmarks/README.md](../benchmarks/README.md). Adding a check does not require
+a diagram change; changing a process, port, token gate, event name or storage
+path does.
+
 Keep the diagrams true to the code:
 
 - If a process boundary, port, token gate, event name or storage path changes,

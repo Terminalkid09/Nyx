@@ -111,7 +111,9 @@ export function Clickbandit() {
   const openInNewTab = () => {
     const blob = new Blob([generatedHtml], { type: 'text/html' })
     const url = URL.createObjectURL(blob)
-    window.open(url, '_blank')
+    // The POC is generated from operator-controlled URL/label values. Do not
+    // give it a handle on the Nyx window or its session token.
+    window.open(url, '_blank', 'noopener,noreferrer')
     setTimeout(() => URL.revokeObjectURL(url), 60000)
   }
 

@@ -147,11 +147,16 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     // single-instance lock and makes the next run fail too. Print why the
     // window never appeared before closing the profile.
     const backendLog = await fs
-      .readFile(path.join(os.tmpdir(), 'nyx-backend.log'), 'utf8')
+      .readFile(path.join(userData, 'runtime', 'nyx-backend.log'), 'utf8')
       .catch(() => '')
+    let processInfo = null
+    try {
+      const electronProcess = app.process()
+      processInfo = electronProcess ? { exitCode: electronProcess.exitCode, pid: electronProcess.pid } : null
+    } catch {}
     console.error('[e2e] launch diagnostics:', {
       windows: app.windows().map((candidate) => candidate.url()),
-      exitCode: app.process().exitCode,
+      process: processInfo,
       tokenPresent: fsSync.existsSync(path.join(userData, 'data', 'session.token')),
       backendLog: backendLog.slice(-4000),
     })
@@ -159,7 +164,7 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     throw error
   }
   const base = new URL(page.url()).origin
-  const token = (await fs.readFile(path.join(userData, 'data', 'session.token'), 'utf8')).trim()
+  let token = (await fs.readFile(path.join(userData, 'data', 'session.token'), 'utf8')).trim()
   const version = await app.evaluate(({ app: electronApp }) => electronApp.getVersion())
 
   // Desktop may move the proxy to the next free port when the requested one
@@ -170,22 +175,30 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
   const effectiveProxyPort = Number(proxySettings?.port) || proxyPort
 
   const api = async (method, route, body, { timeout = 60_000 } = {}) => {
-    const response = await fetch(`${base}${route}`, {
-      method,
-      headers: {
-        'X-Nyx-Token': token,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeout),
-    })
-    const text = await response.text()
-    let data = null
-    try { data = text ? JSON.parse(text) : null } catch { data = text }
-    if (!response.ok) {
+    // The desktop backend can restart between launch and the first API call
+    // (for example after a slow first scan) and writes a fresh session token.
+    // A single re-read keeps long benchmarks from failing on a stale token.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await fetch(`${base}${route}`, {
+        method,
+        headers: {
+          'X-Nyx-Token': token,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeout),
+      })
+      const text = await response.text()
+      let data = null
+      try { data = text ? JSON.parse(text) : null } catch { data = text }
+      if (response.ok) return data
+      if ((response.status === 401 || response.status === 403) && attempt === 0) {
+        token = (await fs.readFile(path.join(userData, 'data', 'session.token'), 'utf8')).trim()
+        continue
+      }
       throw new Error(`${method} ${route} -> ${response.status}: ${typeof data === 'string' ? data.slice(0, 400) : JSON.stringify(data)}`)
     }
-    return data
+    throw new Error(`${method} ${route} -> unauthorized after token refresh`)
   }
 
   const close = async (videoOutput) => {
@@ -203,7 +216,11 @@ export async function launchApp({ recordVideo = false, videoDir, width = 1440, h
     return video
   }
 
-  return { app, page, base, token, version, apiPort, proxyPort: effectiveProxyPort, userData, api, close }
+  return {
+    app, page, base, token, version, apiPort, proxyPort: effectiveProxyPort,
+    userData, backendLog: path.join(userData, 'runtime', 'nyx-backend.log'),
+    api, close,
+  }
 }
 
 export async function configureEngagement(api, target) {

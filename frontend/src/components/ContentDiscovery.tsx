@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { apiClient } from '../api/client'
 import { useJobsStore } from '../store/useJobsStore'
 import { useSessionStore } from '../store/useSessionStore'
@@ -34,6 +35,8 @@ interface DiscoveryJob {
 
 export function ContentDiscovery() {
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const location = useLocation()
+  const appliedNav = useRef('')
   const { jobs: storedJobs, setJob: storeJob, clearJob: clearStoredJob } = useJobsStore()
   const [targetUrl, setTargetUrl] = useState('')
   const [wordlist, setWordlist] = useState('')
@@ -52,6 +55,13 @@ export function ContentDiscovery() {
   useEffect(() => {
     apiClient.get('/api/content-discovery/jobs').then(({ data }) => setJobs(data)).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (appliedNav.current === location.key) return
+    appliedNav.current = location.key
+    const state = (location.state || {}) as { url?: string }
+    if (state.url) setTargetUrl(state.url)
+  }, [location.key, location.state])
 
   const toggleMethod = (m: string) => {
     setMethods((prev) =>

@@ -11,8 +11,7 @@
         "dist:win": "electron-builder --win",
         "dist:mac": "electron-builder --mac",
         "dist:linux": "electron-builder --linux",
-        "build:collab": "cd ../collaborator && go build -ldflags=\"-s -w\" -o ../dist/nyx-collaborator.exe .",
-        "build:backend": "cd .. && pyinstaller --noconfirm desktop/nyx-backend.spec && cd desktop && npm run build:collab",
+        "build:backend": "cd .. && pyinstaller --noconfirm desktop/nyx-backend.spec",
         "demo": "node demo/run-demo.mjs",
         "demo:electron": "node demo/electron-smoke.mjs",
         "demo:browser": "node demo/browser-smoke.mjs",
@@ -20,6 +19,7 @@
         "demo:tour": "node demo/tour.mjs",
         "demo:quick": "node demo/tour.mjs --quick",
         "e2e": "node e2e/run.mjs",
+        "soak": "node scripts/soak.mjs",
         "packaging:check": "node scripts/package-check.mjs",
         "packaging:checksums": "node scripts/checksums.mjs"
     },
@@ -52,8 +52,7 @@
                 "from": "../dist",
                 "to": "backend",
                 "filter": [
-                    "nyx-backend*",
-                    "nyx-collaborator*"
+                    "nyx-backend*"
                 ]
             },
             {
@@ -62,6 +61,10 @@
                 "filter": [
                     "**/*"
                 ]
+            },
+            {
+                "from": "scripts/linux-capture-helper.sh",
+                "to": "linux-capture-helper.sh"
             }
         ],
         "win": {

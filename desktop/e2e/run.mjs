@@ -10,7 +10,9 @@
  *   - browser -> proxy -> unified history capture
  *   - Repeater round trip
  *   - SQLi/XSS active scanner detection
- *   - differential verifier, PoC executor, A/B IDOR and OpenAPI import
+ *   - crawler discovery, Site Map directory discovery, Attack Path graph,
+ *     Intruder job, recommendations and report generation
+ *   - differential verifier, PoC executor, terminal hand-off, A/B IDOR and OpenAPI import
  *   - Match & Replace rewrite + persisted trace
  *   - HTTP request interception with an edited forward
  *   - WebSocket text/binary capture and frame interception
@@ -205,8 +207,14 @@ async function main() {
     for (const [route, expected] of routeSmoke) {
       await gotoRoute(app, route)
       // Pages are lazy-loaded; wait for the screen's own text instead of
-      // sampling the body while React is still resolving the chunk.
-      await app.page.getByText(expected, { exact: false }).first().waitFor({ timeout: 20_000 })
+      // sampling the body while React is still resolving the chunk. Use the
+      // visible body text, not a locator: a hidden previous panel can match
+      // the same word and make the assertion race the route transition.
+      await app.page.waitForFunction(
+        (needle) => (document.body.innerText || '').includes(needle),
+        expected,
+        { timeout: 20_000 },
+      )
       const text = await app.page.locator('body').innerText()
       assert.ok(!text.includes('Something went wrong'), `${route} hit the error boundary`)
       assert.ok(!text.includes('Failed to load Dashboard'), `${route} failed to load`)
@@ -360,6 +368,135 @@ async function main() {
     assert.ok(findings.total >= 2, 'findings persisted')
     await gotoRoute(app, '/scanner')
     await screenshot(app.page, path.join(artifacts, '04-findings.png'))
+
+    // ── Crawler: real links and forms, not only a rendered route ──────────
+    const crawl = await app.api('POST', '/api/crawler/start', {
+      start_url: `${target.target}/`,
+      max_depth: 1,
+      max_pages: 8,
+      respect_robots_txt: true,
+      session_id: DEFAULT_SESSION_ID,
+    })
+    const crawlDone = await waitFor(async () => {
+      const job = await app.api('GET', `/api/crawler/status/${crawl.id}`)
+      return ['completed', 'stopped', 'failed'].includes(job.status) ? job : null
+    }, 120_000, 500, 'crawler job')
+    assert.equal(crawlDone.status, 'completed', `crawler status ${crawlDone.status}`)
+    assert.ok(crawlDone.discovered_urls.length >= 3, 'crawler discovered fewer than three URLs')
+    assert.ok(
+      crawlDone.discovered_urls.some((url) => url.includes('/product')),
+      'crawler did not discover the product links',
+    )
+    assert.ok(crawlDone.forms_found.length >= 1, 'crawler did not extract the search form')
+    record('Crawler discovered live links and forms', `${crawlDone.discovered_urls.length} URLs, ${crawlDone.forms_found.length} forms`)
+
+    // ── Site Map: captured tree + a real directory-discovery run ──────────
+    await gotoRoute(app, '/sitemap')
+    await app.page.getByText('Site Map', { exact: true }).first().waitFor({ timeout: 20_000 })
+    await app.page.getByText(/\d+ paths · \d+ hits/).first().waitFor({ timeout: 20_000 })
+    await screenshot(app.page, path.join(artifacts, '07-sitemap.png'))
+
+    await app.page.getByRole('button', { name: 'Discover' }).click()
+    await app.page.getByText('Directory discovery', { exact: false }).waitFor({ timeout: 10_000 })
+    const catalog = await app.api('GET', '/api/wordlists/')
+    const discoveryWordlist = catalog.items.find((item) => item.path.endsWith('content_discovery.txt'))
+    assert.ok(discoveryWordlist, 'content_discovery.txt is missing from the wordlist catalog')
+    await app.page.waitForFunction(
+      () => Array.from(document.querySelectorAll('select option')).some((option) =>
+        (option.textContent || '').includes('content_discovery')),
+      undefined,
+      { timeout: 20_000 },
+    )
+    await app.page.locator('select').last().selectOption(discoveryWordlist.path)
+    await app.page.getByRole('button', { name: 'Start discovery' }).click()
+    await waitFor(async () => {
+      const body = await app.page.locator('body').innerText()
+      return /\bpaths found\b/.test(body) || /discovery status failed/i.test(body)
+    }, 60_000, 500, 'directory discovery results')
+    const siteMapBody = await app.page.locator('body').innerText()
+    assert.ok(!/discovery status failed/i.test(siteMapBody), 'directory discovery failed')
+    assert.match(siteMapBody, /(\d+) paths found/, 'directory discovery returned no paths')
+    await screenshot(app.page, path.join(artifacts, '08-sitemap-discovery.png'))
+    record(
+      'Site Map ran directory discovery and listed real paths',
+      siteMapBody.match(/(\d+) paths found/)?.[1] + ' paths',
+    )
+
+    // ── Attack Path: the stored findings must render as a graph ────────────
+    await gotoRoute(app, '/attack-path')
+    await app.page.getByText('Attack Path', { exact: true }).first().waitFor({ timeout: 20_000 })
+    const attackGraph = app.page.locator('svg[aria-label="Attack path graph"]')
+    await attackGraph.waitFor({ timeout: 30_000 })
+    const graphNodes = await attackGraph.locator('g[role="button"]').count()
+    const graphEdges = await attackGraph.locator('path[marker-end]').count()
+    assert.ok(graphNodes >= 2, `attack path has only ${graphNodes} node(s)`)
+    await attackGraph.locator('g[role="button"]').first().click()
+    await app.page.getByText('Selected finding', { exact: false }).first().waitFor({ timeout: 10_000 })
+    await screenshot(app.page, path.join(artifacts, '09-attack-path.png'))
+    record('Attack Path rendered the stored findings as a graph', `${graphNodes} nodes, ${graphEdges} edges`)
+
+    // ── Intruder: a real job with a bundled wordlist ───────────────────────
+    const baseRequestId = findings.items?.[0]?.request_id || browserRecord.request_id || browserRecord.id
+    assert.ok(baseRequestId, 'a base request id is required for the Intruder job')
+    const fuzz = await app.api('POST', '/api/fuzzer/jobs', {
+      session_id: DEFAULT_SESSION_ID,
+      base_request_id: baseRequestId,
+      request_template: `GET /search?q=§q§ HTTP/1.1\r\nHost: ${new URL(target.target).host}\r\n\r\n`,
+      attack_type: 'sniper',
+      positions: [{ name: 'q', wordlist_path: 'xss.txt', processors: [] }],
+      grep_matches: [],
+      extractors: [],
+      rate_limit_rps: 20,
+      options: {},
+    })
+    const fuzzDone = await waitFor(async () => {
+      const job = await app.api('GET', `/api/fuzzer/jobs/${fuzz.id}`)
+      return ['done', 'failed', 'cancelled'].includes(job.status) ? job : null
+    }, 90_000, 500, 'Intruder job')
+    assert.equal(fuzzDone.status, 'done', `Intruder status ${fuzzDone.status}`)
+    assert.ok(fuzzDone.completed_requests > 0, 'Intruder completed no requests')
+    record('Intruder ran a real wordlist job', `${fuzzDone.completed_requests}/${fuzzDone.total_requests} requests`)
+
+    // ── Recommendations: why/confidence/prefill and a real execute action ──
+    const recs = await waitFor(async () => {
+      const body = await app.api('GET', '/api/recommendations?limit=50')
+      return body.recommendations?.length > 0 ? body : null
+    }, 30_000, 250, 'recommendations from findings')
+    const recommendation = recs.recommendations[0]
+    assert.ok(recommendation.why, 'recommendation has no explanation')
+    assert.equal(typeof recommendation.confidence, 'number')
+    assert.ok(recommendation.limits, 'recommendation has no limits')
+    assert.ok(recommendation.prefill, 'recommendation has no prefill')
+    const recAction = await app.api('POST', '/api/recommendations/execute', { rec_id: recommendation.id })
+    assert.ok(recAction.action?.redirect, 'recommendation execute returned no redirect')
+    assert.ok(recAction.action?.params?.url, 'recommendation execute returned no target URL')
+    record('Recommendations explain themselves and prefill the target tool', recommendation.rule_id)
+
+    // ── Reporter: a real report from the stored findings ───────────────────
+    const report = await app.api(
+      'POST',
+      `/api/reports/generate?session_id=${DEFAULT_SESSION_ID}&format=json`,
+    )
+    assert.ok(Array.isArray(report.findings), 'report JSON has no findings array')
+    assert.ok(report.findings.length >= 2, 'report contains fewer findings than the scanner stored')
+    record('Reporter generated a JSON report from stored findings', `${report.findings.length} findings`)
+
+    // ── Terminal hand-off: the script is generated, not executed ──────────
+    const terminalHandoff = await app.api('POST', '/api/auto-exploit/handoff', {
+      finding: { cwe: 'CWE-89', title: 'SQL Injection', url: `${target.target}/product?id=1`, param: 'id', location: 'query' },
+      url: `${target.target}/product?id=1`,
+      param: 'id',
+      session_id: DEFAULT_SESSION_ID,
+    })
+    assert.ok(terminalHandoff.filename, 'hand-off has no filename')
+    assert.ok(terminalHandoff.content.includes('NYX_TARGET'), 'hand-off script has no target variable')
+    assert.ok(terminalHandoff.content.includes('nyx-inject'), 'hand-off script has no injection helper')
+    assert.ok(!terminalHandoff.content.includes('\nnyx-inject '), 'hand-off must not auto-execute the helper')
+    assert.equal(terminalHandoff.interactive, true, 'hand-off is not interactive')
+    assert.ok(terminalHandoff.mode, 'hand-off has no interactive mode')
+    assert.match(terminalHandoff.content, /Read-Host|read -r line/, 'hand-off has no console loop')
+    assert.match(terminalHandoff.signature, /^[a-f0-9]{64}$/, 'hand-off is not signed for the desktop bridge')
+    record('Auto Exploit generated a signed interactive system-terminal hand-off', `${terminalHandoff.shell}/${terminalHandoff.mode}`)
 
     // ── Verifier / PoC / A-B / import ──────────────────────────────────────
     const verdict = await app.api('POST', '/api/auto-exploit/verify', {

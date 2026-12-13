@@ -16,6 +16,8 @@ RECOMMENDATION_RULES = [
         "trigger_cwes": ["CWE-79", "CWE-89", "CWE-78", "CWE-94", "CWE-943"],
         "min_severity": "medium",
         "priority": 70,
+        "confidence": 0.72,
+        "limits": "Fuzzing explores payloads; it can miss context-specific sinks and may trigger WAF blocking.",
     },
     {
         "id": "generate_exploit",
@@ -27,6 +29,8 @@ RECOMMENDATION_RULES = [
         "trigger_cwes": ["CWE-89", "CWE-79", "CWE-78", "CWE-94", "CWE-611", "CWE-502", "CWE-918", "CWE-22"],
         "min_severity": "high",
         "priority": 80,
+        "confidence": 0.9,
+        "limits": "A generated PoC is a hypothesis until the differential verifier or a real probe confirms it.",
     },
     {
         "id": "active_scan_endpoint",
@@ -38,6 +42,8 @@ RECOMMENDATION_RULES = [
         "trigger_cwes": None,
         "min_severity": "high",
         "priority": 65,
+        "confidence": 0.82,
+        "limits": "An active scan confirms the sink only when the response is observable; blind sinks need OAST or out-of-band evidence.",
     },
     {
         "id": "crawl_endpoint",
@@ -49,6 +55,8 @@ RECOMMENDATION_RULES = [
         "trigger_cwes": None,
         "min_severity": "high",
         "priority": 40,
+        "confidence": 0.55,
+        "limits": "Crawling discovers reachable links, not hidden endpoints; a login wall or JavaScript-only navigation can hide paths.",
     },
     {
         "id": "content_discovery",
@@ -60,6 +68,8 @@ RECOMMENDATION_RULES = [
         "trigger_cwes": None,
         "min_severity": "high",
         "priority": 50,
+        "confidence": 0.6,
+        "limits": "Directory discovery is wordlist-bound: a miss means the path was not in the list, not that it does not exist.",
     },
 ]
 
@@ -85,12 +95,22 @@ class RecommendationEngine:
         severity = str(event.get("severity", "info")).lower()
         title = event.get("title", "Unknown finding")
         module = event.get("module", "unknown")
+        url = event.get("url") or event.get("request_url") or ""
+        param = event.get("param") or ""
+        location = event.get("location") or ""
+        evidence = str(event.get("evidence") or "")[:500]
+        request_id = str(event.get("request_id") or "")
         finding_data = {
             "id": finding_id,
             "cwe": cwe,
             "severity": severity,
             "title": title,
             "module": module,
+            "url": url,
+            "param": param,
+            "location": location,
+            "evidence": evidence,
+            "request_id": request_id,
         }
 
         generated = 0
@@ -102,11 +122,32 @@ class RecommendationEngine:
             if sev_score < min_sev:
                 continue
 
+            where = f" on parameter `{param}`" if param else ""
+            where += f" at {url}" if url else ""
+            why = (
+                f"{severity.upper()} {cwe or 'finding'} \"{title}\" from {module}"
+                f"{where}. The action is offered because the rule `{rule['id']}` "
+                "matches this CWE and severity, not because exploitability is proven."
+            )
+            description = rule["description"]
+            if param:
+                description = f"{description} (parameter: {param})"
             rec = {
                 "id": str(uuid.uuid4()),
                 "rule_id": rule["id"],
                 "label": rule["label"],
-                "description": rule["description"],
+                "description": description,
+                "why": why,
+                "confidence": rule["confidence"],
+                "limits": rule["limits"],
+                "prefill": {
+                    "url": url,
+                    "param": param,
+                    "location": location,
+                    "cwe": cwe,
+                    "finding_id": finding_id,
+                    "request_id": request_id,
+                },
                 "module": rule["module"],
                 "category": rule.get("category", "general"),
                 "icon": rule["icon"],

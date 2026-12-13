@@ -81,7 +81,9 @@ async def execute_recommendation(body: ExecuteRequest):
 
     finding = target["finding"]
     rule_id = target["rule_id"]
-    url = ""
+    prefill = target.get("prefill") or {}
+    url = prefill.get("url") or ""
+    param = prefill.get("param") or ""
     from core.storage.database import AsyncSessionLocal
     from core.storage.models import Finding
     from sqlalchemy import select
@@ -96,41 +98,46 @@ async def execute_recommendation(body: ExecuteRequest):
             )
             f = result.scalar_one_or_none()
             if f and f.request:
-                url = f.request.url or ""
+                url = url or f.request.url or ""
+                param = param or (f.request.param or "")
     except Exception:
         pass
 
     instructions = {
         "fuzz_param": {
             "redirect": "/fuzzer",
-            "message": "Open Fuzzer with pre-populated params",
+            "message": "Open Fuzzer with the URL, method and parameter already selected",
             "params": {
                 "url": url,
-                "positions": [finding.get("cwe", "")],
+                "param": param,
+                "positions": [param] if param else [],
             },
         },
         "generate_exploit": {
             "redirect": "/auto-exploit",
-            "message": "Open Auto Exploit with this finding",
+            "message": "Open Auto Exploit with the finding, URL and parameter already selected",
             "params": {
                 "cwe": finding.get("cwe", ""),
                 "url": url,
+                "param": param,
+                "location": prefill.get("location", ""),
+                "finding": finding,
             },
         },
         "active_scan_endpoint": {
             "redirect": "/active-scanner",
-            "message": "Start active scan on this endpoint",
-            "params": {"url": url},
+            "message": "Open Active Scanner on this endpoint",
+            "params": {"url": url, "param": param},
         },
         "crawl_endpoint": {
             "redirect": "/crawler",
-            "message": "Start crawling from this URL",
-            "params": {"url": url},
+            "message": "Open Crawler with this URL as the start page",
+            "params": {"url": url, "param": param},
         },
         "content_discovery": {
             "redirect": "/content-discovery",
-            "message": "Start content discovery on this path",
-            "params": {"url": url},
+            "message": "Open Content Discovery on this base URL",
+            "params": {"url": url, "param": param},
         },
     }
 

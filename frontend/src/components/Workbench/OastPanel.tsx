@@ -61,7 +61,7 @@ export function OastPanel({ onUse, onClose }: OastPanelProps) {
   useEffect(() => {
     if (!token) return
     refresh(true)
-    const timer = window.setInterval(() => refresh(true), 5000)
+    const timer = window.setInterval(() => { if (!document.hidden) refresh(true) }, 10000)
     return () => window.clearInterval(timer)
   }, [refresh, token])
 

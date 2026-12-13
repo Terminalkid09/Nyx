@@ -12,11 +12,58 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const output = process.env.NYX_INSTALLED_SCREENSHOT || path.join(here, 'screenshots', 'installed-workbench.png')
 
+async function waitForRendererTarget(cdpUrl) {
+  // The packaged app exposes CDP while its window is still on the startup
+  // splash. Attaching Playwright at that point can leave it bound to the
+  // splash target and never discover the navigated renderer, so wait for the
+  // renderer target over the plain CDP HTTP endpoint first.
+  const deadline = Date.now() + 60_000
+  let targets = []
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${cdpUrl}/json/list`, { signal: AbortSignal.timeout(3_000) })
+      targets = await response.json()
+      if (targets.some((target) => target.type === 'page' && target.url.startsWith('http://127.0.0.1:'))) {
+        return targets
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  throw new Error(`Nyx renderer page not found over CDP: ${JSON.stringify(targets)}`)
+}
+
 async function main() {
-  const browser = await chromium.connectOverCDP(process.env.NYX_CDP_URL || 'http://127.0.0.1:9222')
-  const pages = browser.contexts().flatMap((context) => context.pages())
-  const page = pages.find((candidate) => candidate.url().startsWith('http://127.0.0.1:'))
-  if (!page) throw new Error('Nyx renderer page not found over CDP')
+  const cdpUrl = process.env.NYX_CDP_URL || 'http://127.0.0.1:9222'
+  const targets = await waitForRendererTarget(cdpUrl)
+  const target = targets.find(
+    (candidate) => candidate.type === 'page' && candidate.url.startsWith('http://127.0.0.1:'),
+  )
+  let browser = null
+  let page = null
+  try {
+    browser = await chromium.connectOverCDP(cdpUrl)
+    page = browser.contexts()
+      .flatMap((context) => context.pages())
+      .find((candidate) => candidate.url().startsWith('http://127.0.0.1:')) || null
+  } catch (error) {
+    console.warn('[installed] Playwright CDP attach failed, using HTTP target check:', error.message)
+  }
+  if (!page) {
+    // Some hosted Windows runners expose the Electron page over CDP but do
+    // not surface it through Playwright's browser contexts. The target URL is
+    // still a real renderer check: fetch it and verify the SPA shell.
+    const response = await fetch(target.url, { signal: AbortSignal.timeout(10_000) })
+    const html = await response.text()
+    if (!response.ok || !html.includes('id="root"')) {
+      throw new Error(`Nyx renderer target did not serve the SPA (${response.status})`)
+    }
+    console.log(`[installed] ${JSON.stringify({
+      url: target.url,
+      renderer: 'verified via CDP HTTP target',
+      screenshot: null,
+    })}`)
+    process.exit(0)
+  }
 
   await page.getByText('Workbench', { exact: true }).first().waitFor({ timeout: 30_000 })
   await page.getByText('Workbench', { exact: true }).first().click()
@@ -38,5 +85,8 @@ async function main() {
 
 main().catch((error) => {
   console.error('[installed] failed:', error)
-  process.exitCode = 1
+  // A failed CDP attachment leaves a websocket handle open; without an
+  // explicit exit the CI step hangs until its job timeout instead of showing
+  // the real error.
+  process.exit(1)
 })

@@ -50,6 +50,47 @@ export interface NavGroup {
  * Compliance and Metrics live together because they are the output of a
  * test, not a setup screen; Scan Jobs sits with the scanners that create it.
  */
+/** One-line help used by the command palette and docs; keep it factual. */
+export const navDescriptions: Record<string, string> = {
+  '/dashboard': 'Posture, active scans and recent evidence',
+  '/workbench': 'Shared history for proxy, Repeater, Intruder and browser traffic',
+  '/recommendations': 'Next actions derived from confirmed findings',
+  '/projects': 'Group engagements, targets and evidence',
+  '/organizer': 'Notes and finding organisation',
+  '/sitemap': 'Discovered endpoints and application structure',
+  '/network': 'Hosts, ports and LAN observations',
+  '/mitm': 'Transparent capture, spoofing and certificate delivery',
+  '/interceptor': 'Pause, edit, forward or drop HTTP and WebSocket messages',
+  '/match-replace': 'Rewrite requests and responses with preview and trace',
+  '/websocket': 'WebSocket connection history',
+  '/scanner': 'Passive and active findings with evidence',
+  '/content-discovery': 'Find hidden paths, files and directories',
+  '/automation': 'Scheduled scans, alerts and recurring jobs',
+  '/live-audit': 'Continuous checks against an authorised target',
+  '/scan-jobs': 'Queue, progress and results of scan pipelines',
+  '/comparer': 'Diff two requests or responses',
+  '/auto-exploit': 'Turn a confirmed finding into a controlled proof',
+  '/verifier': 'Differentially re-test a suspected vulnerability',
+  '/ab-test': 'Compare behaviour across identities and sessions',
+  '/import': 'Import OpenAPI, Postman or HAR into a session',
+  '/attack-path': 'Connect findings into an exploitation path',
+  '/ws-messages': 'Inspect individual WebSocket frames',
+  '/auth-scan': 'Test authentication and authorisation boundaries',
+  '/scan-policies': 'Reusable rules for scan depth and checks',
+  '/automations': 'Webhooks and triggered workflows',
+  '/inspector': 'Inspect a captured request or response in detail',
+  '/search': 'Search across captured traffic and findings',
+  '/reporter': 'Generate HTML, JSON and compliance reports',
+  '/triage': 'Prioritise and annotate findings',
+  '/compliance': 'Map evidence to OWASP, PCI-DSS, GDPR and NIS2',
+  '/metrics': 'Coverage and finding trends',
+  '/proxy-config': 'Upstream proxy and capture routing',
+  '/settings': 'Proxy, stealth and keyboard preferences',
+  '/auth': 'Authentication test cases and session handling',
+  '/session': 'Session tokens, cookies and re-authentication',
+  '/roe': 'Rules of engagement, scope and authorisation',
+}
+
 export const navGroups: NavGroup[] = [
   {
     name: 'GENERAL',

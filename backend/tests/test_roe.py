@@ -35,6 +35,15 @@ class TestSigning:
     def test_roundtrip(self):
         assert verify_policy(make_policy(), settings.secret_key) is True
 
+    def test_wildcard_target_authorizes_any_host(self):
+        policy = make_policy(targets=("*",), exclusions=())
+        assert policy_allows(policy, "https://lab.test/cmdi")[0] is True
+        assert policy_allows(policy, "http://127.0.0.1:18099/cmdi")[0] is True
+
+    def test_wildcard_target_still_honours_exclusions(self):
+        policy = make_policy(targets=("*",), exclusions=("admin.example.com",))
+        assert policy_allows(policy, "https://admin.example.com/")[0] is False
+
     def test_tampered_targets_fail(self):
         policy = make_policy()
         tampered = RoEPolicy(

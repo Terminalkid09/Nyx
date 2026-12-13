@@ -293,9 +293,15 @@ class ActiveScanner:
                 timeout = settings.SCAN_CHECK_TIMEOUT_SECONDS
                 if remaining is not None:
                     timeout = min(timeout, max(0.01, remaining))
+                supported = getattr(check, "supported_locations", None)
+                params_for_check = (
+                    list(target_params or [])
+                    if supported and supported != {"query"}
+                    else params_for_scan
+                )
                 try:
                     results = await asyncio.wait_for(
-                        check.run(request_for_checks, params_for_scan),
+                        check.run(request_for_checks, params_for_check),
                         timeout=timeout,
                     )
                 except asyncio.TimeoutError:
@@ -346,11 +352,12 @@ class ActiveScanner:
                 max_targets=settings.SCAN_MATRIX_MAX_TARGETS,
                 max_payloads=min(max_payloads, settings.SCAN_MATRIX_MAX_PAYLOADS),
             )
-            non_query = {"form", "json", "xml", "multipart", "cookie", "header", "path"}
+            non_query = {"form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
             matrix_results = await matrix.run(
                 {**base_request, "session_id": str(session_id) if session_id else None},
                 checks_filter=checks_filter,
                 locations=non_query,
+                target_params=target_params,
             )
             if matrix_results:
                 completed.append((SimpleNamespace(name="active_matrix"), matrix_results))

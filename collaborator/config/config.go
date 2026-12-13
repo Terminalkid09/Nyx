@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -24,6 +25,10 @@ func Load() (*Config, error) {
 	secret := getEnv("COLLAB_SECRET", "")
 	if secret == "" {
 		return nil, fmt.Errorf("COLLAB_SECRET is required")
+	}
+	switch strings.ToLower(strings.TrimSpace(secret)) {
+	case "change-me", "changeme", "change_me", "secret", "test-secret":
+		return nil, fmt.Errorf("COLLAB_SECRET must not be an example placeholder")
 	}
 
 	httpPort := getEnvInt("COLLAB_HTTP_PORT", 9999)

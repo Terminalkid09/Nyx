@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 import re
 from datetime import datetime
@@ -10,6 +11,21 @@ from api.deps import get_db
 from core.storage.models import CustomScannerCheck
 
 router = APIRouter(prefix="/api/scanner/custom", tags=["custom_scanner"])
+
+_MAX_SCAN_TARGET = 1_000_000
+_MAX_PATTERN = 2_000
+
+
+def _match_pattern(pattern: str, is_regex: bool, target: str) -> tuple[bool, str | None]:
+    if is_regex:
+        try:
+            match = re.search(pattern, target)
+        except re.error:
+            return False, None
+        return (True, match.group(0)[:200]) if match else (False, None)
+    if pattern in target:
+        return True, pattern
+    return False, None
 
 
 class CheckCreate(BaseModel):
@@ -71,6 +87,8 @@ async def list_checks(db: AsyncSession = Depends(get_db)):
 
 @router.post("/", response_model=CheckResponse, status_code=201)
 async def create_check(body: CheckCreate, db: AsyncSession = Depends(get_db)):
+    if len(body.match_pattern) > _MAX_PATTERN:
+        raise HTTPException(400, detail=f"Regex/pattern is limited to {_MAX_PATTERN} characters")
     if body.is_regex:
         try:
             re.compile(body.match_pattern)
@@ -89,6 +107,8 @@ async def update_check(check_id: uuid.UUID, body: CheckUpdate, db: AsyncSession 
     check = result.scalar_one_or_none()
     if not check:
         raise HTTPException(404, detail="Check not found")
+    if body.match_pattern is not None and len(body.match_pattern) > _MAX_PATTERN:
+        raise HTTPException(400, detail=f"Regex/pattern is limited to {_MAX_PATTERN} characters")
     if body.match_pattern is not None and (body.is_regex if body.is_regex is not None else check.is_regex):
         try:
             re.compile(body.match_pattern)
@@ -126,18 +146,18 @@ async def run_custom_checks(body: CheckRunRequest, db: AsyncSession = Depends(ge
         elif check.match_type == "response_headers":
             target = str(body.response_headers)
 
-        if check.is_regex:
-            try:
-                match = re.search(check.match_pattern, target)
-                if match:
-                    triggered = True
-                    evidence = match.group(0)[:200]
-            except re.error:
-                pass
-        else:
-            if check.match_pattern in target:
-                triggered = True
-                evidence = check.match_pattern
+        # A user-supplied regex with catastrophic backtracking must not block the
+        # API event loop. Run it in a worker and cap both the pattern and the
+        # text it sees; a thread that exceeds the timeout is abandoned without
+        # freezing every other request.
+        target = target[:_MAX_SCAN_TARGET]
+        try:
+            triggered, evidence = await asyncio.wait_for(
+                asyncio.to_thread(_match_pattern, check.match_pattern, check.is_regex, target),
+                timeout=2.0,
+            )
+        except asyncio.TimeoutError:
+            triggered, evidence = False, None
 
         outcomes.append(CheckRunResult(
             check_id=check.id,

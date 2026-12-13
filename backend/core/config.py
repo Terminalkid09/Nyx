@@ -2,6 +2,7 @@ import logging
 import os
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 from core.secrets_store import secret_key as _stored_secret_key
@@ -10,6 +11,13 @@ logger = logging.getLogger(__name__)
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Values copied from old examples are not secrets. Reject them at startup so a
+# deployment cannot silently sign RoE policies or API keys with a known value.
+_PLACEHOLDER_SECRETS = {
+    "change-me", "changeme", "change_me", "secret", "test-secret",
+    "generate_with_python_-c_\"import_secrets;print(secrets.token_hex(32))\"",
+}
 
 
 def _default_database_url() -> str:
@@ -40,12 +48,18 @@ def _load_secret_key() -> str:
 
 class Settings(BaseSettings):
     DATABASE_URL: str = _default_database_url()
-    PROXY_HOST: str = "0.0.0.0"
+    PROXY_HOST: str = "127.0.0.1"
     PROXY_PORT: int = 8080
     API_HOST: str = "127.0.0.1"
     API_PORT: int = 8000
     COLLABORATOR_URL: str = "http://localhost:8000"
     COLLABORATOR_DOMAIN: str = "localhost"
+    # The DNS/HTTP listener now runs inside the backend. 53 is the real DNS
+    # port but needs a privileged bind; a failure is reported as degraded
+    # rather than stopping the app.
+    COLLABORATOR_EMBEDDED: bool = True
+    COLLABORATOR_DNS_PORT: int = 53
+    COLLABORATOR_HTTP_PORT: int = 9999
     MAX_BODY_SIZE_BYTES: int = 10 * 1024 * 1024
     DEFAULT_SESSION_NAME: str = "Default Session"
     SECRET_KEY: str = ""
@@ -148,6 +162,18 @@ class Settings(BaseSettings):
     NETWORK_PCAP_PATH: str = ""
 
     model_config = {"env_file": str(Path(__file__).resolve().parent.parent.parent / ".env"), "extra": "ignore"}
+
+    @field_validator("SECRET_KEY")
+    @classmethod
+    def _reject_placeholder_secret(cls, value: str) -> str:
+        normalized = (value or "").strip().lower()
+        if normalized and (
+            normalized in _PLACEHOLDER_SECRETS or "generate_with_python" in normalized
+        ):
+            raise ValueError(
+                "SECRET_KEY contains an example placeholder; generate a random secret"
+            )
+        return value
 
     @property
     def secret_key(self) -> str:

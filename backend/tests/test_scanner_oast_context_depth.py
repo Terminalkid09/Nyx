@@ -1,4 +1,6 @@
 """Tests for OAST detection, context-aware XSS, and scan depth profiles."""
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
 
@@ -85,6 +87,47 @@ class TestActiveXssContext:
         from modules.scanner.active.checks.active_xss_context import _CONTEXT_PAYLOADS
         required = {"attr_double", "attr_single", "text_node", "js_string", "js_template", "url_attr", "event_handler", "style"}
         assert required <= set(_CONTEXT_PAYLOADS.keys())
+
+
+class TestXssParameterName:
+    @pytest.mark.asyncio
+    async def test_name_reflection_is_reported(self):
+        from modules.scanner.active.checks.active_xss_context import (
+            ActiveXssContextCheck,
+        )
+        from urllib.parse import parse_qs, urlparse
+
+        class FakeClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def request(self, **kwargs):
+                response = AsyncMock()
+                response.status_code = 200
+                response.headers = {"content-type": "text/html"}
+                query = parse_qs(urlparse(kwargs["url"]).query)
+                # The servlet writes the parameter name; only a name probe
+                # can put executable markup there.
+                name = next((key for key in query if key.startswith("<")), "")
+                response.text = name
+                return response
+
+        base = {
+            "method": "GET",
+            "url": "http://example.com/page?BenchmarkTest=BenchmarkTest00036",
+            "headers": {},
+        }
+        with patch("httpx.AsyncClient", return_value=FakeClient()):
+            findings = await ActiveXssContextCheck().run(
+                base, ["BenchmarkTest"]
+            )
+
+        assert len(findings) == 1
+        assert findings[0].cwe == "CWE-79"
+        assert findings[0].title == "Reflected XSS via parameter name"
 
 
 class TestScanDepth:

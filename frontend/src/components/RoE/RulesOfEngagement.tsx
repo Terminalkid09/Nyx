@@ -74,6 +74,7 @@ export function RulesOfEngagement() {
 
   const [name, setName] = useState('')
   const [targets, setTargets] = useState('')
+  const [acceptAll, setAcceptAll] = useState(false)
   const [exclusions, setExclusions] = useState('')
   const [windowStart, setWindowStart] = useState('')
   const [windowEnd, setWindowEnd] = useState('')
@@ -101,6 +102,7 @@ export function RulesOfEngagement() {
     setEditing(null)
     setName('')
     setTargets('')
+    setAcceptAll(false)
     setExclusions('')
     setWindowStart('')
     setWindowEnd('')
@@ -120,7 +122,9 @@ export function RulesOfEngagement() {
   const openEdit = (profile: RoEProfile) => {
     setEditing(profile)
     setName(profile.name)
-    setTargets(profile.targets.join('\n'))
+    const allTargets = profile.targets.length === 1 && profile.targets[0] === '*'
+    setAcceptAll(allTargets)
+    setTargets(allTargets ? '' : profile.targets.join('\n'))
     setExclusions(profile.exclusions.join('\n'))
     setWindowStart(toLocalInput(profile.window_start))
     setWindowEnd(toLocalInput(profile.window_end))
@@ -132,7 +136,7 @@ export function RulesOfEngagement() {
     event.preventDefault()
     const input: RoEInput = {
       name: name.trim(),
-      targets: splitLines(targets),
+      targets: acceptAll ? ['*'] : splitLines(targets),
       exclusions: splitLines(exclusions),
       window_start: toIso(windowStart),
       window_end: toIso(windowEnd),
@@ -143,7 +147,7 @@ export function RulesOfEngagement() {
       return
     }
     if (input.targets.length === 0) {
-      addToast('error', 'Add at least one target host or pattern')
+      addToast('error', 'Add a target or select Accept any target (*)')
       return
     }
     if (input.window_start && input.window_end && input.window_end < input.window_start) {
@@ -290,19 +294,33 @@ export function RulesOfEngagement() {
               />
             </label>
 
-            <label className="space-y-1">
+            <div className="space-y-1">
               <span className="text-xs text-gray-400">Targets — one per line</span>
               <textarea
-                value={targets}
+                value={acceptAll ? '*' : targets}
                 onChange={(event) => setTargets(event.target.value)}
+                disabled={acceptAll}
                 rows={4}
                 placeholder={'*.acme.test\napi.acme.test'}
-                className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-gray-200 font-mono placeholder:text-gray-600"
+                className="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-gray-200 font-mono placeholder:text-gray-600 disabled:opacity-50"
               />
               <span className="block text-[10px] text-gray-600">
                 Host glob or URL prefix, e.g. <code>*.acme.test</code> or <code>https://api.acme.test/v1</code>.
               </span>
-            </label>
+              <label className="flex items-start gap-2 pt-1 text-[11px] text-amber-300/90">
+                <input
+                  type="checkbox"
+                  checked={acceptAll}
+                  onChange={(event) => setAcceptAll(event.target.checked)}
+                  className="mt-0.5 accent-amber-500"
+                />
+                <span>
+                  <span className="font-medium">Accept any target (*)</span> — authorize every host.
+                  Use only for a disposable lab or an engagement where you are explicitly allowed to test anything.
+                  Exclusions and the engagement window still apply.
+                </span>
+              </label>
+            </div>
 
             <label className="space-y-1">
               <span className="text-xs text-gray-400">Exclusions — one per line</span>
@@ -449,7 +467,7 @@ export function RulesOfEngagement() {
                         key={target}
                         className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-400/10 text-purple-300"
                       >
-                        {target}
+                        {target === '*' ? 'ALL TARGETS (*)' : target}
                       </span>
                     ))}
                   </div>
