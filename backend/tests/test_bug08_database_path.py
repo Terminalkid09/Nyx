@@ -289,7 +289,9 @@ def test_percent_in_database_path_still_records_the_revision(tmp_path):
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    script = ScriptDirectory.from_config(
-        Config(str(BACKEND_DIR / "alembic.ini"))
-    )
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    # "script_location = alembic" is relative to the process CWD, and the CI
+    # runs pytest from the repository root. Pin it to the backend copy.
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    script = ScriptDirectory.from_config(cfg)
     assert versions == set(script.get_heads())
