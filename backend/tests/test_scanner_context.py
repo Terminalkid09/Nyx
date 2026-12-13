@@ -249,6 +249,39 @@ async def test_matrix_uses_paired_sqli_truth_values_without_an_error_page():
 
 
 @pytest.mark.asyncio
+async def test_matrix_rejects_a_longer_false_sqli_branch():
+    """A safe search field that renders a longer validation page is not SQLi.
+
+    OWASP Benchmark 02366 is a parameter-enumeration safe case: the value
+    ``1 AND 1=2`` produces a longer validation page, while a real boolean
+    FALSE branch returns fewer rows. Accepting any length split produced one
+    false positive; only a shorter FALSE page is a boolean signal.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        value = request.url.params.get("q", "")
+        if "1=2" in value:
+            body = "<html><p>invalid search value, please retry</p></html>"
+        else:
+            body = "<html><p>Your results are:</p></html>"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    async def guard(_url: str) -> bool:
+        return True
+
+    scanner = MatrixScanner(guard=guard, client=client)
+    results = await scanner.run(
+        {"method": "GET", "url": "https://target.test/search?q=benchmark"},
+        checks_filter=["sqli"],
+        locations={"query"},
+    )
+    await client.aclose()
+    assert results == []
+
+
+@pytest.mark.asyncio
 async def test_blind_sqli_requires_a_calibrated_true_false_pair():
     from unittest.mock import patch
 

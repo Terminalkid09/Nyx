@@ -448,6 +448,16 @@ class MatrixScanner:
             )
             if true_norm == false_norm:
                 continue
+            # A boolean SQL predicate that is TRUE returns the normal result
+            # set; the FALSE branch returns fewer rows or an empty page. A
+            # longer FALSE response is the signature of a search field that
+            # simply echoes an invalid value or renders a validation message,
+            # not of a boolean injection. Error-based SQLi is handled above by
+            # the error-signature path, so do not accept a longer FALSE page
+            # here: that heuristic produced false positives on the Benchmark's
+            # parameter-enumeration safe cases.
+            if len(false_norm) >= len(true_norm):
+                continue
             # A login or lookup page can be short: a 50-byte difference is
             # meaningful there even though it is noise on a 200 KB listing.
             # Keep a floor and a percentage so both shapes work without
