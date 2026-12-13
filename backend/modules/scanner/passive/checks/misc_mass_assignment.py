@@ -7,8 +7,15 @@ class MiscMassAssignmentCheck(BaseCheck):
 
     async def run(self, event: dict, request_data: dict) -> list[CheckResult]:
         results = []
-        body = event.get("request_body", "") or event.get("body", "") or ""
-        if not body:
+        # Never fall back to the response body: a page that mentions "role" is
+        # not a request that mass-assigns it.
+        body = event.get("request_body", "") or ""
+        content_type = ""
+        for key, value in (event.get("request_headers") or {}).items():
+            if str(key).lower() == "content-type":
+                content_type = str(value).lower()
+                break
+        if not body or not any(kind in content_type for kind in ("json", "form-urlencoded")):
             return results
         sensitive_params = ["role", "admin", "is_admin", "is_verified", "is_active", "is_superuser", "account_type", "permissions", "group", "user_type", "access_level", "privilege", "is_premium", "is_verified", "is_staff"]
         body_lower = body.lower()

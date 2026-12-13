@@ -12,6 +12,12 @@ class AuthDefaultCredsCheck(BaseCheck):
         headers = event.get("headers", {}) or {}
         headers_lower = {k.lower(): str(v) for k, v in headers.items()}
         combined = f"{body} {json.dumps(dict(headers_lower))}" if body else json.dumps(dict(headers_lower))
+        path = str(event.get("url", "")).lower()
+        login_shaped = any(
+            word in path for word in ("login", "signin", "sign-in", "auth", "admin")
+        ) or "type=\"password\"" in body.lower() or "type='password'" in body.lower()
+        if not login_shaped:
+            return results
         default_patterns = [
             (r"admin\s*/\s*admin", "admin/admin credentials"),
             (r"admin\s*/\s*password", "admin/password credentials"),
