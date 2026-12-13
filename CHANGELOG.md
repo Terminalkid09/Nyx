@@ -17,22 +17,25 @@ All notable, user-visible changes to Nyx. Format follows
   GraphQL/XML edge cases.
 - **Disposable Docker format lab.** `benchmarks/lab/` is an intentionally
   vulnerable stdlib target bound to `127.0.0.1:18099` on the private
-  `nyx-format-lab` network. The 48-test matrix covers 27 family×location
+  `nyx-format-lab` network. The 49-test matrix covers 27 family×location
   combinations, 18 specialized checks, signed CMDi/SQLi PoCs and a signed
-  terminal hand-off executed only inside the runner. The **Format lab
-  (Docker)** CI job runs it on Ubuntu; the app is not shipped.
+  interactive terminal hand-off executed only inside the runner. The **Format
+  lab (Docker)** CI job runs it on Ubuntu; the app is not shipped.
 - **Version-aware passive fingerprint.** The technology check now keeps
   `<meta name="generator">` values and WordPress plugin slugs, so an operator
   can map an exposed CMS/plugin to a concrete CVE range instead of only seeing
   "WordPress".
-- **Terminal hand-off for Auto Exploit.** `POST /api/auto-exploit/handoff`
+- **Interactive terminal hand-off for Auto Exploit.** `POST /api/auto-exploit/handoff`
   validates the finding URL/parameter and returns a PowerShell, bash or zsh
-  script with the target, injection and `nyx-inject`/`nyx-cmd` helpers. The
-  desktop shell can open it in the operator's terminal; it never executes the
-  target command automatically. The script is HMAC-signed with a per-boot
-  secret shared only by the backend and the Electron main process, and the CWE
-  is sanitized, so a compromised renderer cannot use the bridge to run its own
-  script.
+  REPL script with the target, injection and `nyx-inject` helpers. The desktop
+  shell opens the operating system's terminal (PowerShell, Terminal or the
+  Linux emulator) on it; it never builds a terminal inside Nyx and never sends
+  a target command automatically. CMDi gets a command prompt; SQLi, path
+  traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL get a raw-payload
+  prompt, so the operator can keep enumerating after the first confirmation.
+  The script is HMAC-signed with a per-boot secret shared only by the backend
+  and the Electron main process, and the CWE is sanitized, so a compromised
+  renderer cannot use the bridge to run its own script.
 - **Recommendations explain themselves.** Cards now carry `why`, confidence and
   known limits; clicking prefills URL, parameter, finding and request id in
   AutoExploit, Intruder, Crawler and Content Discovery instead of making the

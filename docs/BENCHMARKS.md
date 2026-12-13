@@ -19,7 +19,7 @@ methodology and per-category notes live in
 The OWASP number is the only statistical detection claim. The lab suite is a
 small real-target check, and the feature E2E is a functional regression suite:
 it proves that a feature works end to end, not that Nyx detects every
-vulnerability class. The format/exploit lab adds **48/48** passing checks on
+vulnerability class. The format/exploit lab adds **49/49** passing checks on
 13 December 2026; an authorized passive scan of 14 real URLs found no confirmed
 injection (section 5).
 
@@ -95,19 +95,27 @@ The lab matrix drives CMDi, SQLi and path traversal through the same
 `RequestContext`/`inject_param` layer used by the real checks, across query,
 form, JSON, XML, multipart, GraphQL variables, cookie, header and path
 locations. It also runs 18 specialized checks and produces signed CMDi/SQLi
-PoCs. Last local run: **48 passed in 11.20 s**.
+PoCs. Last local run: **49 passed in 12.77 s**.
 
 The terminal hand-off test is deliberately separate from generation:
 
-1. `build_terminal_handoff()` creates a signed bash script;
+1. `build_terminal_handoff()` creates a signed interactive bash script;
 2. no HTTP request is sent during generation;
-3. the script is piped into `nyx-lab-runner` on `nyx-format-lab`;
-4. `nyx-cmd id` returns `uid=0(root)` **inside the disposable container**.
+3. the script is written as a file and run in `nyx-lab-runner` on
+   `nyx-format-lab`, with the operator's `id`, `pwd`, `recon` and `exit` typed
+   into the REPL;
+4. the target returns `uid=0(root)`, `/app` and the container's `uname -a`
+   **inside the disposable container**.
+
+The same generator selects a command prompt for CMDi and a raw-payload prompt
+for SQLi, file/LFI, SSRF, template, XML, LDAP, XPath and NoSQL findings. The
+script opens the operating system's terminal; it does not build a terminal UI
+inside Nyx. A line is sent only after the operator presses Enter.
 
 The `root` identity is the container's, not the host's. The test proves that
 the script is runnable, that the target resolves only on the lab network, and
 that the helper is not auto-executed by Nyx. CI job **Format lab (Docker)** runs
-the same 48 checks on Ubuntu; a local Docker daemon is required for the command
+the same 49 checks on Ubuntu; a local Docker daemon is required for the command
 in section 7.
 
 ## 4. Feature E2E
@@ -131,7 +139,7 @@ the real proxy and a synthetic local target. Last run: **28 passed, 0 skipped,
 | Intruder | wordlist attack actually sent every payload | **45/45 requests** |
 | Recommendations | card explains itself and prefills the target tool | `generate_exploit` |
 | Reporter | JSON report generated from stored findings | **98 stored findings** |
-| Terminal hand-off | script generated, helper not auto-executed | PowerShell |
+| Terminal hand-off | interactive system-terminal console; lines sent only when typed | PowerShell |
 | Verifier / Auto Exploit | baseline delta confirmed; real GET probes executed | 8 probes |
 | A/B Test | IDOR flagged across two identities + anonymous | OK |
 | OpenAPI import | endpoint inventory produced with warnings | OK |

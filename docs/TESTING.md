@@ -2,7 +2,7 @@
 
 ## Three independent tracks
 
-1. **Track 1 — offline CI** (no live target): backend full pytest, compileall, Python compatibility, frontend `npm ci`, `tsc`, ESLint, Vitest, build, desktop `npm ci`, Node syntax. The **Format lab (Docker)** job additionally builds the disposable local lab and runs the 48 format/exploit/hand-off tests. `.github/workflows/ci.yml` runs on **every branch** and PR (`branches: ['**']`).
+1. **Track 1 — offline CI** (no live target): backend full pytest, compileall, Python compatibility, frontend `npm ci`, `tsc`, ESLint, Vitest, build, desktop `npm ci`, Node syntax. The **Format lab (Docker)** job additionally builds the disposable local lab and runs the 49 format/exploit/hand-off tests. `.github/workflows/ci.yml` runs on **every branch** and PR (`branches: ['**']`).
 2. **Track 2 — current build live/direct**: real `uvicorn`, production `frontend/dist`, real proxy, real local target. `.live_test/e2e_flows.py` (17), `.live_test/live_extra.py` (12), `.live_test/frontend_smoke.py` (25), `.live_test/browser_smoke.js` (7).
 3. **Track 3 — cold-start packaged**: rebuilt `dist/nyx-backend.exe` from HEAD, fresh `NYX_HOME`, `API_REQUIRE_SESSION_TOKEN=1`, `X-Nyx-Token`, packaged backend + Electron from source. Same live checks. No push/tag ⇒ no literal CI 2.0.0 installer; no UAC in this shell.
 
@@ -45,14 +45,15 @@ and the backend ~172 MiB even when idle.
 
 ## Measured baseline (13 December 2026)
 
-- Backend full suite: **1,629 passed, 49 skipped** (~162 s). The 48 Docker
+- Backend full suite: **1,639 passed, 50 skipped** (~170 s). The 49 Docker
   integration tests are skipped unless `NYX_DOCKER_LAB` is set; they pass when
-  the lab is running (48/48, 11.2 s).
+  the lab is running (49/49, 12.8 s).
 - Frontend: **74 passed** across 17 files; `tsc --noEmit` and production build
   pass.
 - Desktop E2E: **28/28**; Node syntax checks pass.
-- Format/exploit/hand-off lab: **48/48**; the signed hand-off returned
-  `uid=0(root)` only inside the disposable container.
+- Format/exploit/hand-off lab: **49/49**; the interactive hand-off accepted
+  typed `id`, `pwd`, `recon` and returned `uid=0(root)`/`/app` only inside the
+  disposable container.
 - OWASP Benchmark: **89.54%** TPR, **0.00%** FPR on 2,740 cases (hybrid
   hash/crypto); lab: 10 TP / 0 FN / 0 FP / 3 TN over 13 cases. See
   [BENCHMARKS.md](BENCHMARKS.md) for the interpretation and limits.

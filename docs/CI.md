@@ -28,7 +28,7 @@ test failure.
 Backend full pytest, unit subset, compileall, Windows fresh install, Windows
 DB/migration/evidence/AB smoke tests, Python 3.12/3.14/3.15, collaborator Go
 tests/vet, frontend type/lint/test/build, desktop npm ci + Node syntax +
-electron-builder, and the **Format lab (Docker)** job (48 format/exploit/hand-off
+electron-builder, and the **Format lab (Docker)** job (49 format/exploit/hand-off
 tests against the disposable `benchmarks/lab` target). Python primary 3.15;
 supports 3.12–3.15.
 
