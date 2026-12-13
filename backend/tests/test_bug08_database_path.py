@@ -233,3 +233,63 @@ def test_init_db_ignores_a_planted_cwd_database(tmp_path):
 def test_alembic_ini_does_not_hardcode_a_relative_database():
     ini = (BACKEND_DIR / "alembic.ini").read_text(encoding="utf-8")
     assert "sqlite+aiosqlite:///nyx.db" not in ini
+
+
+def test_percent_in_database_path_still_records_the_revision(tmp_path):
+    """A ``%`` in the path must not stop Alembic before it runs.
+
+    ``alembic/env.py`` used to hand the URL to ``config.set_main_option``, and
+    ``configparser`` reads ``%`` as interpolation syntax. Everything after the
+    ``%`` (a Windows profile, a temp folder, a password) raised
+    ``ValueError`` inside env.py, so the migration never ran. ``init_db()``
+    then fell back to ``create_all`` and left ``alembic_version`` unset, which
+    hides the failure and blocks every later migration.
+    """
+    home = tmp_path / "100% home"
+    home.mkdir()
+
+    # Pre-create the canonical file so legacy adoption is skipped and Alembic
+    # is the only thing that can populate the schema.
+    with sqlite3.connect(home / "nyx.db"):
+        pass
+
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(BACKEND_DIR),
+        "NYX_HOME": str(home),
+        "DATABASE_URL": "sqlite+aiosqlite:///nyx.db",
+        "SECRET_KEY": "bug08-percent-secret",
+    }
+    env.pop("NYX_SQLCIPHER_KEY", None)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio; from core.storage.database import init_db; "
+            "asyncio.run(init_db())",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-3000:]
+    with sqlite3.connect(home / "nyx.db") as conn:
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        versions = {
+            row[0] for row in conn.execute("SELECT version_num FROM alembic_version")
+        }
+    assert "findings" in tables
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(
+        Config(str(BACKEND_DIR / "alembic.ini"))
+    )
+    assert versions == set(script.get_heads())
