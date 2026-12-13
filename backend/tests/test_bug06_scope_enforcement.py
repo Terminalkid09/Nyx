@@ -331,8 +331,12 @@ async def test_manual_scan_api_returns_403_for_out_of_scope(monkeypatch):
         session_id=DEFAULT_SESSION_ID,
     )
 
+    class _DB:
+        async def get(self, model, key):
+            return object()
+
     with pytest.raises(HTTPException) as exc:
-        await run_active_scan(body, request)
+        await run_active_scan(body, request, _DB())
 
     assert exc.value.status_code == 403
     assert check.calls == 0
@@ -361,7 +365,11 @@ async def test_manual_scan_api_runs_in_scope_target(monkeypatch):
         session_id=DEFAULT_SESSION_ID,
     )
 
-    response = await run_active_scan(body, request)
+    class _DB:
+        async def get(self, model, key):
+            return object()
+
+    response = await run_active_scan(body, request, _DB())
 
     assert response.total == 0
     assert check.calls == 1

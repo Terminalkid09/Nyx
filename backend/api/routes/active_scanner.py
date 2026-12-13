@@ -1,8 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from api.deps import get_db
 from core.scope import ScopeViolation, make_scope_checker
+from core.storage.models import Session
 from modules.scanner.active.scanner import ActiveScanner
 from modules.scanner.scan_depth import list_depths
 
@@ -43,15 +47,31 @@ class ActiveScanResponse(BaseModel):
 
 
 @router.post("/run", response_model=ActiveScanResponse)
-async def run_active_scan(body: ActiveScanRequest, request: Request):
+async def run_active_scan(
+    body: ActiveScanRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     # Use the app-wide scanner (which has the EventBus and persists findings)
     # instead of a second, detached instance.
+    if body.session_id is not None and await db.get(Session, body.session_id) is None:
+        raise HTTPException(404, detail="Session not found")
     active_scanner = getattr(request.app.state, "active_scanner", None) or scanner
     scope_checker = make_scope_checker(body.session_id)
+    # Carries the session (and the captured request, when the caller has one)
+    # into finding persistence. Without it the scanner falls back to the
+    # default session and the finding disappears from the caller's session.
+    event: dict = {}
+    if body.session_id:
+        event["session_id"] = str(body.session_id)
+    request_id = body.base_request.get("request_id") or body.base_request.get("id")
+    if request_id:
+        event["request_id"] = str(request_id)
     try:
         outcome = await active_scanner.scan(
             body.base_request,
             body.target_params,
+            event=event or None,
             checks_filter=body.checks,
             depth=body.depth,
             scope_checker=scope_checker,
