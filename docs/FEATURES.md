@@ -226,8 +226,10 @@ Nyx has two scanner engines that share one `RequestContext`.
 The passive engine reads already-captured traffic and never sends a request.
 It covers headers, cookies, CORS, CSP, HSTS, cache, JWT, secrets, technology
 fingerprints, TLS/certificate metadata, HTTP/2 downgrade, information
-disclosure, dangerous methods and similar issues. Findings are enriched with
-`location`, `param`, `payload`, `confidence` and `evidence_request_id`.
+disclosure, dangerous methods and similar issues. Generator meta values and
+WordPress plugin slugs are kept as version-aware fingerprints. Findings are
+enriched with `location`, `param`, `payload`, `confidence` and
+`evidence_request_id`.
 
 ### Active scanner
 
@@ -236,9 +238,13 @@ The active engine has two complementary layers:
 - **Query checks** (the checks previously called "legacy") are the original
   per-CWE probes. They build `?param=payload` themselves and still cover the
   query string.
-- **Multi-location matrix** covers form, JSON, XML, multipart, cookie, header
-  and path parameters. It sends a baseline, a benign control and the probe, and
-  only reports a family when the probe differs from both.
+- **Multi-location matrix** covers query, form, JSON, XML (text and
+  attributes), multipart, GraphQL variables, cookie, header and path
+  parameters. CMDi, SQLi (including blind), path traversal, XSS, SSTI, LDAP,
+  XPath and the other checks that use the shared `inject_param` layer inherit
+  the same locations. It sends a baseline, a benign control and the probe, and
+  only reports a family when the probe differs from both. The Docker format lab
+  exercises 27 family×location combinations, not just query strings.
 
 The query checks are not dead code: they are the real SQLi/XSS/LFI/SSTI/SSRF
 payload families. The cleanup removed only duplicate implementations that

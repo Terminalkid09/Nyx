@@ -2,7 +2,7 @@
 
 ## Three independent tracks
 
-1. **Track 1 — offline CI** (no live target): backend full pytest, compileall, Python compatibility, frontend `npm ci`, `tsc`, ESLint, Vitest, build, desktop `npm ci`, Node syntax. `.github/workflows/ci.yml` runs on **every branch** and PR (`branches: ['**']`).
+1. **Track 1 — offline CI** (no live target): backend full pytest, compileall, Python compatibility, frontend `npm ci`, `tsc`, ESLint, Vitest, build, desktop `npm ci`, Node syntax. The **Format lab (Docker)** job additionally builds the disposable local lab and runs the 48 format/exploit/hand-off tests. `.github/workflows/ci.yml` runs on **every branch** and PR (`branches: ['**']`).
 2. **Track 2 — current build live/direct**: real `uvicorn`, production `frontend/dist`, real proxy, real local target. `.live_test/e2e_flows.py` (17), `.live_test/live_extra.py` (12), `.live_test/frontend_smoke.py` (25), `.live_test/browser_smoke.js` (7).
 3. **Track 3 — cold-start packaged**: rebuilt `dist/nyx-backend.exe` from HEAD, fresh `NYX_HOME`, `API_REQUIRE_SESSION_TOKEN=1`, `X-Nyx-Token`, packaged backend + Electron from source. Same live checks. No push/tag ⇒ no literal CI 2.0.0 installer; no UAC in this shell.
 
@@ -16,6 +16,7 @@
 ## Dedicated real test targets
 
 - **Local deliberately vulnerable app**: `python .live_test/target.py` on `0.0.0.0:8099` (Flask; SQLi, XSS, `.env`, Flask debug, etc.). Not a mock.
+- **Format/exploit/hand-off lab**: `benchmarks/lab/` (Python stdlib, only `127.0.0.1:18099`, private network `nyx-format-lab`). It covers CMDi, SQLi and path traversal over nine input locations and executes the signed hand-off only inside `nyx-lab-runner`. The app is intentionally vulnerable and disposable; it is not a product component.
 - **Lab targets actually exercised (12 Dec 2026)**: local DVWA 1.10 on `:4280`, bWAPP 2.2 on `:4281`, OWASP Juice Shop on `:3000`, and WebGoat on `:4282` as an authenticated smoke. `benchmarks/run-lab.mjs` logs in, parses the live forms/query string, and scans every discovered input with a fixed web-injection profile; it does **not** read target source. Results and limitations are in [MODULE_READINESS.md](MODULE_READINESS.md).
 - **Not used as evidence**: OWASP Testfire/Altoro (historical manual run, not repeated on this tree), PortSwigger Academy (per-lesson temporary instances behind an account, not one reproducible target), and any target not listed above. Do not quote a target as tested unless its report is in `benchmarks/results/`.
 - **MITM simulation**: see `docs/TESTING_MITM.md`.
@@ -27,9 +28,9 @@ real backend, real proxy and `desktop/demo/target_server.py`. The current suite
 has **28 checks** covering version/executor contracts, per-window token, signed
 RoE and scope fail-closed, all 41 sidebar routes, docked browser provenance,
 WebSocket capture and edit, Repeater, History→Verifier, active scanner, Crawler
-(7 URLs/3 forms), Site Map directory discovery (3 paths from 79 requests),
-Attack Path (100 nodes/142 edges), Intruder (45/45 requests), Recommendations
-prefill, Reporter, terminal hand-off, differential verifier, Auto Exploit
+(7 URLs/3 forms), Site Map directory discovery (3 paths), Attack Path (98
+nodes/151 edges), Intruder (45/45 requests), Recommendations prefill, Reporter
+(98 stored findings), terminal hand-off, differential verifier, Auto Exploit
 (8 probes), A/B Test, OpenAPI import, Match & Replace, paused Interceptor, QUIC
 policy, an external testfire.net request and live RoE deactivation. Last run:
 **28 passed, 0 skipped**. This proves feature wiring, not detection coverage.
@@ -44,10 +45,14 @@ and the backend ~172 MiB even when idle.
 
 ## Measured baseline (13 December 2026)
 
-- Backend full suite: **1,582 passed, 1 skipped** (~173 s, run alone).
+- Backend full suite: **1,629 passed, 49 skipped** (~162 s). The 48 Docker
+  integration tests are skipped unless `NYX_DOCKER_LAB` is set; they pass when
+  the lab is running (48/48, 11.2 s).
 - Frontend: **74 passed** across 17 files; `tsc --noEmit` and production build
   pass.
 - Desktop E2E: **28/28**; Node syntax checks pass.
+- Format/exploit/hand-off lab: **48/48**; the signed hand-off returned
+  `uid=0(root)` only inside the disposable container.
 - OWASP Benchmark: **89.54%** TPR, **0.00%** FPR on 2,740 cases (hybrid
   hash/crypto); lab: 10 TP / 0 FN / 0 FP / 3 TN over 13 cases. See
   [BENCHMARKS.md](BENCHMARKS.md) for the interpretation and limits.
@@ -60,6 +65,13 @@ cd backend && python -m pytest -q
 python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
 cd desktop && npm ci && node --check main.js && node --check preload.js && node --check browser-preload.js && node --check browser-renderer.js
+
+# Format/exploit/hand-off lab (Docker required)
+docker compose -f benchmarks/lab/docker-compose.yml build lab runner
+docker compose -f benchmarks/lab/docker-compose.yml up -d lab
+NYX_DOCKER_LAB=http://127.0.0.1:18099 PYTHONPATH=backend \
+  python -m pytest backend/tests/integration/test_format_matrix_docker.py -q
+docker compose -f benchmarks/lab/docker-compose.yml down -v
 
 # Functional E2E and short resource smoke
 cd desktop && npm run e2e

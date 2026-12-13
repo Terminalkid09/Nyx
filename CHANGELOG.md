@@ -8,6 +8,23 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- **Format-aware active probes.** The shared `RequestContext`/`inject_param`
+  layer now applies CMDi, SQLi, blind SQLi, path traversal, XSS, SSTI, LDAP,
+  XPath and related checks to query, form, JSON, XML (text and attributes),
+  multipart, GraphQL variables, cookie, header and path inputs. GraphQL joins
+  the matrix as a first-class location; time-blind probes are location-aware
+  instead of query-only. Regression tests cover all nine locations and the
+  GraphQL/XML edge cases.
+- **Disposable Docker format lab.** `benchmarks/lab/` is an intentionally
+  vulnerable stdlib target bound to `127.0.0.1:18099` on the private
+  `nyx-format-lab` network. The 48-test matrix covers 27 family×location
+  combinations, 18 specialized checks, signed CMDi/SQLi PoCs and a signed
+  terminal hand-off executed only inside the runner. The **Format lab
+  (Docker)** CI job runs it on Ubuntu; the app is not shipped.
+- **Version-aware passive fingerprint.** The technology check now keeps
+  `<meta name="generator">` values and WordPress plugin slugs, so an operator
+  can map an exposed CMS/plugin to a concrete CVE range instead of only seeing
+  "WordPress".
 - **Terminal hand-off for Auto Exploit.** `POST /api/auto-exploit/handoff`
   validates the finding URL/parameter and returns a PowerShell, bash or zsh
   script with the target, injection and `nyx-inject`/`nyx-cmd` helpers. The
@@ -53,6 +70,12 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Changed
 
+- Passive open-redirect checks now compare the redirect against the request
+  host, so same-origin canonical redirects are not reported as open redirects.
+  Dynamic responses are only called cacheable when an explicit `public` or
+  `s-maxage` directive is present; missing `Cache-Control` is no longer treated
+  as cache poisoning. Cache-busting static asset URLs are informational, not a
+  medium finding.
 - Polling is slower and pauses while the window is hidden (Dashboard, sidebar
   badges, findings, metrics, OAST, MITM, Interceptor, target packets, Network,
   AutoScan). The idle CPU target is met in the short sample; polling no longer
@@ -70,6 +93,12 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- Terminal hand-off content is normalized to LF before signing, so a Windows
+  checkout's CRLF script is accepted by bash inside the Docker lab while the
+  HMAC still covers exactly the written bytes.
+- Auto Exploit recognizes SQLite's `SQLITE_ERROR`/`unrecognized token`
+  diagnostics, so a real SQLi response is confirmed instead of falling through
+  the indicator list.
 - Site Map now keeps the full origin (including a non-default port) for each
   host. Directory discovery prefilled `http://127.0.0.1` instead of
   `http://127.0.0.1:8099`; the E2E found it and the regression test covers it.
