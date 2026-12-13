@@ -27,7 +27,7 @@ _SESSION_CONTEXT = re.compile(
 class TrustBoundaryCheck(BaseCheck):
     name = "active_trust_boundary"
     supported_locations = frozenset(
-        {"query", "form", "json", "xml", "multipart", "cookie", "header"}
+        {"query", "form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
     )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:

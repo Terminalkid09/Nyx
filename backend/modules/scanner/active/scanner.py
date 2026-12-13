@@ -352,7 +352,7 @@ class ActiveScanner:
                 max_targets=settings.SCAN_MATRIX_MAX_TARGETS,
                 max_payloads=min(max_payloads, settings.SCAN_MATRIX_MAX_PAYLOADS),
             )
-            non_query = {"form", "json", "xml", "multipart", "cookie", "header", "path"}
+            non_query = {"form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
             matrix_results = await matrix.run(
                 {**base_request, "session_id": str(session_id) if session_id else None},
                 checks_filter=checks_filter,

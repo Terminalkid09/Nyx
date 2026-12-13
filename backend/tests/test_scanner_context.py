@@ -47,7 +47,8 @@ def test_context_mutates_query_duplicate_form_cookie_header_and_path():
     assert context.mutate(header, "X")["headers"]["X-Api-Key"] == "X"
 
     path = next(ref for ref in context.parameters({"path"}) if ref.pointer == "/1")
-    assert "/a/../../etc/passwd" in context.mutate(path, "../../etc/passwd")["url"]
+    mutated = context.mutate(path, "../../etc/passwd")["url"]
+    assert "/a/..%2F..%2Fetc%2Fpasswd" in mutated
 
 
 def test_context_mutates_json_pointer():

@@ -32,7 +32,7 @@ PADDING = "X"
 class XssCheck(BaseCheck):
     name = "active_xss"
     supported_locations = frozenset(
-        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+        {"query", "form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
     )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:

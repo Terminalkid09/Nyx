@@ -48,7 +48,7 @@ CMDI_PAYLOADS = [
 class CommandInjectionCheck(BaseCheck):
     name = "active_cmdi"
     supported_locations = frozenset(
-        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+        {"query", "form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
     )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:

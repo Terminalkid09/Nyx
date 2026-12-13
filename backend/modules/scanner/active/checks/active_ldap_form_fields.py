@@ -45,7 +45,7 @@ def _normalise(text: str, values: tuple[str, ...]) -> str:
 class ActiveLdapFormFieldsCheck(BaseCheck):
     name = "active_ldap_form_fields"
     supported_locations = frozenset(
-        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+        {"query", "form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
     )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:

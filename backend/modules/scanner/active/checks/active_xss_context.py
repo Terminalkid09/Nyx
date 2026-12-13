@@ -94,7 +94,7 @@ class ActiveXssContextCheck(BaseCheck):
 
     name = "active_xss_context"
     supported_locations = frozenset(
-        {"query", "form", "json", "xml", "multipart", "cookie", "header", "path"}
+        {"query", "form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
     )
 
     @staticmethod
