@@ -61,8 +61,14 @@ async function choosePorts() {
   if (proxyPort !== wantedProxy) console.log(`[nyx] proxy port ${wantedProxy} busy -> ${proxyPort}`);
 }
 
-const PID_FILE = path.join(os.tmpdir(), 'nyx-backend.pid');
-const COLLAB_PID_FILE = path.join(os.tmpdir(), 'nyx-collaborator.pid');
+// Per-instance runtime files. A fixed temp path let two Electron profiles
+// (benchmark chunks, soak and E2E) overwrite each other's PID and log, which
+// made the first soak death impossible to diagnose: the log on disk belonged
+// to a different backend that had started later.
+const INSTANCE_DIR = path.join(app.getPath('userData'), 'runtime');
+const PID_FILE = path.join(INSTANCE_DIR, 'nyx-backend.pid');
+const COLLAB_PID_FILE = path.join(INSTANCE_DIR, 'nyx-collaborator.pid');
+const BACKEND_LOG_FILE = process.env.NYX_BACKEND_LOG || path.join(INSTANCE_DIR, 'nyx-backend.log');
 const CAPTURE_HELPER_BIN = '/opt/nyx/backend/nyx-backend';
 const CAPTURE_DECLINED_FILE = path.join(app.getPath('userData'), 'capture-helper-declined.json');
 const WINDOW_STATE_FILE = path.join(app.getPath('userData'), 'window-state.json');
@@ -273,9 +279,10 @@ function startBackend() {
   const execPath = getBackendExec();
   const execArgs = getBackendArgs();
   const frontendDist = getFrontendDir();
-  const logPath = path.join(os.tmpdir(), 'nyx-backend.log');
+  const logPath = BACKEND_LOG_FILE;
   const nyxHome = path.join(app.getPath('userData'), 'data');
   try { fs.mkdirSync(nyxHome, { recursive: true }); } catch {}
+  try { fs.mkdirSync(path.dirname(logPath), { recursive: true }); } catch {}
 
   const env = {
     ...process.env,
@@ -599,7 +606,7 @@ function createMainWindow() {
       'Nyx UI failed to load',
       `Could not load ${url}\n\n${desc} (${code})\n\n` +
       `The backend may have failed to start or moved to another port.\n` +
-      `Log: ${path.join(os.tmpdir(), 'nyx-backend.log')}`
+      `Log: ${BACKEND_LOG_FILE}`
     );
   });
 

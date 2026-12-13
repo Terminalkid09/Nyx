@@ -24,6 +24,10 @@ const minutes = Number(process.env.NYX_SOAK_MINUTES || 15)
 const intervalMs = Number(process.env.NYX_SOAK_INTERVAL_MS || 30_000)
 const reportPath = process.env.NYX_SOAK_REPORT || path.join(here, '..', 'soak-report.json')
 const maxGrowth = Number(process.env.NYX_SOAK_MAX_GROWTH || 1.25)
+const maxConsecutiveFailures = Number(process.env.NYX_SOAK_MAX_FAILURES || 3)
+// Mirror the Electron process output so a backend crash is visible in the soak
+// log even when the renderer dies first.
+process.env.NYX_E2E_DEBUG ||= '1'
 const routes = [
   ['/dashboard', 'Dashboard'],
   ['/workbench?tool=history', 'Workbench'],
@@ -56,9 +60,41 @@ const app = await launchApp()
 const started = Date.now()
 const samples = []
 const failures = []
+// A fatal error stops the route loop instead of hammering a dead window for
+// hours. The partial report is still written below.
+let fatal = null
+let consecutiveFailures = 0
 
 function elapsed() {
   return Math.round((Date.now() - started) / 1000)
+}
+
+async function backendLogTail(maxChars = 6000) {
+  try {
+    const text = await fs.readFile(app.backendLog, 'utf8')
+    return text.slice(-maxChars)
+  } catch {
+    return ''
+  }
+}
+
+async function writeReport(partial) {
+  const report = {
+    minutes,
+    started_at: new Date(started).toISOString(),
+    finished_at: new Date().toISOString(),
+    max_rss_growth: maxGrowth,
+    partial,
+    fatal,
+    samples,
+    failures,
+    backend_log: app.backendLog,
+    backend_tail: await backendLogTail(),
+    passed: !fatal && failures.length === 0 && samples.length > 0,
+  }
+  await fs.mkdir(path.dirname(reportPath), { recursive: true })
+  await fs.writeFile(reportPath, JSON.stringify(report, null, 2))
+  return report
 }
 
 try {
@@ -102,11 +138,26 @@ try {
         capture_active: proxy.capture_active ?? null,
       }
       samples.push(sample)
+      consecutiveFailures = 0
       console.log(`[soak] ${sample.elapsed_s}s ${route} status=${sample.status} mem=${JSON.stringify(sample.memory)}`)
       if (health.status !== 'ok') failures.push(`${route}: health ${health.status}`)
     } catch (error) {
       failures.push(`${route}: ${error.message}`)
+      consecutiveFailures += 1
       console.error(`[soak] FAIL ${route}: ${error.message}`)
+      if (/Target page, context or browser has been closed|has been closed|Browser closed/i.test(error.message)) {
+        fatal = `browser closed during ${route}: ${error.message}`
+      } else if (consecutiveFailures >= maxConsecutiveFailures) {
+        fatal = `${consecutiveFailures} consecutive failures; last: ${error.message}`
+      }
+    }
+
+    // Write every sample so a kill, a crash or the 72h timeout never loses the
+    // whole run. The final write below replaces this partial copy.
+    await writeReport(true).catch(() => {})
+    if (fatal) {
+      console.error(`[soak] FATAL ${fatal}`)
+      break
     }
 
     const remaining = minutes * 60_000 - (Date.now() - started)
@@ -116,33 +167,31 @@ try {
   if (samples.length === 0) failures.push('no health samples were collected')
   // The release gate compares the last sample with the hour-1 baseline, not
   // with process startup (where caches and native libs are still warming).
+  // The growth gate needs an hour-1 baseline. A short diagnostic run would
+  // otherwise compare post-startup warmup with the first sample and report a
+  // leak that is not one, so the gate only applies to runs of at least an hour.
   const baselineSample = samples.find((sample) => sample.elapsed_s >= 3600) || samples[0]
   const baseline = baselineSample?.memory?.rss_mb
   const last = samples[samples.length - 1]?.memory?.rss_mb
-  if (typeof baseline === 'number' && typeof last === 'number' && baseline > 0) {
+  if (minutes >= 60 && typeof baseline === 'number' && typeof last === 'number' && baseline > 0) {
     const growth = last / baseline
     if (growth > maxGrowth) {
       failures.push(`RSS grew ${growth.toFixed(2)}x from hour 1 (limit ${maxGrowth}x)`)
     }
   }
 
-  const report = {
-    minutes,
-    started_at: new Date(started).toISOString(),
-    finished_at: new Date().toISOString(),
-    max_rss_growth: maxGrowth,
-    samples,
-    failures,
-    passed: failures.length === 0,
-  }
-  await fs.writeFile(reportPath, JSON.stringify(report, null, 2))
+  const report = await writeReport(false)
   console.log(`[soak] report: ${reportPath}`)
-  if (failures.length) {
-    console.error(`[soak] FAIL ${failures.length} check(s)`)
+  if (!report.passed) {
+    console.error(`[soak] FAIL ${failures.length} check(s)${fatal ? ` — fatal: ${fatal}` : ''}`)
     process.exitCode = 1
   } else {
     console.log(`[soak] PASS ${samples.length} samples`)
   }
+} catch (error) {
+  fatal = fatal || error.message
+  await writeReport(true).catch(() => {})
+  throw error
 } finally {
   await withTimeout(app.close(), 30_000, 'app close').catch(() => {})
   await target.stop().catch(() => {})
