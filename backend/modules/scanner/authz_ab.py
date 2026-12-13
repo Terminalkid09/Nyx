@@ -42,6 +42,21 @@ MAX_DIFF_CHARS = 8_000
 _LOGIN_MARKERS = ("login", "signin", "sign-in", "auth")
 
 
+def _identity_signature(headers) -> tuple[tuple[str, str], ...]:
+    """Return the normalised identity headers of a captured request.
+
+    Two requests with the same signature authenticate as the same principal,
+    so any difference between their replies is not an authorization
+    difference. Header names are case-insensitive.
+    """
+    pairs = [
+        (str(key).lower(), str(value).strip())
+        for key, value in (headers or {}).items()
+        if str(key).lower() in _IDENTITY_HEADERS
+    ]
+    return tuple(sorted(pairs))
+
+
 def _identity_headers(base: dict, identity: dict) -> dict:
     """Keep A's transport headers but swap every identity header for B's.
 
@@ -114,6 +129,10 @@ async def replay_pair(
     if not _same_origin(captured_a.url, captured_b.url):
         raise ValueError("A and B requests must target the same origin")
 
+    same_identity = _identity_signature(captured_a.request_headers) == _identity_signature(
+        captured_b.request_headers
+    )
+
     headers_a = {
         str(key): str(value) for key, value in (captured_a.request_headers or {}).items()
     }
@@ -160,6 +179,15 @@ async def replay_pair(
         and similarity >= 0.98
         and abs(len(a_bytes) - len(b_bytes)) <= max(32, int(len(a_bytes) * 0.02))
     )
+    if same_identity:
+        # Same principal on both sides: a similar reply proves nothing about
+        # object-level authorization and must never become an IDOR finding.
+        suspected = False
+        reasons.insert(
+            0,
+            "A and B use the same identity headers; "
+            "an authorization difference cannot be proven",
+        )
 
     return {
         "url": url,

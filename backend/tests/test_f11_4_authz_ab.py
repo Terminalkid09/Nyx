@@ -206,6 +206,132 @@ async def test_route_returns_the_comparison(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_same_identity_headers_are_not_suspected(monkeypatch):
+    calls = _client(
+        monkeypatch,
+        [
+            _FakeResponse(200, b'{"owner":"a","id":1}'),
+            _FakeResponse(200, b'{"owner":"a","id":1}'),
+        ],
+    )
+    a = _captured(headers={"Authorization": "Bearer A", "Cookie": "session=a"})
+    b = _captured(headers={"Authorization": "Bearer A", "Cookie": "session=a"})
+
+    result = await authz_ab.replay_pair(a, b, _allow)
+
+    assert result["suspected"] is False
+    assert "same identity" in result["reason"]
+    assert calls[1]["headers"]["Authorization"] == "Bearer A"
+
+
+@pytest.mark.asyncio
+async def test_anonymous_vs_authenticated_is_still_compared(monkeypatch):
+    calls = _client(
+        monkeypatch,
+        [
+            _FakeResponse(200, b'{"owner":"a","id":1}'),
+            _FakeResponse(200, b'{"owner":"a","id":1}'),
+        ],
+    )
+    a = _captured(headers={"X-Trace": "1"})
+    b = _captured(headers={"Authorization": "Bearer B"})
+
+    result = await authz_ab.replay_pair(a, b, _allow)
+
+    assert result["suspected"] is True
+    assert "Authorization" not in calls[0]["headers"]
+    assert calls[1]["headers"]["Authorization"] == "Bearer B"
+
+
+@pytest.mark.asyncio
+async def test_route_rejects_identical_request_ids():
+    from api.deps import get_db
+    from api.routes import authz
+
+    class _ExplodingDB:
+        async def get(self, model, ident):
+            raise AssertionError("the route must not query the database")
+
+    async def _get_db():
+        yield _ExplodingDB()
+
+    app = FastAPI()
+    app.include_router(authz.router)
+    app.dependency_overrides[get_db] = _get_db
+
+    same = uuid.uuid4()
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    try:
+        resp = await client.post(
+            "/api/authz/ab-test",
+            json={"request_id_a": str(same), "request_id_b": str(same)},
+        )
+    finally:
+        await client.aclose()
+
+    assert resp.status_code == 422
+    assert "different requests" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_route_does_not_persist_a_finding_for_the_same_identity(monkeypatch):
+    from api.deps import get_db
+    from api.routes import authz
+
+    session_id = uuid.uuid4()
+    captured = SimpleNamespace(
+        id=uuid.uuid4(), session_id=session_id, url="https://api.example.test/x"
+    )
+
+    class _FakeDB:
+        async def get(self, model, ident):
+            return captured
+
+    async def _get_db():
+        yield _FakeDB()
+
+    async def _same_identity_replay(a, b, scope_checker):
+        return {
+            "url": "https://api.example.test/x",
+            "method": "GET",
+            "a": {"status": 200, "length": 10, "content_type": "application/json"},
+            "b": {"status": 200, "length": 10, "content_type": "application/json"},
+            "similarity": 1.0,
+            "suspected": False,
+            "reason": "A and B use the same identity headers",
+            "diff": "",
+        }
+
+    async def _fail_persist(*args, **kwargs):
+        raise AssertionError("no finding may be recorded for the same identity")
+
+    monkeypatch.setattr(authz, "replay_pair", _same_identity_replay)
+    monkeypatch.setattr(authz, "persist_finding", _fail_persist)
+    app = FastAPI()
+    app.include_router(authz.router)
+    app.dependency_overrides[get_db] = _get_db
+    app.state.event_bus = object()
+
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    try:
+        resp = await client.post(
+            "/api/authz/ab-test",
+            json={
+                "request_id_a": str(uuid.uuid4()),
+                "request_id_b": str(uuid.uuid4()),
+                "session_id": str(session_id),
+                "record_finding": True,
+            },
+        )
+    finally:
+        await client.aclose()
+
+    assert resp.status_code == 200
+    assert resp.json()["suspected"] is False
+    assert resp.json()["finding_recorded"] is False
+
+
+@pytest.mark.asyncio
 async def test_route_returns_404_for_unknown_requests():
     from api.deps import get_db
     from api.routes import authz

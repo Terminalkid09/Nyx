@@ -49,6 +49,12 @@ async def run_ab_test(
     Both requests must already be in the capture history. The target is still
     checked against the session/global scope before any traffic is sent.
     """
+    if body.request_id_a == body.request_id_b:
+        raise HTTPException(
+            422,
+            detail="request_id_a and request_id_b must be different requests",
+        )
+
     captured_a = await db.get(CapturedRequest, body.request_id_a)
     captured_b = await db.get(CapturedRequest, body.request_id_b)
     if captured_a is None or captured_b is None:
