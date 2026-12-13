@@ -149,7 +149,7 @@ async function webviewEval(app, script) {
 }
 
 async function main() {
-  const targetPort = await freePort(8099)
+  const targetPort = process.env.NYX_E2E_TARGET_PORT || await freePort(8099)
   const target = await startTarget(targetPort)
   const app = await launchApp()
   let roe
@@ -427,13 +427,18 @@ async function main() {
     await app.page.getByText('Attack Path', { exact: true }).first().waitFor({ timeout: 20_000 })
     const attackGraph = app.page.locator('svg[aria-label="Attack path graph"]')
     await attackGraph.waitFor({ timeout: 30_000 })
-    const graphNodes = await attackGraph.locator('g[role="button"]').count()
+    let graphNodes = await attackGraph.locator('g[role="button"]').count()
     const graphEdges = await attackGraph.locator('path[marker-end]').count()
     assert.ok(graphNodes >= 2, `attack path has only ${graphNodes} node(s)`)
+    assert.equal(graphNodes, 95, `connected-only view should show 95 of 98 findings, got ${graphNodes}`)
+    await app.page.getByRole('button', { name: /Show all 98/ }).click()
+    await waitFor(async () => (await attackGraph.locator('g[role="button"]').count()) === 98, 5_000, 250, 'attack path show all')
+    graphNodes = await attackGraph.locator('g[role="button"]').count()
+    assert.equal(graphNodes, 98)
     await attackGraph.locator('g[role="button"]').first().click()
     await app.page.getByText('Selected finding', { exact: false }).first().waitFor({ timeout: 10_000 })
     await screenshot(app.page, path.join(artifacts, '09-attack-path.png'))
-    record('Attack Path rendered the stored findings as a graph', `${graphNodes} nodes, ${graphEdges} edges`)
+    record('Attack Path rendered the stored findings as a graph', `${graphNodes} of 98 nodes, ${graphEdges} edges`)
 
     // ── Intruder: a real job with a bundled wordlist ───────────────────────
     const baseRequestId = findings.items?.[0]?.request_id || browserRecord.request_id || browserRecord.id
