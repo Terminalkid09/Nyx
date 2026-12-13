@@ -179,6 +179,13 @@ class Handler(BaseHTTPRequestHandler):
             _STATS["requests"] += 1
             _STATS["by_mode"][mode] += 1
 
+        # Echo endpoint used by the terminal hand-off tests: it proves the
+        # generated console sent the payload in the requested location without
+        # adding another dangerous sink to the lab.
+        if parsed.path == "/api/echo":
+            self._send(200, f"echo:{value}")
+            return
+
         result = _run_mode(mode, value)
         if parsed.path == "/api/graphql":
             if result.startswith(("SQLITE_ERROR", "command error")):

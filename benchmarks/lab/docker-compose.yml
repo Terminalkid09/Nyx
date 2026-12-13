@@ -8,7 +8,7 @@ services:
       - "127.0.0.1:18099:8099"
     mem_limit: 128m
     # Python threads + the shell subprocess used by the CMDi sink. 128 was
-    # enough for a single request but exhausted under the full 49-test matrix;
+    # enough for a single request but exhausted under the full 58-test matrix;
     # the lab is disposable and private, so 512 keeps the matrix stable.
     pids_limit: 512
     security_opt:

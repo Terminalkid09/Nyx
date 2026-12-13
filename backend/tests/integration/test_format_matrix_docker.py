@@ -21,6 +21,10 @@ from modules.scanner.active.checks.active_path_traversal import PathTraversalChe
 from modules.scanner.active.matrix import MatrixScanner
 
 LAB = os.environ.get("NYX_DOCKER_LAB", "").rstrip("/")
+# The hand-off runs inside ``nyx-lab-runner`` on the compose network, where
+# the target is reachable as ``lab:8099``; the host-mapped 127.0.0.1 URL is
+# only for the test process itself.
+LAB_INTERNAL = "http://lab:8099"
 LAB_NETWORK = os.environ.get("NYX_LAB_NETWORK", "nyx-format-lab")
 pytestmark = pytest.mark.skipif(
     not LAB,
@@ -263,3 +267,55 @@ def test_sql_handoff_is_an_interactive_raw_payload_console():
     assert "nyx-sql[lab:8099]>" in stdout, stdout
     assert "item-" in stdout, stdout
     assert _stats()["requests"] > before
+
+
+def test_command_handoff_keeps_cd_for_following_commands():
+    """A command injection is stateless; the console must retain ``cd``."""
+    handoff = build_terminal_handoff(
+        url="http://lab:8099/cmdi",
+        param="cmd",
+        cwe="CWE-78",
+        context="query",
+        payload="; id",
+        shell="bash",
+    )
+    completed = _run_handoff_in_runner(
+        handoff, ["cd files", "ls", "cd ..", "ls", "exit"]
+    )
+    stdout = completed.stdout.decode("utf-8", errors="replace")
+    stderr = completed.stderr.decode("utf-8", errors="replace")
+    assert completed.returncode == 0, stderr
+    assert "cwd -> cd files" in stdout, stdout
+    assert "readme.txt" in stdout, stdout
+    assert "target.py" in stdout, stdout
+
+
+@pytest.mark.parametrize(
+    "cwe,url,payload,indicator",
+    [
+        ("CWE-22", f"{LAB_INTERNAL}/api/query?mode=lfi", "readme.txt", "nyx lab file"),
+        ("CWE-918", f"{LAB_INTERNAL}/api/echo", "NYX-URL-OK", "echo:NYX-URL-OK"),
+        ("CWE-94", f"{LAB_INTERNAL}/api/echo", "NYX-EXPR-OK", "echo:NYX-EXPR-OK"),
+        ("CWE-611", f"{LAB_INTERNAL}/api/echo", "NYX-XML-OK", "echo:NYX-XML-OK"),
+        ("CWE-90", f"{LAB_INTERNAL}/api/echo", "NYX-LDAP-OK", "echo:NYX-LDAP-OK"),
+        ("CWE-643", f"{LAB_INTERNAL}/api/echo", "NYX-XPATH-OK", "echo:NYX-XPATH-OK"),
+        ("CWE-943", f"{LAB_INTERNAL}/api/echo", "NYX-NOSQL-OK", "echo:NYX-NOSQL-OK"),
+        ("CWE-79", f"{LAB_INTERNAL}/api/echo", "NYX-PAYLOAD-OK", "echo:NYX-PAYLOAD-OK"),
+    ],
+)
+def test_every_raw_handoff_mode_sends_its_payload(cwe, url, payload, indicator):
+    handoff = build_terminal_handoff(
+        url=url,
+        param="value",
+        cwe=cwe,
+        context="query",
+        payload=payload,
+        shell="bash",
+    )
+    completed = _run_handoff_in_runner(handoff, [payload, "exit"])
+    stdout = completed.stdout.decode("utf-8", errors="replace")
+    stderr = completed.stderr.decode("utf-8", errors="replace")
+    assert completed.returncode == 0, stderr
+    assert handoff["interactive"] is True
+    assert indicator in stdout, stdout
+    assert "Nyx session closed." in stdout, stdout
