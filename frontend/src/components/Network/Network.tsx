@@ -31,10 +31,20 @@ interface NetStatus {
   interface_changes?: number
   /** Aggregated QUIC connections (one row per DCID). Absent on older backends. */
   quic_connections?: number
-  /** "live" | "import" | "idle" — import serves a replayed capture file. */
-  mode?: 'live' | 'import' | 'idle'
+  /** "live" | "stopped" | "import" | "idle" — "stopped" serves the last
+   *  capture so its packets, frames and export survive Stop. */
+  mode?: 'live' | 'stopped' | 'import' | 'idle'
   import_file?: string | null
   import_packets?: number
+  /** Present in "stopped": when the snapshot was taken and what it holds. */
+  last_capture?: {
+    stopped_at: string
+    packets: number
+    frames: number
+    interface: string
+    bpf_filter: string
+    pcap_path: string | null
+  } | null
 }
 
 interface CaptureInterface {
@@ -364,6 +374,9 @@ export function Network() {
         }
       }
       await loadStatus()
+      // The backend keeps the stopped capture readable: reload the lists so
+      // they show the snapshot instead of the last live tick.
+      await loadLists()
       // The interface set may have changed while capturing (VPN up/down,
       // Wi-Fi switch) — refresh the dropdown for the next start.
       await loadInterfaces()
@@ -512,6 +525,20 @@ export function Network() {
           </div>
         )}
 
+        {!running && status?.mode === 'stopped' && status.last_capture && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-gray-300 bg-gray-900 border border-gray-800 rounded p-2">
+            <StopCircle size={14} className="text-gray-500" />
+            <span>
+              Capture stopped — last capture from{' '}
+              <span className="font-mono">
+                {new Date(status.last_capture.stopped_at).toLocaleTimeString()}
+              </span>{' '}
+              ({status.last_capture.packets} packets). It stays readable and exportable until
+              you start a new capture.
+            </span>
+          </div>
+        )}
+
         {isVirtualIface && (
           <div
             className="flex items-start gap-2 text-xs text-amber-300 bg-amber-500/10 border border-amber-600/30 rounded p-2"
@@ -641,13 +668,20 @@ export function Network() {
                 </label>
               </div>
               {advancedBpf ? (
-                <input
-                  value={rawBpf}
-                  onChange={(e) => setRawBpf(e.target.value)}
-                  disabled={running}
-                  placeholder="raw BPF, e.g. tcp port 443 or arp"
-                  className="bg-gray-950 border border-gray-800 rounded px-2 py-1.5 text-xs text-gray-200 font-mono w-56 disabled:opacity-50"
-                />
+                <>
+                  <input
+                    value={rawBpf}
+                    onChange={(e) => setRawBpf(e.target.value)}
+                    disabled={running}
+                    placeholder="raw BPF, e.g. tcp port 443 or arp"
+                    className="bg-gray-950 border border-gray-800 rounded px-2 py-1.5 text-xs text-gray-200 font-mono w-56 disabled:opacity-50"
+                  />
+                  {!running && !rawBpf.trim() && (
+                    <span className="text-[10px] text-amber-400">
+                      Advanced BPF is empty — Start is disabled. Type an expression, or turn Advanced off.
+                    </span>
+                  )}
+                </>
               ) : (
                 <span className="text-[10px] text-gray-500 font-mono pl-0.5">
                   → {composedBpf || 'no protocol selected'}
@@ -685,8 +719,16 @@ export function Network() {
             {!running ? (
               <button
                 onClick={handleStart}
-                disabled={!advancedBpf && !composedBpf}
-                title={!advancedBpf && !composedBpf ? 'Select at least one protocol (or use Advanced)' : undefined}
+                disabled={advancedBpf ? !rawBpf.trim() : !composedBpf}
+                title={
+                  advancedBpf
+                    ? (!rawBpf.trim()
+                      ? 'Advanced BPF cannot be empty — type an expression or turn Advanced off'
+                      : 'Capture starts with the typed BPF expression')
+                    : (!composedBpf
+                      ? 'Select at least one protocol (or use Advanced)'
+                      : `Capture filter: ${composedBpf}`)
+                }
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-green-600 hover:bg-green-500 text-white text-xs font-medium rounded transition-colors disabled:bg-gray-700 disabled:text-gray-400 disabled:cursor-not-allowed"
               >
                 <Play size={14} />
