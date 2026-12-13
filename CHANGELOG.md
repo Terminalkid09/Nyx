@@ -31,9 +31,10 @@ All notable, user-visible changes to Nyx. Format follows
 - **Shared empty state** for list screens (WebSocket messages/viewer, passive
   findings, Auto Exploit, Recommendations, crawler/Site Map lists, Intruder
   results, Attack Path) with a clear next action.
-- **Desktop functional E2E** expanded to 26 checks: Crawler, Intruder,
-  Recommendations, Reporter, terminal hand-off, A/B, OpenAPI, WebSocket,
-  Interceptor, Repeater, scanner and verifier.
+- **Desktop functional E2E** expanded to 28 checks: Crawler, Site Map
+  directory discovery, Attack Path graph, Intruder, Recommendations, Reporter,
+  terminal hand-off, A/B, OpenAPI, WebSocket, Interceptor, Repeater, scanner
+  and verifier.
 - Active scanner coverage for the four OWASP Benchmark categories that were
   previously unsupported: weak hash, weak cryptography, weak randomness and
   trust boundary. Hash/crypto are source-assisted because the benchmark writes
@@ -69,6 +70,9 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- Site Map now keeps the full origin (including a non-default port) for each
+  host. Directory discovery prefilled `http://127.0.0.1` instead of
+  `http://127.0.0.1:8099`; the E2E found it and the regression test covers it.
 - The XSS context check now considers the parameter *name* as a reflection
   point, not only its value, and the matrix recognises a raw executable tag
   whose last characters were truncated or reformatted by the handler.

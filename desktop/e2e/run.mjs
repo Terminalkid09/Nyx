@@ -10,7 +10,8 @@
  *   - browser -> proxy -> unified history capture
  *   - Repeater round trip
  *   - SQLi/XSS active scanner detection
- *   - crawler discovery, Intruder job, recommendations and report generation
+ *   - crawler discovery, Site Map directory discovery, Attack Path graph,
+ *     Intruder job, recommendations and report generation
  *   - differential verifier, PoC executor, terminal hand-off, A/B IDOR and OpenAPI import
  *   - Match & Replace rewrite + persisted trace
  *   - HTTP request interception with an edited forward
@@ -388,6 +389,51 @@ async function main() {
     )
     assert.ok(crawlDone.forms_found.length >= 1, 'crawler did not extract the search form')
     record('Crawler discovered live links and forms', `${crawlDone.discovered_urls.length} URLs, ${crawlDone.forms_found.length} forms`)
+
+    // ── Site Map: captured tree + a real directory-discovery run ──────────
+    await gotoRoute(app, '/sitemap')
+    await app.page.getByText('Site Map', { exact: true }).first().waitFor({ timeout: 20_000 })
+    await app.page.getByText(/\d+ paths · \d+ hits/).first().waitFor({ timeout: 20_000 })
+    await screenshot(app.page, path.join(artifacts, '07-sitemap.png'))
+
+    await app.page.getByRole('button', { name: 'Discover' }).click()
+    await app.page.getByText('Directory discovery', { exact: false }).waitFor({ timeout: 10_000 })
+    const catalog = await app.api('GET', '/api/wordlists/')
+    const discoveryWordlist = catalog.items.find((item) => item.path.endsWith('content_discovery.txt'))
+    assert.ok(discoveryWordlist, 'content_discovery.txt is missing from the wordlist catalog')
+    await app.page.waitForFunction(
+      () => Array.from(document.querySelectorAll('select option')).some((option) =>
+        (option.textContent || '').includes('content_discovery')),
+      undefined,
+      { timeout: 20_000 },
+    )
+    await app.page.locator('select').last().selectOption(discoveryWordlist.path)
+    await app.page.getByRole('button', { name: 'Start discovery' }).click()
+    await waitFor(async () => {
+      const body = await app.page.locator('body').innerText()
+      return /\bpaths found\b/.test(body) || /discovery status failed/i.test(body)
+    }, 60_000, 500, 'directory discovery results')
+    const siteMapBody = await app.page.locator('body').innerText()
+    assert.ok(!/discovery status failed/i.test(siteMapBody), 'directory discovery failed')
+    assert.match(siteMapBody, /(\d+) paths found/, 'directory discovery returned no paths')
+    await screenshot(app.page, path.join(artifacts, '08-sitemap-discovery.png'))
+    record(
+      'Site Map ran directory discovery and listed real paths',
+      siteMapBody.match(/(\d+) paths found/)?.[1] + ' paths',
+    )
+
+    // ── Attack Path: the stored findings must render as a graph ────────────
+    await gotoRoute(app, '/attack-path')
+    await app.page.getByText('Attack Path', { exact: true }).first().waitFor({ timeout: 20_000 })
+    const attackGraph = app.page.locator('svg[aria-label="Attack path graph"]')
+    await attackGraph.waitFor({ timeout: 30_000 })
+    const graphNodes = await attackGraph.locator('g[role="button"]').count()
+    const graphEdges = await attackGraph.locator('path[marker-end]').count()
+    assert.ok(graphNodes >= 2, `attack path has only ${graphNodes} node(s)`)
+    await attackGraph.locator('g[role="button"]').first().click()
+    await app.page.getByText('Selected finding', { exact: false }).first().waitFor({ timeout: 10_000 })
+    await screenshot(app.page, path.join(artifacts, '09-attack-path.png'))
+    record('Attack Path rendered the stored findings as a graph', `${graphNodes} nodes, ${graphEdges} edges`)
 
     // ── Intruder: a real job with a bundled wordlist ───────────────────────
     const baseRequestId = findings.items?.[0]?.request_id || browserRecord.request_id || browserRecord.id

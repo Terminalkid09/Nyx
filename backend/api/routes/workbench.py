@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
@@ -227,6 +228,7 @@ async def get_sitemap(
         Request.response_status,
         func.count(Request.id).label("hits"),
         func.max(Request.timestamp).label("last_seen"),
+        func.min(Request.url).label("sample_url"),
     )
     if session_id is not None:
         query = query.where(Request.session_id == session_id)
@@ -239,9 +241,15 @@ async def get_sitemap(
 
     hosts: dict[str, dict] = {}
     total_paths = 0
-    for host, path, method, status, hits, last_seen in rows:
+    for host, path, method, status, hits, last_seen, sample_url in rows:
         node = hosts.setdefault(host, {"host": host, "hits": 0, "paths": {}})
         node["hits"] += hits
+        # Site Map groups by host without the port. Keep one full origin so
+        # "Directory discovery" can prefill the real target instead of port 80.
+        if "origin" not in node and sample_url:
+            parsed = urlsplit(sample_url)
+            if parsed.scheme and parsed.netloc:
+                node["origin"] = f"{parsed.scheme}://{parsed.netloc}"
         path_node = node["paths"].setdefault(
             path,
             {"path": path, "hits": 0, "methods": [], "statuses": [], "last_seen": None},
@@ -262,6 +270,7 @@ async def get_sitemap(
         total_paths += len(paths)
         payload_hosts.append({
             "host": host["host"],
+            "origin": host.get("origin", ""),
             "hits": host["hits"],
             "paths": [
                 {

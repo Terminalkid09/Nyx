@@ -29,6 +29,7 @@ interface PathNode {
 
 interface HostNode {
   host: string
+  origin?: string
   hits: number
   paths: PathNode[]
 }
@@ -248,7 +249,7 @@ export function SiteMap() {
               onClick={() => {
                 setShowDiscovery((visible) => !visible)
                 if (!discoveryTarget && data?.hosts[0]) {
-                  setDiscoveryTarget(`http://${data.hosts[0].host}`)
+                  setDiscoveryTarget(data.hosts[0].origin || `http://${data.hosts[0].host}`)
                 }
               }}
               className={`flex items-center gap-2 px-3 py-2 text-xs rounded-lg border transition-colors ${

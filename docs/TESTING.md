@@ -24,14 +24,15 @@
 
 `cd desktop && npm run e2e` is the real-shell functional suite: real Electron,
 real backend, real proxy and `desktop/demo/target_server.py`. The current suite
-has **26 checks** covering version/executor contracts, per-window token, signed
+has **28 checks** covering version/executor contracts, per-window token, signed
 RoE and scope fail-closed, all 41 sidebar routes, docked browser provenance,
 WebSocket capture and edit, Repeater, History→Verifier, active scanner, Crawler
-(7 URLs/3 forms), Intruder (45/45 requests), Recommendations prefill, Reporter,
-terminal hand-off, differential verifier, Auto Exploit (8 probes), A/B Test,
-OpenAPI import, Match & Replace, paused Interceptor, QUIC policy, an external
-testfire.net request and live RoE deactivation. Last run: **26 passed, 0
-skipped**. This proves feature wiring, not detection coverage.
+(7 URLs/3 forms), Site Map directory discovery (3 paths from 79 requests),
+Attack Path (100 nodes/142 edges), Intruder (45/45 requests), Recommendations
+prefill, Reporter, terminal hand-off, differential verifier, Auto Exploit
+(8 probes), A/B Test, OpenAPI import, Match & Replace, paused Interceptor, QUIC
+policy, an external testfire.net request and live RoE deactivation. Last run:
+**28 passed, 0 skipped**. This proves feature wiring, not detection coverage.
 
 `cd desktop && NYX_SOAK_MINUTES=2 npm run soak` is a diagnostic. It cycles the
 main routes, checks health/capture at every sample and records backend RSS/CPU
@@ -46,7 +47,7 @@ and the backend ~172 MiB even when idle.
 - Backend full suite: **1,582 passed, 1 skipped** (~173 s, run alone).
 - Frontend: **74 passed** across 17 files; `tsc --noEmit` and production build
   pass.
-- Desktop E2E: **26/26**; Node syntax checks pass.
+- Desktop E2E: **28/28**; Node syntax checks pass.
 - OWASP Benchmark: **89.54%** TPR, **0.00%** FPR on 2,740 cases (hybrid
   hash/crypto); lab: 10 TP / 0 FN / 0 FP / 3 TN over 13 cases. See
   [BENCHMARKS.md](BENCHMARKS.md) for the interpretation and limits.

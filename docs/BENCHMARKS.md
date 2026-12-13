@@ -14,7 +14,7 @@ methodology and per-category notes live in
 |---|---:|---:|---:|---:|---:|---:|---:|
 | OWASP Benchmark 1.2 | 2,740 | 1,267 | 148 | 0 | 1,325 | **89.54%** | **0.00%** |
 | Lab (DVWA, bWAPP, Juice Shop) | 13 | 10 | 0 | 0 | 3 | **100%** | **0.00%** |
-| Feature E2E (synthetic local target) | 26 checks | 26 pass | 0 | — | — | **100% pass** | — |
+| Feature E2E (synthetic local target) | 28 checks | 28 pass | 0 | — | — | **100% pass** | — |
 
 The OWASP number is the only statistical detection claim. The lab suite is a
 small real-target check, and the feature E2E is a functional regression suite:
@@ -85,7 +85,7 @@ real apps with real sessions and forms, not a detection percentage.
 ## 4. Feature E2E
 
 `cd desktop && npm run e2e` launches the real Electron shell, the real backend,
-the real proxy and a synthetic local target. Last run: **26 passed, 0 skipped,
+the real proxy and a synthetic local target. Last run: **28 passed, 0 skipped,
 0 failed**.
 
 | Area | What the run proved | Measured result |
@@ -98,6 +98,8 @@ the real proxy and a synthetic local target. Last run: **26 passed, 0 skipped,
 | Repeater / History | a real request is sent and the response rendered; History hands to Verifier | OK |
 | Active scanner | SQLi and reflected XSS confirmed by real probes | sqli=1, xss=1 |
 | Crawler | live links and forms discovered | **7 URLs, 3 forms** |
+| Site Map | captured tree plus a real `content_discovery.txt` run | **3 paths from 79 requests** |
+| Attack Path | stored findings rendered as a bounded graph | **100 nodes, 142 edges** |
 | Intruder | wordlist attack actually sent every payload | **45/45 requests** |
 | Recommendations | card explains itself and prefills the target tool | `generate_exploit` |
 | Reporter | JSON report generated from stored findings | **114 stored findings** |
@@ -113,6 +115,21 @@ the real proxy and a synthetic local target. Last run: **26 passed, 0 skipped,
 The **114 stored findings** are not 114 distinct vulnerabilities: the synthetic
 target intentionally returns many passive/active findings in one session. The
 number proves that the reporter reads the stored session, not a detection rate.
+
+### Visual check
+
+These are real screenshots from the run, not mockups. The local `127.0.0.1`
+target is the synthetic fixture.
+
+![Site Map with directory discovery](screenshots/site-map-discovery.png)
+
+![Attack Path graph](screenshots/attack-path.png)
+
+The Site Map discovery run found `login`, `.env` and `robots.txt`. The Attack
+Path screen reports 115 stored findings and 185 connections; the visible slice
+is capped to the 100 highest-severity nodes. An edge is a correlation from
+stored evidence, not proof that the chain was exploited. See
+[`screenshots/README.md`](screenshots/README.md) for the exact provenance.
 
 ## 5. Resource footprint
 

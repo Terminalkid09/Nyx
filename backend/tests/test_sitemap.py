@@ -48,7 +48,22 @@ async def test_sitemap_groups_hosts_and_paths():
     assert by_host["a.test"]["paths"][0]["hits"] == 3
     assert by_host["a.test"]["paths"][0]["methods"] == ["GET", "POST"]
     assert by_host["a.test"]["paths"][0]["statuses"] == [200, 201]
+    assert by_host["a.test"]["origin"] == "http://a.test"
     assert by_host["b.test"]["paths"][0]["statuses"] == [404]
+
+
+@pytest.mark.asyncio
+async def test_sitemap_origin_keeps_the_port_for_directory_discovery():
+    session_id = uuid.uuid4()
+    await _seed(session_id, [
+        {"method": "GET", "url": "http://127.0.0.1:8099/search?q=x",
+         "host": "127.0.0.1", "path": "/search", "response_status": 200},
+    ])
+
+    async with AsyncSessionLocal() as db:
+        result = await get_sitemap(session_id=session_id, limit=100, db=db)
+
+    assert result["hosts"][0]["origin"] == "http://127.0.0.1:8099"
 
 
 @pytest.mark.asyncio

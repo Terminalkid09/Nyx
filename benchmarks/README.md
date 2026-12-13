@@ -151,13 +151,14 @@ run is not one atomic process.
 ## Functional E2E and resource baseline (13 December 2026)
 
 `cd desktop && npm run e2e` runs the real Electron shell, backend and proxy
-against `desktop/demo/target_server.py`. The last run passed **26/26 checks, 0
+against `desktop/demo/target_server.py`. The last run passed **28/28 checks, 0
 skipped**: Repeater, Interceptor, WebSocket pause/edit/forward, active scanner,
-Crawler (**7 URLs, 3 forms**), Intruder (**45/45 payload requests**),
-Recommendations, Reporter (**114 stored findings**), terminal hand-off,
-differential verifier, Auto Exploit (**8 probes**), A/B Test, OpenAPI import,
-Match & Replace, QUIC policy, external testfire.net and live RoE deactivation.
-These are functional results, not a detection rate.
+Crawler (**7 URLs, 3 forms**), Site Map directory discovery (**3 paths from 79
+requests**), Attack Path (**100 nodes, 142 edges**), Intruder (**45/45 payload
+requests**), Recommendations, Reporter (**114 stored findings**), terminal
+hand-off, differential verifier, Auto Exploit (**8 probes**), A/B Test, OpenAPI
+import, Match & Replace, QUIC policy, external testfire.net and live RoE
+deactivation. These are functional results, not a detection rate.
 
 `cd desktop && NYX_SOAK_MINUTES=2 npm run soak` passed four samples with no
 failures. Windows 11, source Electron + source backend: Electron **498–528
