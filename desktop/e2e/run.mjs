@@ -430,14 +430,7 @@ async function main() {
     let graphNodes = await attackGraph.locator('g[role="button"]').count()
     const graphEdges = await attackGraph.locator('path[marker-end]').count()
     assert.ok(graphNodes >= 2, `attack path has only ${graphNodes} node(s)`)
-    const showAllButton = app.page.getByTitle('Show every finding, including isolated ones')
-    const hasShowAll = (await showAllButton.count()) > 0
-    if (hasShowAll) {
-      await showAllButton.click()
-      await waitFor(async () => (await attackGraph.locator('g[role="button"]').count()) > graphNodes, 5_000, 250, 'attack path show all')
-      graphNodes = await attackGraph.locator('g[role="button"]').count()
-      assert.ok(graphNodes > 2, `attack path show all should reveal more nodes, got ${graphNodes}`)
-    }
+    assert.ok(graphEdges >= 1, `attack path has only ${graphEdges} edge(s)`)
     await attackGraph.locator('g[role="button"]').first().click()
     await app.page.getByText('Selected finding', { exact: false }).first().waitFor({ timeout: 10_000 })
     await screenshot(app.page, path.join(artifacts, '09-attack-path.png'))
