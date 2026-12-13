@@ -17,10 +17,11 @@ All notable, user-visible changes to Nyx. Format follows
   GraphQL/XML edge cases.
 - **Disposable Docker format lab.** `benchmarks/lab/` is an intentionally
   vulnerable stdlib target bound to `127.0.0.1:18099` on the private
-  `nyx-format-lab` network. The 49-test matrix covers 27 family×location
+  `nyx-format-lab` network. The 58-test matrix covers 27 family×location
   combinations, 18 specialized checks, signed CMDi/SQLi PoCs and a signed
-  interactive terminal hand-off executed only inside the runner. The **Format
-  lab (Docker)** CI job runs it on Ubuntu; the app is not shipped.
+  interactive terminal hand-offs executed only inside the runner, including
+  `cd` persistence and one raw-payload console for every terminal mode. The
+  **Format lab (Docker)** CI job runs it on Ubuntu; the app is not shipped.
 - **Version-aware passive fingerprint.** The technology check now keeps
   `<meta name="generator">` values and WordPress plugin slugs, so an operator
   can map an exposed CMS/plugin to a concrete CVE range instead of only seeing
@@ -32,13 +33,20 @@ All notable, user-visible changes to Nyx. Format follows
   Linux emulator) on it; it never builds a terminal inside Nyx and never sends
   a target command automatically. CMDi gets a command prompt; SQLi, path
   traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL get a raw-payload
-  prompt, so the operator can keep enumerating after the first confirmation.
-  The Auto Exploit screen exposes **Open terminal** before a PoC is generated
-  or executed; the curl/Python/JavaScript/HTML choices remain output formats
-  for code generation, not console modes. The script is HMAC-signed with a
-  per-boot secret shared only by the backend
-  and the Electron main process, and the CWE is sanitized, so a compromised
-  renderer cannot use the bridge to run its own script.
+    prompt, so the operator can keep enumerating after the first confirmation.
+  The command console keeps a `cd` chain and prepends it to every stateless
+  request, so `cd files` followed by `ls` stays in that directory. The Auto
+  Exploit screen exposes **Open terminal** before a PoC is generated or
+  executed; the curl/Python/JavaScript/HTML choices remain output formats for
+  code generation, not console modes. The script is HMAC-signed with a per-boot
+  secret shared only by the backend and the Electron main process, and the CWE
+  is sanitized, so a compromised renderer cannot use the bridge to run its own
+  script.
+- **Explicit accept-any-target RoE profile.** The Rules of Engagement form has
+  an **Accept any target (*)** checkbox that signs a profile with the wildcard
+  target. Exclusions, the time window and rate limit still apply, so a lab or
+  an authorized broad engagement can open a hand-off without editing raw
+  patterns, while the signature and the audit trail remain intact.
 - **Recommendations explain themselves.** Cards now carry `why`, confidence and
   known limits; clicking prefills URL, parameter, finding and request id in
   AutoExploit, Intruder, Crawler and Content Discovery instead of making the

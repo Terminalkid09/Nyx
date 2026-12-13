@@ -127,7 +127,9 @@ request, not once per job.
 RoE profiles are signed with HMAC-SHA256 over the signed fields (name, targets,
 exclusions, window, max RPS). Editing those fields outside the API invalidates
 the signature, and an invalid profile is ignored rather than silently widening
-the engagement.
+the engagement. The form exposes an explicit **Accept any target (*)** option
+that signs a wildcard target for a disposable lab or a broad authorized
+engagement; exclusions, the time window and the rate limit still apply.
 
 ---
 
@@ -311,7 +313,7 @@ opt-in. These are the tools and the question each answers:
 | Tool | Question it answers | Status |
 |---|---|---|
 | **Comparer** | "What changed between these two responses?" | Shipped |
-| **Auto Exploit** | "Given this CWE/finding, what is a runnable PoC?" | Shipped. Generates PoCs for 22 CWE families (curl/Python/JS/HTML), can execute the probe, and can generate an **interactive system-terminal hand-off**. The script opens PowerShell, macOS Terminal or a Linux emulator, configures the target/parameter/injection and gives CMDi a command prompt and SQLi, path traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL a raw-payload prompt. It never auto-sends a target command; the operator types each line. It is HMAC-signed by the backend and verified by the Electron main process before it is written, so the renderer cannot inject its own script. **Open terminal** is available before generating or executing a PoC; curl/Python/JavaScript/HTML remain output formats for code generation, not console modes. CSRF and missing-auth are PoC-only because a 200 response is not proof. |
+| **Auto Exploit** | "Given this CWE/finding, what is a runnable PoC?" | Shipped. Generates PoCs for 22 CWE families (curl/Python/JS/HTML), can execute the probe, and can generate an **interactive system-terminal hand-off**. The script opens PowerShell, macOS Terminal or a Linux emulator, configures the target/parameter/injection and gives CMDi a command prompt and SQLi, path traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL a raw-payload prompt. It never auto-sends a target command; the operator types each line. It is HMAC-signed by the backend and verified by the Electron main process before it is written, so the renderer cannot inject its own script. **Open terminal** is available before generating or executing a PoC; curl/Python/JavaScript/HTML remain output formats for code generation, not console modes. The command console keeps `cd` across stateless requests. CSRF and missing-auth are PoC-only because a 200 response is not proof. |
 | **Exploit Verifier** | "Is the injected response materially different from the baseline?" | Shipped. Sends baseline + injected, classifies status/body/time delta as confirmed/probable/unverified. It is evidence, not proof. |
 | **A/B Test** | "Does user B see user A's data, or does anonymous see it?" | Shipped. This is an access-control/IDOR differential, not UI experimentation: two identities plus an optional anonymous leg, same request, diffed response. It is useful precisely when a single-identity scanner cannot tell authorization from a shared public page. |
 | **Import API** | "I already have an OpenAPI document or a Burp export; can Nyx start from it?" | Shipped. Parses OpenAPI 2.0/3.x and Burp XML locally into an endpoint inventory with contract warnings; applying declared servers to the session scope is a separate opt-in. It sends no traffic. |

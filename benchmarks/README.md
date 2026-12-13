@@ -68,15 +68,16 @@ NYX_DOCKER_LAB=http://127.0.0.1:18099 PYTHONPATH=backend \
 docker compose -f benchmarks/lab/docker-compose.yml down -v
 ```
 
-Last local run: **49 passed in 12.77 s**. The matrix covers CMDi, SQLi and path
+Last local run: **58 passed in 25.86 s**. The matrix covers CMDi, SQLi and path
 traversal across query, form, JSON, XML, multipart, GraphQL variables, cookie,
 header and path locations (27 family×location combinations), 18 specialized
-checks, signed CMDi/SQLi PoCs and a signed interactive terminal hand-off. The
-hand-off test types `id`, `pwd`, `recon` and `exit` into the REPL; it runs only
-inside the disposable runner, never on the host. The same generator opens a
-command prompt for CMDi and a raw-payload prompt for SQLi, file, SSRF, template,
-XML, LDAP, XPath and NoSQL findings in the operating system's terminal. CI runs
-the same suite in the **Format lab (Docker)** job. This is plumbing/exploit
+checks, signed CMDi/SQLi PoCs and signed interactive terminal hand-offs. The
+hand-off tests type `id`, `pwd`, `recon`, `cd files`/`ls` and a raw payload for
+every terminal mode; they run only inside the disposable runner, never on the
+host. The command console keeps a `cd` chain across stateless requests. The same
+generator opens a command prompt for CMDi and a raw-payload prompt for SQLi,
+file, SSRF, template, XML, LDAP, XPath and NoSQL findings in the operating
+system's terminal. CI runs the same suite in the **Format lab (Docker)** job. This is plumbing/exploit
 verification, not a detection percentage.
 
 ## Passive scan of an authorized real site
