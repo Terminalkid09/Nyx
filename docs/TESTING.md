@@ -20,6 +20,37 @@
 - **Not used as evidence**: OWASP Testfire/Altoro (historical manual run, not repeated on this tree), PortSwigger Academy (per-lesson temporary instances behind an account, not one reproducible target), and any target not listed above. Do not quote a target as tested unless its report is in `benchmarks/results/`.
 - **MITM simulation**: see `docs/TESTING_MITM.md`.
 
+## Desktop functional E2E and soak
+
+`cd desktop && npm run e2e` is the real-shell functional suite: real Electron,
+real backend, real proxy and `desktop/demo/target_server.py`. The current suite
+has **26 checks** covering version/executor contracts, per-window token, signed
+RoE and scope fail-closed, all 41 sidebar routes, docked browser provenance,
+WebSocket capture and edit, Repeater, History→Verifier, active scanner, Crawler
+(7 URLs/3 forms), Intruder (45/45 requests), Recommendations prefill, Reporter,
+terminal hand-off, differential verifier, Auto Exploit (8 probes), A/B Test,
+OpenAPI import, Match & Replace, paused Interceptor, QUIC policy, an external
+testfire.net request and live RoE deactivation. Last run: **26 passed, 0
+skipped**. This proves feature wiring, not detection coverage.
+
+`cd desktop && NYX_SOAK_MINUTES=2 npm run soak` is a diagnostic. It cycles the
+main routes, checks health/capture at every sample and records backend RSS/CPU
+plus the Electron working set/CPU. A two-minute run passes and is useful for a
+memory floor, but the release gate is **6 hours** (`NYX_SOAK_MINUTES=360`). The
+last six-hour attempt was partial and must not be quoted as a pass. A short run
+also shows why the 350 MB total target is a stack limit: Electron is ~500 MiB
+and the backend ~172 MiB even when idle.
+
+## Measured baseline (13 December 2026)
+
+- Backend full suite: **1,582 passed, 1 skipped** (~173 s, run alone).
+- Frontend: **74 passed** across 17 files; `tsc --noEmit` and production build
+  pass.
+- Desktop E2E: **26/26**; Node syntax checks pass.
+- OWASP Benchmark: **89.54%** TPR, **0.00%** FPR on 2,740 cases (hybrid
+  hash/crypto); lab: 10 TP / 0 FN / 0 FP / 3 TN over 13 cases. See
+  [BENCHMARKS.md](BENCHMARKS.md) for the interpretation and limits.
+
 ## Commands
 
 ```bash
@@ -28,6 +59,10 @@ cd backend && python -m pytest -q
 python -m compileall backend/ -q
 cd frontend && npm ci && npx tsc --noEmit && npx eslint src --ext .ts,.tsx --max-warnings 10000 && npm test && npm run build
 cd desktop && npm ci && node --check main.js && node --check preload.js && node --check browser-preload.js && node --check browser-renderer.js
+
+# Functional E2E and short resource smoke
+cd desktop && npm run e2e
+cd desktop && NYX_SOAK_MINUTES=2 npm run soak
 
 # Track 2
 python .live_test/target.py

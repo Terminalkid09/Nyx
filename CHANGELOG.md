@@ -8,6 +8,32 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- **Terminal hand-off for Auto Exploit.** `POST /api/auto-exploit/handoff`
+  validates the finding URL/parameter and returns a PowerShell, bash or zsh
+  script with the target, injection and `nyx-inject`/`nyx-cmd` helpers. The
+  desktop shell can open it in the operator's terminal; it never executes the
+  target command automatically. The script is HMAC-signed with a per-boot
+  secret shared only by the backend and the Electron main process, and the CWE
+  is sanitized, so a compromised renderer cannot use the bridge to run its own
+  script.
+- **Recommendations explain themselves.** Cards now carry `why`, confidence and
+  known limits; clicking prefills URL, parameter, finding and request id in
+  AutoExploit, Intruder, Crawler and Content Discovery instead of making the
+  operator retype context.
+- **Embedded OAST collaborator.** DNS/HTTP listeners run as asyncio servers in
+  the backend process (`backend/modules/collaborator/embedded.py`), started and
+  stopped by the backend lifespan. The desktop shell no longer spawns, tracks
+  or kills a `nyx-collaborator` process. The Go server remains a reference
+  standalone deployment.
+- **Site Map directory discovery.** The Site Map page now exposes a wordlist,
+  extensions, start/stop controls and a live results table backed by
+  `/api/content-discovery`, in addition to the crawl inventory.
+- **Shared empty state** for list screens (WebSocket messages/viewer, passive
+  findings, Auto Exploit, Recommendations, crawler/Site Map lists, Intruder
+  results, Attack Path) with a clear next action.
+- **Desktop functional E2E** expanded to 26 checks: Crawler, Intruder,
+  Recommendations, Reporter, terminal hand-off, A/B, OpenAPI, WebSocket,
+  Interceptor, Repeater, scanner and verifier.
 - Active scanner coverage for the four OWASP Benchmark categories that were
   previously unsupported: weak hash, weak cryptography, weak randomness and
   trust boundary. Hash/crypto are source-assisted because the benchmark writes
@@ -23,6 +49,23 @@ All notable, user-visible changes to Nyx. Format follows
 - Checks can declare `supported_locations`; the scanner now passes a selected
   cookie/header/form/JSON/XML/multipart input to checks that support it instead
   of running them with an empty query list.
+
+### Changed
+
+- Polling is slower and pauses while the window is hidden (Dashboard, sidebar
+  badges, findings, metrics, OAST, MITM, Interceptor, target packets, Network,
+  AutoScan). The idle CPU target is met in the short sample; polling no longer
+  runs at full speed behind a background window.
+- Electron runs with hardware acceleration disabled. Tables, forms and charts
+  do not need GPU compositing; this removes the GPU process from the idle
+  footprint (about 25–60 MiB) and a common crash source on VMs/remote sessions.
+- Installers no longer ship the unused `nyx-collaborator` binary; the backend
+  is the only packaged executable.
+- `/health` reports `pid` and a non-blocking `cpu_percent`; the soak report now
+  records backend and Electron CPU alongside RSS and working set.
+- Documented the real resource floor in [docs/BENCHMARKS.md](docs/BENCHMARKS.md):
+  two processes, ≈670–702 MiB idle total, <0.2% idle CPU in a two-minute
+  sample. The 350 MB total target is explicitly **not met**.
 
 ### Fixed
 

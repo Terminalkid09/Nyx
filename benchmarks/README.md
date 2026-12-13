@@ -2,6 +2,8 @@
 
 These are reproducible checks, not marketing numbers. Every result names the
 target, the exact requests, the Nyx version and the limits of the comparison.
+The short interpretation for readers who do not need the raw method is in
+[`../docs/BENCHMARKS.md`](../docs/BENCHMARKS.md).
 
 ## Juice Shop
 
@@ -145,6 +147,26 @@ category-group process lifetime is separate from the detection score and the
 72-hour soak remains a release gate. The command-injection chunk was run before
 the final SQLi false-positive fix; CMDi does not share that code path, but the
 run is not one atomic process.
+
+## Functional E2E and resource baseline (13 December 2026)
+
+`cd desktop && npm run e2e` runs the real Electron shell, backend and proxy
+against `desktop/demo/target_server.py`. The last run passed **26/26 checks, 0
+skipped**: Repeater, Interceptor, WebSocket pause/edit/forward, active scanner,
+Crawler (**7 URLs, 3 forms**), Intruder (**45/45 payload requests**),
+Recommendations, Reporter (**114 stored findings**), terminal hand-off,
+differential verifier, Auto Exploit (**8 probes**), A/B Test, OpenAPI import,
+Match & Replace, QUIC policy, external testfire.net and live RoE deactivation.
+These are functional results, not a detection rate.
+
+`cd desktop && NYX_SOAK_MINUTES=2 npm run soak` passed four samples with no
+failures. Windows 11, source Electron + source backend: Electron **498–528
+MiB** working set (hardware acceleration disabled; 550–588 MiB before) and
+Python backend **172–174 MiB** RSS, i.e. **≈670–702 MiB total** and <0.2% idle
+CPU in the short window. The **≤350 MB total target is not met**: Chromium alone
+is about 500 MiB and the backend about 172 MiB. This is a documented stack
+limit, not a passing gate. The six-hour soak is a separate release gate and was
+not completed on this tree.
 
 ## Reporting rules
 

@@ -120,8 +120,11 @@ try {
       const metrics = await withTimeout(
         app.app.evaluate(({ app: electronApp }) =>
           electronApp.getAppMetrics().reduce(
-            (total, metric) => total + (metric.memory?.workingSetSize || 0),
-            0,
+            (total, metric) => ({
+              workingSet: total.workingSet + (metric.memory?.workingSetSize || 0),
+              cpu: total.cpu + (metric.cpu?.percentCPUUsage || 0),
+            }),
+            { workingSet: 0, cpu: 0 },
           ),
         ),
         15_000,
@@ -134,12 +137,18 @@ try {
         status: health.status,
         uptime_s: health.uptime_sec,
         memory: health.memory,
-        electron_working_set_kb: metrics,
+        cpu_percent: health.cpu_percent ?? null,
+        electron_working_set_kb: metrics.workingSet,
+        electron_cpu_percent: Math.round(metrics.cpu * 10) / 10,
         capture_active: proxy.capture_active ?? null,
       }
       samples.push(sample)
       consecutiveFailures = 0
-      console.log(`[soak] ${sample.elapsed_s}s ${route} status=${sample.status} mem=${JSON.stringify(sample.memory)}`)
+      console.log(
+        `[soak] ${sample.elapsed_s}s ${route} status=${sample.status} ` +
+        `mem=${JSON.stringify(sample.memory)} cpu=${sample.cpu_percent}% ` +
+        `electron=${sample.electron_working_set_kb}KB/${sample.electron_cpu_percent}%`,
+      )
       if (health.status !== 'ok') failures.push(`${route}: health ${health.status}`)
     } catch (error) {
       failures.push(`${route}: ${error.message}`)
