@@ -11,15 +11,13 @@
 - `docs/MODULES.md` lists every shipped module/check.
 - `python .live_test/build_matrix.py` regenerates `docs/NYX_TEST_MATRIX.md` API coverage.
 - Backend full suite covers modules; live tests cover real end-to-end; not every module has a distinct live action. **Do not claim every module was exercised live unless a live matrix says so.**
+- The detection benchmark measures the eleven OWASP Benchmark categories; the lab suite measures four third-party targets and their CWE families. A check outside those families is covered by the registry/index and unit tests, not by a fabricated percentage. [MODULE_READINESS.md](MODULE_READINESS.md) records which families clear 85% and which are documented black-box limits.
 
 ## Dedicated real test targets
 
 - **Local deliberately vulnerable app**: `python .live_test/target.py` on `0.0.0.0:8099` (Flask; SQLi, XSS, `.env`, Flask debug, etc.). Not a mock.
-- **External test sites**: use only sites meant for testing, e.g. **OWASP Testfire / Altoro Mutual** (`http://testfire.net`), **OWASP Juice Shop**, **DVWA**, **WebGoat**, **PortSwigger Academy** labs. Not a full live matrix.
-  - Verified reachable `http://testfire.net` → 200.
-  - `nyx scan --url http://testfire.net --params q,uid,username,password --checks sqli,xss,fuzz --depth fast` → 0 findings on homepage.
-  - `nyx scan --url 'http://testfire.net/search.jsp?query=test' --params query --checks sqli,xss --depth balanced` → **1 high `active_xss_context` reflected XSS**.
-  - `nyx scan --url 'http://testfire.net/search.jsp?query=test' --params query --depth fast` (all active checks, `fail-on critical`) → **25 findings**: 5 critical, 10 high, 9 medium, 1 low; exit 1 on critical.
+- **Lab targets actually exercised (12 Dec 2026)**: local DVWA 1.10 on `:4280`, bWAPP 2.2 on `:4281`, OWASP Juice Shop on `:3000`, and WebGoat on `:4282` as an authenticated smoke. `benchmarks/run-lab.mjs` logs in, parses the live forms/query string, and scans every discovered input with a fixed web-injection profile; it does **not** read target source. Results and limitations are in [MODULE_READINESS.md](MODULE_READINESS.md).
+- **Not used as evidence**: OWASP Testfire/Altoro (historical manual run, not repeated on this tree), PortSwigger Academy (per-lesson temporary instances behind an account, not one reproducible target), and any target not listed above. Do not quote a target as tested unless its report is in `benchmarks/results/`.
 - **MITM simulation**: see `docs/TESTING_MITM.md`.
 
 ## Commands

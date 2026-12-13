@@ -51,6 +51,14 @@ NYX_SOAK_MINUTES=4320 npm run soak
 - [ ] No unbounded database growth; retention and WAL size recorded.
 - [ ] A second 72-hour run on Ubuntu after the clean install.
 
+Current state (12 Dec 2026): the first 6h diagnostic run stopped after 42 min
+with a `/reporter` navigation timeout followed by `Target page, context or
+browser has been closed`, while three other Electron/benchmark workloads were
+running. The backend log up to the stop was healthy and the report was written;
+the failure is in the Electron shell under concurrent load, not a backend
+traceback. A clean 6h run is restarted with no concurrent Electron workload; the
+72h run starts only if it passes. Do not mark this gate green from a short run.
+
 A 15-minute hosted soak is only a smoke test; it is not this gate.
 
 ## 4. UX
@@ -87,14 +95,19 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 - [x] OWASP Benchmark has a case-to-request adapter and a scorer. Unsupported
       categories are counted as false negatives; the report is not a generic
       crawl.
-- [x] The 12 Dec 2026 full run records commit `b9f4922`, target, command,
-      confusion matrix and false-positive definition: score 85.65%, TP 1,212,
-      FN 203, FP 0, TN 1,325, all 2,740 cases. It is a chunked run (fresh
-      process per category group) because one Electron process stopped after
-      1,289 cases; no transport-error case is scored.
+- [x] The 12 Dec 2026 full run on the PR #14 tree records target, command,
+      confusion matrix and false-positive definition: score 89.54%, TP 1,267,
+      FN 148, FP 0, TN 1,325, all 2,740 cases. It is a chunked run (fresh
+      process per category group); no transport-error case is scored.
 - [x] Hash, crypto, weak randomness and trust boundary are covered as planned
       in [NEXT_PHASES.md §13](NEXT_PHASES.md#13-coverage-and-maturity-plan-2026-12-11);
-      hash/crypto are explicitly labelled `hybrid-source`, not DAST.
+      hash/crypto are explicitly labelled `hybrid-source`, not DAST. SQLi
+      (77.94%) and CMDi (50.79%) remain below 85% only on write-only,
+      stored-procedure/enumeration and environment-array cases; the limit is
+      documented, not hidden.
+- [x] Lab suite on DVWA, bWAPP and Juice Shop is recorded in
+      [MODULE_READINESS.md](MODULE_READINESS.md); WebGoat is an authenticated
+      smoke, not a scored detection case.
 
 ## 7. Documentation and rollback
 
@@ -115,7 +128,7 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 | 72h soak | **Not met.** The run started 11 Dec 2026 sampled healthy for ~2 h, then the Electron target closed (`page.evaluate: Target page, context or browser has been closed`); later samples fail and no report was written. A Windows crash dump from the benchmark backend at 19:34 on 11 Dec shows the same process-death class. Diagnostic run needed | 72h report |
 | UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
 | Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
-| OWASP Benchmark | Chunked full run on b9f4922: 85.65%, FP 0, 1,212 TP, 203 FN; hybrid hash/crypto and process-lifetime limit documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |
+| OWASP Benchmark | Chunked full run on the PR #14 tree: 89.54%, FP 0, 1,267 TP, 148 FN; hybrid hash/crypto and unobservable SQLi/CMDi limits documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |
 | Signing | Unsigned by decision | Documented warning |
 
 ## What not to claim

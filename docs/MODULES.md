@@ -188,7 +188,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/xml_external_entity.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xpath_injection_active.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xslt_injection.py` | no module docstring; see source |
-| `backend/modules/scanner/active/checks/xss.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/xss.py` | Reflected XSS detection across query, form, cookie, header and JSON inputs. |
 | `backend/modules/scanner/active/checks/xss_variants.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xst.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/xxe.py` | no module docstring; see source |

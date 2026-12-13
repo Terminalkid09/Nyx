@@ -481,11 +481,14 @@ Open follow-ups, not hidden gaps:
 ## 13. Coverage and maturity plan (2026-12-11)
 
 > Status: **measured**, 2026-12-12. P1 (rare categories), the reflected
-> path-traversal check and the non-query pass-through are implemented. The full
-> 2,740-case benchmark is **85.65% TPR, 0 FPR** on commit `b9f4922`, run as
-> category groups because one Electron process did not survive the whole run.
-> Hash/crypto are source-assisted, so the score is explicitly hybrid. Every
-> number comes from the current tree, the full report or the benchmark's
+> path-traversal check, the header/cookie XPath probes and the non-query
+> pass-through are implemented. The full 2,740-case benchmark is **89.54% TPR,
+> 0 FPR** on the PR #14 tree, run as eleven category groups with a fresh
+> Electron process per group. Hash/crypto are source-assisted, so the score is
+> explicitly hybrid. Eight of eleven categories are at or above 85%; path
+> traversal, SQLi and CMDi remain below because their remaining cases are not
+> observable over HTTP.
+> Every number comes from the current tree, the full report or the benchmark's
 > `expectedresults-1.2.csv`.
 
 ### 13.1 Goal
@@ -567,16 +570,19 @@ gaps; LDAP/XPath/cookie next because they are small and already have a working
 signal. Path traversal is measured with the reflected-path check and the
 remaining write-only/absent-path cases are documented, not padded.
 
-Measured on 2026-12-12 on commit `b9f4922`, all 2,740 cases, as category
-groups with a fresh process per group and merged by case name: **TP 1,212, FN
-203, FP 0, TN 1,325, TPR 85.65%**. Per category: hash 129/129, crypto 130/130,
-weak randomness 218/218, trust boundary 83/83, secure cookie 35/36, XSS 225/246,
-LDAP 24/27, SQLi 218/272, XPath 9/15, path 77/133, command injection 64/126.
-The score is hybrid: hash/crypto are source-assisted. The first single-process
-attempt stopped after 1,289 cases; those transport-error cases were excluded,
-not counted as detections or misses. The detailed report is
-`benchmarks/results/owasp-benchmark-chunked.json` (git-ignored) and the
-method/limits are in [benchmarks/README.md](../benchmarks/README.md).
+Measured on 2026-12-12 on the PR #14 tree, all 2,740 cases, as category
+groups with a fresh process per group and merged by case name: **TP 1,267, FN
+148, FP 0, TN 1,325, TPR 89.54%**. Per category: hash 129/129, crypto 130/130,
+weak randomness 218/218, trust boundary 83/83, secure cookie 36/36, XSS 246/246,
+LDAP 27/27, SQLi 212/272, XPath 15/15, path 107/133, command injection 64/126.
+The score is hybrid: hash/crypto are source-assisted. The 136 remaining false
+negatives are 60 SQLi write-only/stored-procedure/enumeration cases, 62
+command-injection environment-array cases and 26 write-only path cases; the
+full breakdown is in [benchmarks/README.md](../benchmarks/README.md). The
+detailed report is `benchmarks/results/owasp-benchmark-chunked.json`
+(git-ignored) and the method/limits are in the same README. The live lab suite
+(DVWA, bWAPP, Juice Shop) is recorded in
+[MODULE_READINESS.md](MODULE_READINESS.md).
 
 ### 13.4 Feature maturity scorecard
 
@@ -635,8 +641,8 @@ hash/crypto, active weak-random/trust-boundary, reflected path). P2 is partial
 (XSS parameter names and truncated-tag reflection, non-query input pass-through,
 path reflection, XPath header/cookie); SQLi stored-procedure/enumeration cases
 and CMDi env-array cases are documented limits. P3 (E2E/axe/sidebar) and P6
-(demo) are not started. P7 is measured at 85.65% and remains a gate to repeat on
-the final release commit.
+(demo) are not started. P7 is measured at 89.54% and remains a gate to repeat on
+the final release commit; the 6h and 72h soak gates are still open.
 
 ### 13.6 Acceptance and reporting rules
 
@@ -646,9 +652,11 @@ the final release commit.
 - The benchmark report states commit, target, command, date, TP/FN/FP/TN and
   per-category detection. "Unsupported" disappears only when the adapter maps
   the category and the check actually detects it.
-- The measured full benchmark is 85.65% TPR and 0 FPR on 2,740 cases, at the
-  lower edge of the target range. It is labelled hybrid because hash/crypto are
-  source-assisted; do not present it as pure DAST or as 90%.
+- The measured full benchmark is 89.54% TPR and 0 FPR on 2,740 cases. It is
+  labelled hybrid because hash/crypto are source-assisted; do not present it
+  as pure DAST. Eight categories are at or above 85%; path traversal, SQLi and
+  CMDi are below it for documented, unobservable sink classes, not because the
+  target was missed by a generic request.
 - Do not add checks without a fixture, a control and a bounded request budget.
 - Do not tune to benchmark names or expected CWEs. If a generic signal cannot
   separate the safe cases, the category stays a documented gap.

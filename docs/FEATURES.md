@@ -422,13 +422,19 @@ without bound, not because SQLite cannot handle 1000 rows.
   supplied by the caller because their digest/ciphertext is not returned over
   HTTP. The benchmark report labels those modes explicitly and keeps FPR at 0.
 - On the 12 Dec 2026 full OWASP Benchmark run (2,740 cases, chunked by category
-  group on `b9f4922`), the scanner scored **85.65% TPR and 0 FPR**: TP 1,212,
-  FN 203, TN 1,325. The report is hybrid, not pure DAST.
+  group on the current PR #14 tree), the scanner scored **89.54% TPR and 0
+  FPR**: TP 1,267, FN 148, TN 1,325. The report is hybrid, not pure DAST
+  (hash/crypto are source-assisted). Eight of eleven categories are at or above
+  85%; path traversal (80.45%), SQLi (77.94%) and CMDi (50.79%) are below
+  because their remaining ground truth is write-only, stored-procedure/
+  enumeration, or environment-array only.
+  These are documented black-box limits, not benchmark-tuned detections.
 - Path-traversal detection confirms a reflected traversal in a file-operation
-  response; write-only sinks that return no path and paths that do not resolve
-  on the host remain documented false negatives. Stored-procedure SQLi and
-  command injection that only reaches an environment array are not observable
-  black-box and are not claimed as DAST detections.
+  response; the 26 remaining write-only or non-resolving cases are documented
+  false negatives. The 60 SQLi and 62 command-injection cases are not
+  observable over HTTP and are not claimed as DAST detections. The live lab
+  suite (DVWA, bWAPP, Juice Shop) is the non-source-shaped end-to-end check;
+  see [MODULE_READINESS.md](MODULE_READINESS.md).
 
 ---
 

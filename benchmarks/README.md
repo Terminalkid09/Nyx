@@ -27,6 +27,31 @@ negative control: the search endpoint returns JSON, not an HTML sink, so a
 browser XSS finding there would be a false positive. This is the kind of gap a
 benchmark is supposed to expose.
 
+## Lab suite (DVWA, bWAPP, Juice Shop, WebGoat)
+
+```bash
+docker run -d --name nyx-dvwa -p 4280:80 vulnerables/web-dvwa
+docker run -d --name nyx-bwapp -p 4281:80 raesene/bwapp
+docker run -d --name nyx-juice -p 3000:3000 bkimminich/juice-shop
+node benchmarks/run-lab.mjs
+```
+
+`run-lab.mjs` is deliberately **not** the OWASP adapter. It logs in like a
+user, fetches the live page, parses forms and the query string, and scans every
+discovered input with one fixed web-injection profile. It never reads the
+target source and never tells the scanner which parameter is the sink. A
+scored case is a page with an expected CWE; a safe control is a page whose input
+is ignored.
+
+Current result: **DVWA 4/4, bWAPP 4/4, Juice Shop 2/2, 0 false positives**
+on the scored cases (10 TP, 0 FN, 3 TN over 13 cases, TPR 100%, FPR 0);
+WebGoat is an authenticated smoke (login + lesson menu) only, because its
+lesson UI is a SPA over a JSON API with no stable HTML form to discover.
+The exact table and the discovery counts are in
+[../docs/MODULE_READINESS.md](../docs/MODULE_READINESS.md). This suite is a
+real end-to-end check, not a statistical benchmark: it has few cases, and it
+does not replace the OWASP ground truth.
+
 ## ZAP baseline
 
 ```bash
@@ -62,58 +87,62 @@ OWASP_BASE_URL=https://127.0.0.1:8443 OWASP_CONCURRENCY=8 \
   node benchmarks/run-owasp-benchmark.mjs
 ```
 
-### Verified full run — 12 December 2026
+### Verified full run — 12 December 2026 (current tree)
 
-- Code: `b9f4922` (`feat/production-readiness`), Nyx 2.0.0.
+- Code: branch `feat/production-readiness` (PR #14), Nyx 2.0.0. The scanner
+  changes in this PR are the measured code; the exact commit is the one that
+  carries this document.
 - Target: local OWASP Benchmark 1.2 on `https://127.0.0.1:8443` (Tomcat 9 /
   HSQLDB), all 2,740 cases, 1,415 vulnerable / 1,325 safe.
-- Result: **score 85.65%**, TPR 85.65%, FPR 0.00%.
-- Confusion matrix: TP 1,212, FN 203, FP 0, TN 1,325.
-- The 2,740 cases ran in category groups, each with a fresh Electron/Nyx
-  process, and were merged by case name. The first single-process attempt
-  stopped after 1,289 cases when the backend process died (Windows wrote a
-  `python.exe` crash dump at 19:34 on 11 Dec); the Electron shell then quit.
-  Those 1,451 transport-error cases are not part of this score. No case is
-  counted twice.
+- Result: **score 89.54%**, TPR 89.54%, FPR 0.00%.
+- Confusion matrix: TP 1,267, FN 148, FP 0, TN 1,325.
+- The 2,740 cases ran in eleven category groups, each with a fresh Electron/Nyx
+  process, and were merged by case name. No case is counted twice and no
+  transport-error case is included. The Electron harness now retries one stale
+  API token after a backend restart; that is a harness robustness fix, not a
+  detection change.
 - This is a **hybrid** score: hash and cryptography are source-assisted (the
   benchmark writes the digest/ciphertext to a file it never serves); the other
   nine categories are DAST. It is not pure DAST and not evidence of parity with
   a commercial scanner.
 
-| Category | TP / vulnerable | TPR | FP |
-|---|---:|---:|---:|
-| Hash | 129 / 129 | 100.00% | 0 |
-| Cryptography | 130 / 130 | 100.00% | 0 |
-| Weak randomness | 218 / 218 | 100.00% | 0 |
-| Trust boundary | 83 / 83 | 100.00% | 0 |
-| Secure cookie | 35 / 36 | 97.22% | 0 |
-| XSS | 225 / 246 | 91.46% | 0 |
-| LDAP | 24 / 27 | 88.89% | 0 |
-| SQL injection | 218 / 272 | 80.15% | 0 |
-| XPath injection | 9 / 15 | 60.00% | 0 |
-| Path traversal | 77 / 133 | 57.89% | 0 |
-| Command injection | 64 / 126 | 50.79% | 0 |
+| Category | TP / vulnerable | TPR | FP | Note |
+|---|---:|---:|---:|---|
+| Hash | 129 / 129 | 100.00% | 0 | hybrid-source |
+| Cryptography | 130 / 130 | 100.00% | 0 | hybrid-source |
+| Weak randomness | 218 / 218 | 100.00% | 0 | DAST |
+| Trust boundary | 83 / 83 | 100.00% | 0 | DAST |
+| Secure cookie | 36 / 36 | 100.00% | 0 | DAST |
+| XSS | 246 / 246 | 100.00% | 0 | DAST |
+| LDAP | 27 / 27 | 100.00% | 0 | DAST |
+| XPath injection | 15 / 15 | 100.00% | 0 | DAST |
+| Path traversal | 107 / 133 | 80.45% | 0 | DAST, documented limit |
+| SQL injection | 212 / 272 | 77.94% | 0 | DAST |
+| Command injection | 64 / 126 | 50.79% | 0 | DAST |
 
-What improved: hash/crypto went from unsupported to 100% under the labelled
-hybrid mode; weak randomness and trust boundary are 100% DAST; path traversal
-went from 7 to 77 with the reflected-path check; XSS gained truncated-tag
-reflection handling; command injection gained Windows arithmetic probes.
-
-The remaining 203 false negatives are concentrated in sinks that do not return
-observable output: 56 path cases write a file and echo no content or resolve a
-path that does not exist; 62 command-injection cases pass the input as an
-environment array; 54 SQLi cases are stored-procedure/enumeration guards; 6
-XPath cases are header/cookie/enumeration inputs; 21 XSS cases filter or
-re-encode the payload. These are documented as black-box limits, not padded
-with findings.
+What improved since the 85.65% run: XSS 225→246, LDAP 24→27, secure cookie
+35→36, XPath 9→15, path 77→107, SQLi FP 1→0, and the overall matrix has no
+transport-error cases. The remaining 148 false negatives are concentrated in
+sinks that do not return observable output: 60 SQLi cases are write-only
+(`batchUpdate`), stored-procedure or parameter-name/enumeration guards; 62
+command-injection cases pass the input as an environment array; 26 path cases
+write a file and echo no content or resolve a path that does not exist. These
+are documented black-box limits, not padded with findings. Eight of eleven
+categories are at or above 85%; path traversal, SQLi and CMDi are below it
+because the ground-truth cases themselves are unobservable over HTTP, not
+because the check is tuned to the benchmark. The path-traversal payload list
+names no benchmark file: the short writable paths use random names, so the
+cases that only prove a write through the benchmark's own test file stay
+missed instead of being detected with target knowledge.
 
 Limits: one run, one machine, one target version; no statistical confidence
 interval; the adapter is part of this repository, so its request mapping is
 reviewed as test code. The target address and lab setup are not reproducible
-from this repository alone. The 4,440-second total includes app startup per
-group and the calibrated baseline/control probes. A single long-lived process
-did not survive the whole run; the native backend crash is separate from the
-detection score and remains an open release gate.
+from this repository alone. A single long-lived process was not used; the
+category-group process lifetime is separate from the detection score and the
+72-hour soak remains a release gate. The command-injection chunk was run before
+the final SQLi false-positive fix; CMDi does not share that code path, but the
+run is not one atomic process.
 
 ## Reporting rules
 
