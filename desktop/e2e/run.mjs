@@ -492,8 +492,11 @@ async function main() {
     assert.ok(terminalHandoff.content.includes('NYX_TARGET'), 'hand-off script has no target variable')
     assert.ok(terminalHandoff.content.includes('nyx-inject'), 'hand-off script has no injection helper')
     assert.ok(!terminalHandoff.content.includes('\nnyx-inject '), 'hand-off must not auto-execute the helper')
+    assert.equal(terminalHandoff.interactive, true, 'hand-off is not interactive')
+    assert.ok(terminalHandoff.mode, 'hand-off has no interactive mode')
+    assert.match(terminalHandoff.content, /Read-Host|read -r line/, 'hand-off has no console loop')
     assert.match(terminalHandoff.signature, /^[a-f0-9]{64}$/, 'hand-off is not signed for the desktop bridge')
-    record('Auto Exploit generated a signed terminal hand-off without executing it', terminalHandoff.shell)
+    record('Auto Exploit generated a signed interactive system-terminal hand-off', `${terminalHandoff.shell}/${terminalHandoff.mode}`)
 
     // ── Verifier / PoC / A-B / import ──────────────────────────────────────
     const verdict = await app.api('POST', '/api/auto-exploit/verify', {

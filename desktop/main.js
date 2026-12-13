@@ -951,10 +951,12 @@ app.whenReady().then(async () => {
 
 ipcMain.on('launch-browser', launchBrowser);
 ipcMain.on('download-ca', downloadCA);
-// Open the operator's own terminal on a generated hand-off script. The
-// renderer only sends the validated script produced by the backend; the main
-// process re-checks the dialect and filename, writes the file under userData
-// and starts a local terminal. No target command is executed here.
+// Open the operator's own *system* terminal on a generated hand-off script.
+// Nyx does not embed a terminal. The renderer only sends the validated script
+// produced by the backend; the main process re-checks the dialect and filename,
+// writes the file under userData and starts PowerShell/Terminal/the Linux
+// emulator. The script is an interactive console: it sends only lines the
+// operator types, never a target command on its own.
 function openTerminalHandoff(payload) {
   if (!payload || typeof payload !== 'object') {
     throw new Error('Invalid terminal hand-off payload');
@@ -994,7 +996,7 @@ function openTerminalHandoff(payload) {
     const child = spawn(
       'powershell.exe',
       ['-NoExit', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-      { detached: true, stdio: 'ignore', windowsHide: false },
+      { cwd: dir, detached: true, stdio: 'ignore', windowsHide: false },
     );
     child.unref();
     return { opened: true, shell: 'powershell', script: scriptPath };
@@ -1022,7 +1024,7 @@ function openTerminalHandoff(payload) {
   });
   if (!available) throw new Error('No terminal emulator found (tried x-terminal-emulator, gnome-terminal, konsole, xterm)');
   const [command, args] = available;
-  const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+  const child = spawn(command, args, { cwd: dir, detached: true, stdio: 'ignore' });
   child.unref();
   return { opened: true, shell, script: scriptPath };
 }
