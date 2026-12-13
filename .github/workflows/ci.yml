@@ -54,6 +54,40 @@ jobs:
         env:
           PYTHONPATH: backend
 
+  backend-postgres:
+    name: Backend PostgreSQL Retention
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nyx
+          POSTGRES_PASSWORD: nyx
+          POSTGRES_DB: nyx_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nyx -d nyx_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: pip install -r backend/requirements-dev.txt
+
+      - name: Run retention tests against PostgreSQL
+        run: python -m pytest backend/tests/test_bug01_retention.py -q --asyncio-mode=auto --tb=short
+        env:
+          PYTHONPATH: backend
+          TEST_POSTGRES_URL: postgresql+asyncpg://nyx:nyx@localhost:5432/nyx_test
+
   backend-syntax:
     name: Backend Syntax Check
     runs-on: ubuntu-latest

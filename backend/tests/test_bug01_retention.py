@@ -5,6 +5,7 @@ selection was arbitrary and could delete the newest captures while keeping old
 ones. These tests pin the time-ordered behaviour, the exact row count, foreign
 key handling for fuzz jobs, and the FK pragma on every SQLite connection.
 """
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -397,6 +398,93 @@ async def test_lightweight_migration_repairs_legacy_not_null_column(tmp_path):
             assert job.request_template == "GET / HTTP/1.1"
     finally:
         await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def pg_session_maker(monkeypatch):
+    """Sessionmaker on PostgreSQL, skipped unless TEST_POSTGRES_URL is set.
+
+    CI starts a postgres:16 service and points this variable at it. The schema
+    is rebuilt for every test, so a leftover row cannot hide an FK failure.
+    """
+    from sqlalchemy.pool import NullPool
+
+    url = os.environ.get("TEST_POSTGRES_URL", "").strip()
+    if not url:
+        pytest.skip("TEST_POSTGRES_URL is not set")
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(traffic, "AsyncSessionLocal", maker)
+    try:
+        yield maker
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_retention_nulls_the_fuzz_job_pointer(pg_session_maker):
+    """Same contract as SQLite: no FK violation, job keeps its template."""
+    maker = pg_session_maker
+    session_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    async with maker() as session:
+        session.add(Session(id=session_id, name="pg-retention"))
+        await session.flush()
+        old = Request(
+            id=uuid.uuid4(), session_id=session_id,
+            timestamp=now - timedelta(days=30), method="GET",
+            url="http://example.test/old", host="example.test", path="/old",
+        )
+        fresh = Request(
+            id=uuid.uuid4(), session_id=session_id,
+            timestamp=now - timedelta(minutes=1), method="GET",
+            url="http://example.test/new", host="example.test", path="/new",
+        )
+        session.add_all([old, fresh])
+        await session.flush()
+        job = FuzzJob(
+            session_id=session_id,
+            base_request_id=old.id,
+            request_template="GET /old HTTP/1.1",
+            wordlist_name="params.txt",
+        )
+        session.add(job)
+        await session.commit()
+        old_id, fresh_id, job_id = old.id, fresh.id, job.id
+
+    # Age limit: PostgreSQL would raise a ForeignKeyViolation without the
+    # pointer update, and the janitor would roll the batch back.
+    await TrafficStorageService._purge_old_requests(0, 1)
+
+    async with maker() as session:
+        assert await session.get(Request, old_id) is None
+        assert await session.get(Request, fresh_id) is not None
+        job = await session.get(FuzzJob, job_id)
+        assert job is not None
+        assert job.base_request_id is None
+        assert job.request_template == "GET /old HTTP/1.1"
+
+    # Row cap: still enforced after the pointer was cleared.
+    async with maker() as session:
+        for i in range(3):
+            session.add(Request(
+                id=uuid.uuid4(), session_id=session_id,
+                timestamp=now + timedelta(minutes=i), method="GET",
+                url=f"http://example.test/new{i}", host="example.test",
+                path=f"/new{i}",
+            ))
+        await session.commit()
+
+    await TrafficStorageService._purge_old_requests(2, 0)
+
+    async with maker() as session:
+        assert (
+            await session.execute(select(func.count(Request.id)))
+        ).scalar() == 2
 
 
 def test_fuzz_job_response_accepts_purged_base_request():
