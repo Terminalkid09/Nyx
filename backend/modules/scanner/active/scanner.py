@@ -8,6 +8,7 @@ from core.scope import ScopeViolation
 from core.storage.finding_events import persist_results
 from modules.scanner.fingerprint import fingerprint_server, select_checks_for_target
 from modules.scanner.cvss_mapper import get_cvss_for_cwe
+from modules.scanner.active.checks.registry import dedupe_checks
 from modules.scanner.active.checks.active_api_key_url import ActiveApiKeyUrlCheck
 from modules.scanner.active.checks.active_cert_transparency import ActiveCertTransparencyCheck
 from modules.scanner.active.checks.active_cors_null_test import ActiveCorsNullTestCheck
@@ -225,7 +226,7 @@ class ActiveScanner:
         return self._checks
 
     def _build_checks(self) -> list:
-        return [
+        checks = [
             ActiveApiKeyUrlCheck(),
             ActiveCertTransparencyCheck(),
             ActiveCorsNullTestCheck(),
@@ -378,6 +379,7 @@ class ActiveScanner:
             ActiveAuthForcedBrowsingCheck(),
             ActiveAuthParamTamperingCheck(),
         ]
+        return dedupe_checks(checks)
 
     async def fingerprint(self, target_url: str) -> dict:
         return await fingerprint_server(target_url)
