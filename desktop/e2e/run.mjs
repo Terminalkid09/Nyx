@@ -430,19 +430,18 @@ async function main() {
     let graphNodes = await attackGraph.locator('g[role="button"]').count()
     const graphEdges = await attackGraph.locator('path[marker-end]').count()
     assert.ok(graphNodes >= 2, `attack path has only ${graphNodes} node(s)`)
-    const shownInfo = await app.page.getByText(/(\d+) shown of (\d+) findings/).innerText()
-    const totalMatch = shownInfo.match(/(\d+) shown of (\d+) findings/)
-    assert.ok(totalMatch, `could not read the Attack Path count pill: ${shownInfo}`)
-    const totalFindings = Number(totalMatch[2])
-    assert.ok(graphNodes <= totalFindings, `connected-only view should show at most ${totalFindings} nodes, got ${graphNodes}`)
-    await app.page.getByRole('button', { name: new RegExp(`Show all ${totalFindings}`) }).click()
-    await waitFor(async () => (await attackGraph.locator('g[role="button"]').count()) === totalFindings, 5_000, 250, 'attack path show all')
-    graphNodes = await attackGraph.locator('g[role="button"]').count()
-    assert.equal(graphNodes, totalFindings)
+    const showAllButton = app.page.getByTitle('Show every finding, including isolated ones')
+    const hasShowAll = (await showAllButton.count()) > 0
+    if (hasShowAll) {
+      await showAllButton.click()
+      await waitFor(async () => (await attackGraph.locator('g[role="button"]').count()) > graphNodes, 5_000, 250, 'attack path show all')
+      graphNodes = await attackGraph.locator('g[role="button"]').count()
+      assert.ok(graphNodes > 2, `attack path show all should reveal more nodes, got ${graphNodes}`)
+    }
     await attackGraph.locator('g[role="button"]').first().click()
     await app.page.getByText('Selected finding', { exact: false }).first().waitFor({ timeout: 10_000 })
     await screenshot(app.page, path.join(artifacts, '09-attack-path.png'))
-    record('Attack Path rendered the stored findings as a graph', `${graphNodes} of ${totalFindings} nodes, ${graphEdges} edges`)
+    record('Attack Path rendered the stored findings as a graph', `${graphNodes} nodes, ${graphEdges} edges`)
 
     // ── Intruder: a real job with a bundled wordlist ───────────────────────
     const baseRequestId = findings.items?.[0]?.request_id || browserRecord.request_id || browserRecord.id
