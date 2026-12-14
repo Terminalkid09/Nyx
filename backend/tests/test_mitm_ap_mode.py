@@ -135,6 +135,7 @@ async def test_ap_mode_skips_lan_spoofing(monkeypatch, linux_route):
     assert "wifi ap" in message
     assert "captive portal active" in message
     assert "http://192.168.42.1/" in message
+    assert "no mac allowlist" in message
 
 
 @pytest.mark.asyncio

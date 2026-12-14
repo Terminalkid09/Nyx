@@ -786,6 +786,13 @@ async def _mitm_start_locked(req: MITMStartRequest):
                     "current Wi-Fi keeps using the real router: use ARP/DHCP "
                     "mode for it."
                 )
+                if getattr(wifi_ap_manager, "allowed_macs", None) is None:
+                    warnings.append(
+                        "AP security: no MAC allowlist is set, so every device "
+                        "in range can join and be proxied. Add the target MACs "
+                        "on Linux, or keep the AP running only for the "
+                        "authorized test."
+                    )
                 warnings.append(
                     f"AP clients receive an address in {wifi_ap_manager.subnet}; "
                     "the selected target IP is used for authorization only."
