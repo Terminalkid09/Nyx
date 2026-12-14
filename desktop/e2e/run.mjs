@@ -142,7 +142,10 @@ async function webviewEval(app, script) {
   // nested promise returned by webview.executeJavaScript from waitForFunction,
   // so callers poll this from Node instead of using page.waitForFunction.
   return app.page.evaluate(async (code) => {
-    const view = document.querySelector('webview')
+    // BrowserPanel keeps one <webview> per tab, hidden with display:none.
+    // The first element is often a stale tab, so use the visible one.
+    const views = [...document.querySelectorAll('webview')]
+    const view = views.find((candidate) => candidate.style.display !== 'none' && candidate.offsetWidth > 0) || views[0]
     if (!view) return undefined
     try { return await view.executeJavaScript(code) } catch { return undefined }
   }, script)
@@ -243,10 +246,25 @@ async function main() {
     const browserUrl = `${target.target}/search?q=browser-e2e`
     await address.fill(browserUrl)
     await address.press('Enter')
-    await waitFor(async () => {
-      const state = await webviewEval(app, '({ href: location.href, ready: document.readyState })')
-      return state?.href === browserUrl && state.ready === 'complete'
-    }, 60_000, 250, 'browser page load')
+    try {
+      await waitFor(async () => {
+        const state = await webviewEval(app, '({ href: location.href, ready: document.readyState })')
+        return state?.href === browserUrl && state.ready === 'complete'
+      }, 60_000, 250, 'browser page load')
+    } catch (error) {
+      const webviews = await app.page.evaluate(() => [...document.querySelectorAll('webview')].map((view) => {
+        let href = null
+        try { href = view.getURL?.() ?? null } catch {}
+        return { display: view.style.display, width: view.offsetWidth, src: view.src, href }
+      })).catch(() => null)
+      console.error('[e2e] browser diagnostics:', {
+        address: await address.inputValue().catch(() => '<unreadable>'),
+        webviews,
+        state: await webviewEval(app, '({ href: location.href, ready: document.readyState })').catch(() => null),
+        body: (await app.page.locator('body').innerText().catch(() => '')).slice(-600),
+      })
+      throw error
+    }
     const browserRecord = await waitFor(async () => {
       const history = await app.api('GET', '/api/workbench/history?per_page=100')
       return history.items.find((item) => item.url === browserUrl && item.response_status === 200)
@@ -267,10 +285,7 @@ async function main() {
       return state?.href === wsUrl && state.ready === 'complete'
     }, 30_000, 250, 'WebSocket page load')
     await waitFor(async () => (await webviewEval(app, 'window.nyxDemoWs?.readyState')) === 1, 20_000, 100, 'WebSocket open')
-    await app.page.evaluate(async () => {
-      const view = document.querySelector('webview')
-      await view.executeJavaScript("document.getElementById('send-text').click()")
-    })
+    await webviewEval(app, "document.getElementById('send-text').click()")
     const wsText = await waitFor(async () => {
       const messages = await app.api('GET', `/api/ws/messages?session_id=${DEFAULT_SESSION_ID}`)
       return messages.find((message) =>
@@ -279,10 +294,7 @@ async function main() {
       )
     }, 20_000, 250, 'captured WebSocket text')
     assert.equal(wsText.direction, 'sent')
-    await app.page.evaluate(async () => {
-      const view = document.querySelector('webview')
-      await view.executeJavaScript("document.getElementById('send-binary').click()")
-    })
+    await webviewEval(app, "document.getElementById('send-binary').click()")
     await waitFor(async () => {
       const messages = await app.api('GET', `/api/ws/messages?session_id=${DEFAULT_SESSION_ID}`)
       return messages.some((message) => message.is_binary && message.payload_size === 5)
@@ -290,10 +302,7 @@ async function main() {
     record('WebSocket text and binary frames captured')
 
     await app.api('PUT', '/api/interceptor/websocket', { enabled: true, url_pattern: '/ws/echo' })
-    await app.page.evaluate(async () => {
-      const view = document.querySelector('webview')
-      await view.executeJavaScript("document.getElementById('send-text').click()")
-    })
+    await webviewEval(app, "document.getElementById('send-text').click()")
     const pausedWs = await waitFor(async () => {
       const paused = await app.api('GET', '/api/interceptor/paused')
       return paused.find((item) => item.direction?.startsWith('ws_'))
