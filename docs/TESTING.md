@@ -2,7 +2,7 @@
 
 ## Three independent tracks
 
-1. **Track 1 — offline CI** (no live target): backend full pytest, compileall, Python compatibility, frontend `npm ci`, `tsc`, ESLint, Vitest, build, desktop `npm ci`, Node syntax. The **Format lab (Docker)** job additionally builds the disposable local lab and runs the 58 format/exploit/hand-off tests. `.github/workflows/ci.yml` runs on **every branch** and PR (`branches: ['**']`).
+1. **Track 1 — offline CI** (no live target): backend full pytest, compileall, Python compatibility, frontend `npm ci`, `tsc`, ESLint, Vitest, build, desktop `npm ci`, Node syntax. The **Format lab (Docker)** job additionally builds the disposable local lab and runs the 58 format/exploit/hand-off tests; the **AP Redirect Simulation** job runs the network-namespace AP test as root. `.github/workflows/ci.yml` runs on **every branch** and PR (`branches: ['**']`).
 2. **Track 2 — current build live/direct**: real `uvicorn`, production `frontend/dist`, real proxy, real local target. `.live_test/e2e_flows.py` (17), `.live_test/live_extra.py` (12), `.live_test/frontend_smoke.py` (25), `.live_test/browser_smoke.js` (7).
 3. **Track 3 — cold-start packaged**: rebuilt `dist/nyx-backend.exe` from HEAD, fresh `NYX_HOME`, `API_REQUIRE_SESSION_TOKEN=1`, `X-Nyx-Token`, packaged backend + Electron from source. Same live checks. No push/tag ⇒ no literal CI 2.0.0 installer; no UAC in this shell.
 
@@ -49,9 +49,29 @@ last six-hour attempt was partial and must not be quoted as a pass. A short run
 also shows why the 350 MB total target is a stack limit: Electron is ~500 MiB
 and the backend ~172 MiB even when idle.
 
+## AP traffic-path simulation (no WiFi hardware)
+
+`backend/tests/test_wifi_ap_netns.py` creates two network namespaces joined by
+veth pairs, applies the exact rules `WiFiAPManager._nat_commands()` generates,
+and proves on the real Linux kernel that:
+
+1. a client TCP connection to port 80 reaches a stub proxy on 127.0.0.1, and
+   `SO_ORIGINAL_DST` still returns the site the client asked for;
+2. forwarded traffic reaches the uplink masqueraded with the uplink address;
+3. UDP/443 is rejected before the generic forwarding ACCEPT.
+
+The **AP Redirect Simulation** job in `.github/workflows/ci.yml` runs it with
+`sudo` on `ubuntu-latest`. It is skipped on Windows and without root. It does
+**not** start hostapd, does not use a WiFi adapter and does not associate a
+real client: the WiFi layer and a live AP remain untested. Offline unit tests
+cover validation, subnet selection, rule generation, file permissions, skip of
+DHCP/ARP spoofing when the AP is active, and cleanup.
+
 ## Measured baseline (14 December 2026)
 
-- Backend full suite: **1,653 passed, 59 skipped** (~259 s). The 58 Docker
+- Backend full suite: **1,666 passed, 63 skipped** (~127 s). The four new
+  skips are the Linux-only AP network-namespace tests plus the POSIX file-mode
+  check on Windows. The 58 Docker
   integration tests are skipped unless `NYX_DOCKER_LAB` is set; they pass when
   the lab is running (58/58, 25.9 s).
 - Frontend: **75 passed** across 17 files; `tsc --noEmit` and production build

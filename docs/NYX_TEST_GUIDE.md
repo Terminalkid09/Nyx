@@ -59,11 +59,21 @@ Requirements: PC and target on the same network; admin/root on the Nyx host.
    - **WiFi AP** — the target joins Nyx's hotspot manually instead of being
      spoofed. Enter the SSID/passphrase of a network the target already
      trusts to let it join automatically; use only an authorized engagement.
-     Nyx does not discover or auto-connect arbitrary nearby devices. Linux
-     needs hostapd + dnsmasq + iptables and root; AP start adds NAT and
-     redirects TCP 80/443 to the transparent proxy. Windows needs a
-     hosted-network driver and ICS. A live AP start is not covered by the
-     current test report.
+     Nyx does not discover or auto-connect arbitrary nearby devices, and a
+     device already connected to another Wi-Fi is not redirected: that is what
+     ARP/DHCP mode is for. Linux needs hostapd + dnsmasq + iptables, root, and
+     a WiFi adapter that is not the uplink (typically a USB adapter). AP start
+     picks a free /24, NATs through the uplink, DNATs TCP 80/443 to the proxy
+     on 127.0.0.1 and rejects UDP/443. While the AP runs, DHCP/ARP/NDP spoofing
+     is skipped. Windows needs a hosted-network driver and ICS.
+
+     **AP test status.** The AP rules are covered by offline unit tests and by
+     `backend/tests/test_wifi_ap_netns.py`, which CI runs as root on Ubuntu
+     with two network namespaces and the real kernel (NAT, DNAT to loopback,
+     `SO_ORIGINAL_DST`, QUIC reject). This proves the traffic path, **not** the
+     WiFi layer: hostapd start, driver AP mode and real client association
+     have never been exercised on hardware in this repository. Treat the AP as
+     lab-ready, not field-proven.
 3. Start interception. The dashboard shows the active target and gateway.
 4. Install the Nyx CA on the target from the CA portal
    (`http://<nyx-ip>:18081/`) to decrypt HTTPS. Without it, HTTPS is tunnelled.

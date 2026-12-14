@@ -12,10 +12,19 @@ All notable, user-visible changes to Nyx. Format follows
   SSID, WPA passphrase and an optional MAC allowlist. Set the SSID/passphrase
   of a network the target already trusts to let it join automatically, only on
   an authorized engagement; Nyx does not discover or auto-connect arbitrary
-  nearby devices. On Linux, AP start adds NAT and redirects TCP 80/443 from the
-  AP interface to the transparent proxy, so the target needs no proxy settings.
-  Teardown removes the rules and restores forwarding. Windows still requires a
-  hosted-network driver and ICS, and this machine's driver does not support it.
+  nearby devices, and a device already on another Wi-Fi keeps using that
+  network. On Linux, AP start picks a /24 that does not overlap the uplink,
+  NATs the AP subnet through the uplink, DNATs TCP 80/443 to the proxy on
+  127.0.0.1 (`route_localnet`, so the proxy stays off the LAN) and rejects
+  UDP/443 so QUIC clients fall back to TCP/TLS. While the AP runs, DHCP/ARP/NDP
+  spoofing is skipped instead of racing the AP's own DHCP server. Config files
+  (which hold the passphrase) live in a 0700 directory, are written 0600 and
+  are deleted on stop; dnsmasq keeps no query log and no lease file. Teardown
+  removes the rules and restores the address, forwarding and `route_localnet`.
+  Windows still requires a hosted-network driver and ICS, and this machine's
+  driver does not support it. The AP path is verified only by offline unit
+  tests and a Linux network-namespace CI job; no live WiFi hardware test
+  exists yet.
 - **Format-aware active probes.** The shared `RequestContext`/`inject_param`
   layer now applies CMDi, SQLi, blind SQLi, path traversal, XSS, SSTI, LDAP,
   XPath and related checks to query, form, JSON, XML (text and attributes),
@@ -117,6 +126,15 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- **AP clients had no working route to the proxy or the internet.** The
+  masquerade rule matched every interface except the uplink, so AP traffic
+  left the uplink with a private source address that routers drop. TCP 80/443
+  was redirected to a port bound to 127.0.0.1, so nothing received it, and
+  dnsmasq daemonized before the start check, which could report a failed AP.
+  The AP now NATs through the uplink, DNATs to the loopback listener, keeps
+  dnsmasq in the foreground, refuses a subnet that overlaps the uplink, and
+  rolls back its rules and sysctls when start fails. A Linux network-namespace
+  CI test reproduces the path without a WiFi card.
 - **WiFi AP teardown only stops Nyx's own processes.** It no longer runs
   `pkill -f hostapd`/`pkill -f dnsmasq`, which could kill unrelated access
   points on the same host. It removes only the AP address and restores the

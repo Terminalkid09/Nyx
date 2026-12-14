@@ -14,11 +14,26 @@ How it works per platform:
     support hosted network.
   - macOS:  Internet Sharing via `networksetup`.
 
+Linux traffic path. The AP gets a /24 that does not overlap any subnet the
+host already uses. Clients are NATed to the uplink, and TCP 80/443 is
+redirected to the transparent proxy. The proxy listens on 127.0.0.1 only, so
+the rules DNAT the traffic to the loopback address and enable
+`route_localnet` on the AP interface; the proxy recovers the original
+destination with SO_ORIGINAL_DST. UDP/443 (QUIC) is rejected on the AP
+interface so browsers fall back to interceptable TCP/TLS.
+
 This module is **opportunistic**: it probes the platform capabilities and
 returns a clear "not supported" if the wireless driver can't do it. The MITM
 UI offers AP mode as an option; if unavailable it explains why.
+
+Trace hygiene: config files (which contain the WPA passphrase) live in a
+0700 directory, are written 0600, and are deleted on stop. DNS queries are
+not logged, leases are not written to disk, and hostapd does not log to
+syslog. The AP still leaves radio and on-device traces; see
+`docs/MITM_BEYOND_LAN.md`.
 """
 import asyncio
+import ipaddress
 import logging
 import os
 import platform
@@ -37,6 +52,16 @@ _PASSPHRASE = "nyxmitm2026"
 _SUBNET = "192.168.42.0/24"
 _GATEWAY = "192.168.42.1"
 _DHCP_RANGE = "192.168.42.10,192.168.42.100,12h"
+
+# Preferred AP subnets, in order. A /24 that overlaps the uplink (or any other
+# interface on the host) is skipped: two interfaces on the same subnet make
+# the return route ambiguous and break the AP for every client.
+_SUBNET_CANDIDATES = (
+    "192.168.42.0/24",
+    "10.42.42.0/24",
+    "172.30.42.0/24",
+    "192.168.77.0/24",
+)
 
 # These values reach shell-adjacent calls (netsh) and generated hostapd.conf
 # lines. They are validated at the API boundary AND here, so the manager is
@@ -92,6 +117,16 @@ def validate_iface(value: str) -> str:
     return value
 
 
+def _gateway_for(subnet: str) -> str:
+    network = ipaddress.IPv4Network(subnet, strict=False)
+    return str(network.network_address + 1)
+
+
+def _dhcp_range_for(subnet: str) -> str:
+    network = ipaddress.IPv4Network(subnet, strict=False)
+    return f"{network.network_address + 10},{network.network_address + 100},12h"
+
+
 class WiFiAPError(Exception):
     """Raised when AP mode cannot be started on this platform."""
 
@@ -108,6 +143,19 @@ def _hosted_network_supported(output: str) -> bool:
         if "hosted network supported" in key or "rete ospitata supportata" in key:
             return value.strip().lower() in {"yes", "sì", "si"}
     return False
+
+
+def _write_private(path: str, text: str) -> None:
+    """Write a file only the owner can read (it holds the WPA passphrase)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        # Best effort: Windows ACLs ignore POSIX modes, and the file lives in
+        # a per-user temp directory there.
+        pass
 
 
 def is_supported() -> dict:
@@ -178,20 +226,35 @@ class WiFiAPManager:
             raise WiFiAPError(
                 "Refusing to start a target-scoped AP with an empty allowlist"
             )
-        self._accept_file: str | None = (
-            str(Path(tempfile.gettempdir()) / "nyx_hostapd_accept.conf")
-            if self.allowed_macs is not None else None
-        )
+        self._subnet = _SUBNET
+        self._gateway = _GATEWAY
+        self._dhcp_range = _DHCP_RANGE
+        self._accept_file: str | None = None
         self._running = False
         self._started = False
         self._proc: subprocess.Popen | None = None
         self._dnsmasq_proc: subprocess.Popen | None = None
         self._hostapd_conf: str | None = None
         self._dnsmasq_conf: str | None = None
+        self._tmpdir: str | None = None
         self._iface: str | None = None
         self._uplink: str | None = None
         self._ip_forward_before: str | None = None
+        self._route_localnet_path: Path | None = None
+        self._route_localnet_before: str = "0"
         self._nat_rules: list[list[str]] = []
+
+    @property
+    def subnet(self) -> str:
+        return self._subnet
+
+    @property
+    def gateway(self) -> str:
+        return self._gateway
+
+    @property
+    def dhcp_range(self) -> str:
+        return self._dhcp_range
 
     async def start(self) -> dict:
         """Start the AP. Returns status dict. Raises WiFiAPError on failure."""
@@ -208,8 +271,8 @@ class WiFiAPManager:
 
     async def stop(self) -> None:
         """Tear down the AP and restore the interface."""
-        was_started = self._started
         self._running = False
+        was_started = self._started
         self._started = False
         if self._proc:
             try:
@@ -233,13 +296,19 @@ class WiFiAPManager:
                 except Exception:
                     pass
             self._dnsmasq_proc = None
-        # Cleanup temp configs
-        for path in (self._hostapd_conf, self._dnsmasq_conf, self._accept_file):
-            if path:
-                try:
-                    Path(path).unlink(missing_ok=True)
-                except Exception:
-                    pass
+
+        # NAT/redirect rules are separate from the address/forwarding cleanup:
+        # remove them even if the process stop above failed.
+        for rule in reversed(self._nat_rules):
+            try:
+                subprocess.run(
+                    self._rule_with(rule, "-D"),
+                    shell=False, timeout=10, capture_output=True,
+                )
+            except Exception:
+                pass
+        self._nat_rules = []
+
         sys_platform = _platform()
         try:
             if sys_platform == "windows" and was_started:
@@ -254,7 +323,7 @@ class WiFiAPManager:
                 # the operator may be running on the same machine.
                 if self._iface:
                     subprocess.run(
-                        ["ip", "addr", "del", f"{_GATEWAY}/24", "dev", self._iface],
+                        ["ip", "addr", "del", f"{self._gateway}/24", "dev", self._iface],
                         shell=False, timeout=10, capture_output=True,
                     )
                 if self._ip_forward_before == "0":
@@ -262,24 +331,30 @@ class WiFiAPManager:
                         ["sysctl", "-w", "net.ipv4.ip_forward=0"],
                         shell=False, timeout=10, capture_output=True,
                     )
+                if self._route_localnet_path is not None and self._route_localnet_before == "0":
+                    try:
+                        self._route_localnet_path.write_text("0")
+                    except OSError:
+                        logger.debug("Could not restore route_localnet", exc_info=True)
         except Exception:
             pass
-        # NAT rules are separate from the address/forwarding cleanup: remove
-        # them even if the process stop above failed.
-        for rule in reversed(self._nat_rules):
-            try:
-                subprocess.run(
-                    self._rule_with(rule, "-D"),
-                    shell=False, timeout=10, capture_output=True,
-                )
-            except Exception:
-                pass
-        self._nat_rules = []
+
+        # Remove the private config directory (hostapd.conf holds the
+        # passphrase) and forget every interface-specific value.
+        if self._tmpdir:
+            shutil.rmtree(self._tmpdir, ignore_errors=True)
+        self._tmpdir = None
+        self._accept_file = None
         self._hostapd_conf = None
         self._dnsmasq_conf = None
         self._iface = None
         self._uplink = None
         self._ip_forward_before = None
+        self._route_localnet_path = None
+        self._route_localnet_before = "0"
+        self._subnet = _SUBNET
+        self._gateway = _GATEWAY
+        self._dhcp_range = _DHCP_RANGE
         logger.info("WiFi AP stopped")
 
     async def _start_linux(self) -> dict:
@@ -288,33 +363,75 @@ class WiFiAPManager:
             raise WiFiAPError(
                 "Linux AP mode requires root. Run Nyx as root (sudo)."
             )
-        iface = self._find_wifi_iface_linux()
+        missing = [
+            name for name in ("hostapd", "dnsmasq", "iptables")
+            if not shutil.which(name)
+        ]
+        if missing:
+            raise WiFiAPError(
+                "Linux AP mode requires hostapd + dnsmasq + iptables. "
+                f"Missing: {', '.join(missing)}"
+            )
+        uplink = self._find_uplink_iface()
+        if not uplink:
+            raise WiFiAPError(
+                "No default-route uplink found; AP mode cannot share internet"
+            )
+        uplink = validate_iface(uplink)
+        # Pick the wireless interface that is NOT the uplink: on a laptop with
+        # one internal card and one USB adapter, the internal card usually
+        # carries the internet connection and cannot host the AP at the same
+        # time. Choosing the wrong one used to fail in hostapd with a generic
+        # "interface busy" error.
+        iface = self._find_wifi_iface_linux(exclude=uplink)
         if not iface:
-            raise WiFiAPError("No WiFi interface found for AP mode")
+            raise WiFiAPError(
+                f"The only WiFi interface ({uplink}) carries the default route. "
+                "Use a second WiFi adapter (USB) in AP mode, or use ARP/DHCP "
+                "spoofing on the existing network."
+            )
         iface = validate_iface(iface)
         self._iface = iface
+        self._uplink = uplink
+
+        # A /24 that overlaps the uplink breaks return routing for every AP
+        # client (the host would route the AP subnet out of the uplink).
+        self._subnet = self._pick_subnet()
+        self._gateway = _gateway_for(self._subnet)
+        self._dhcp_range = _dhcp_range_for(self._subnet)
+
         try:
             self._ip_forward_before = Path(
                 "/proc/sys/net/ipv4/ip_forward"
             ).read_text().strip()
         except OSError:
             self._ip_forward_before = None
-
-        # Target-scoped AP: hostapd serves only the MACs in the accept file,
-        # and dnsmasq only leases to hosts it knows. Config is generated from
-        # validated values (no user string is concatenated raw).
-        if self._accept_file:
-            Path(self._accept_file).write_text(
-                "\n".join(self.allowed_macs or []) + "\n"
+        self._route_localnet_path = Path(
+            f"/proc/sys/net/ipv4/conf/{iface}/route_localnet"
+        )
+        try:
+            self._route_localnet_before = (
+                self._route_localnet_path.read_text().strip() or "0"
             )
+        except OSError:
+            self._route_localnet_before = "0"
 
-        self._hostapd_conf = str(Path(tempfile.gettempdir()) / "nyx_hostapd.conf")
-        Path(self._hostapd_conf).write_text(self._hostapd_config(iface))
-
-        # dnsmasq config: DHCP and DNS for AP clients. TCP 80/443 is
-        # redirected to the transparent proxy by the NAT rules.
-        self._dnsmasq_conf = str(Path(tempfile.gettempdir()) / "nyx_dnsmasq.conf")
-        Path(self._dnsmasq_conf).write_text(self._dnsmasq_config(iface))
+        # Private per-run directory: the config files contain the WPA
+        # passphrase and must not be world-readable or at a predictable path.
+        self._tmpdir = tempfile.mkdtemp(prefix="nyx-ap-")
+        try:
+            os.chmod(self._tmpdir, 0o700)
+        except OSError:
+            pass
+        if self.allowed_macs is not None:
+            self._accept_file = str(Path(self._tmpdir) / "hostapd.accept")
+            _write_private(
+                self._accept_file, "\n".join(self.allowed_macs) + "\n"
+            )
+        self._hostapd_conf = str(Path(self._tmpdir) / "hostapd.conf")
+        _write_private(self._hostapd_conf, self._hostapd_config(iface))
+        self._dnsmasq_conf = str(Path(self._tmpdir) / "dnsmasq.conf")
+        _write_private(self._dnsmasq_conf, self._dnsmasq_config(iface))
 
         try:
             # Mark the manager as owning system state before the first
@@ -323,27 +440,24 @@ class WiFiAPManager:
             subprocess.run(["ip", "link", "set", iface, "up"],
                            shell=False, check=True, timeout=10)
             subprocess.run(
-                ["ip", "addr", "add", f"{_GATEWAY}/24", "dev", iface],
+                ["ip", "addr", "add", f"{self._gateway}/24", "dev", iface],
                 shell=False, check=True, timeout=10,
             )
             subprocess.run(["sysctl", "-w", "net.ipv4.ip_forward=1"],
                            shell=False, timeout=10)
-            self._uplink = self._find_uplink_iface()
-            if not self._uplink:
+            # Allow DNAT to 127.0.0.1 on this interface (the proxy stays on
+            # loopback). Required in both directions: ingress to 127/8 and
+            # the reply, whose source is 127.0.0.1 until conntrack reverts it.
+            try:
+                self._route_localnet_path.write_text("1")
+            except OSError as e:
+                # Without it the DNAT to 127.0.0.1 is dropped as a martian
+                # packet. Reporting a working AP here would be a lie.
                 raise WiFiAPError(
-                    "No default-route uplink found; AP mode cannot share internet"
-                )
-            self._uplink = validate_iface(self._uplink)
-            if self._uplink == iface:
-                raise WiFiAPError(
-                    "The WiFi interface is also the default-route uplink. "
-                    "Use a separate uplink (Ethernet or a second WiFi adapter)."
-                )
-            if not shutil.which("iptables"):
-                raise WiFiAPError(
-                    "iptables is required for AP NAT. Install iptables and retry."
-                )
-            self._nat_rules = self._nat_commands(iface, self._uplink)
+                    f"Could not enable route_localnet on {iface}: {e}"
+                ) from e
+
+            self._nat_rules = self._nat_commands(iface, uplink, self._subnet)
             for rule in self._nat_rules:
                 subprocess.run(
                     rule, shell=False, check=True, timeout=10,
@@ -361,8 +475,11 @@ class WiFiAPManager:
                     "hostapd exited immediately; the interface may be busy "
                     "or the driver may not support AP mode"
                 )
+            # --keep-in-foreground: without it dnsmasq daemonizes, the parent
+            # exits and the health check below reports a dead AP even though
+            # the daemon is running.
             self._dnsmasq_proc = subprocess.Popen(
-                ["dnsmasq", f"--conf-file={self._dnsmasq_conf}"],
+                self._dnsmasq_command(),
                 shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             await asyncio.sleep(0.3)
@@ -375,8 +492,9 @@ class WiFiAPManager:
                 "status": "ok",
                 "mode": "wifi-ap",
                 "ssid": self.ssid,
-                "gateway": _GATEWAY,
-                "dhcp_range": _DHCP_RANGE,
+                "gateway": self._gateway,
+                "subnet": self._subnet,
+                "dhcp_range": self._dhcp_range,
                 "note": f"Target joins '{self.ssid}' — no spoofing. "
                 "HTTP/HTTPS is redirected to the transparent proxy "
                 "automatically.",
@@ -396,10 +514,15 @@ class WiFiAPManager:
             "channel=6",
             "wmm_enabled=0",
             "ap_isolate=1",
+            # Do not log the SSID/BSSID/associations to syslog: the AP is a
+            # lab tool and the local log would be another trace.
+            "logger_syslog=0",
             "macaddr_acl=1" if self.allowed_macs is not None else "macaddr_acl=0",
         ]
-        if self._accept_file:
-            lines.append(f"accept_mac_file={self._accept_file}")
+        if self.allowed_macs is not None:
+            lines.append(
+                f"accept_mac_file={self._accept_file or self._default_accept_file()}"
+            )
         lines += [
             "auth_algs=1",
             "ignore_broadcast_ssid=0",
@@ -415,17 +538,33 @@ class WiFiAPManager:
         """Render dnsmasq.conf, including the DHCP allowlist when scoped."""
         # Let dnsmasq use the host resolver. "no-resolv" plus server=gateway
         # makes dnsmasq forward to itself, so DNS never resolves for clients.
+        # No query log and no lease file: both would leave a record of the
+        # clients on disk.
         lines = [
             f"interface={iface}",
-            f"dhcp-range={_DHCP_RANGE}",
-            f"dhcp-option=3,{_GATEWAY}",
-            f"dhcp-option=6,{_GATEWAY}",
-            "log-queries",
+            "bind-interfaces",
+            f"dhcp-range={self._dhcp_range}",
+            f"dhcp-option=3,{self._gateway}",
+            f"dhcp-option=6,{self._gateway}",
+            "dhcp-authoritative",
+            "dhcp-leasefile=/dev/null",
         ]
         if self.allowed_macs is not None:
             lines.append("dhcp-ignore=tag:!known")
             lines += [f"dhcp-host={mac}" for mac in self.allowed_macs]
         return "\n".join(lines) + "\n"
+
+    def _dnsmasq_command(self) -> list[str]:
+        """argv for dnsmasq. Kept in one place so tests can assert -k."""
+        return [
+            "dnsmasq",
+            "--keep-in-foreground",
+            f"--conf-file={self._dnsmasq_conf}",
+        ]
+
+    @staticmethod
+    def _default_accept_file() -> str:
+        return str(Path(tempfile.gettempdir()) / "nyx_hostapd_accept.conf")
 
     async def _start_windows(self) -> dict:
         """Windows hosted network (netsh). Requires Administrator."""
@@ -476,27 +615,65 @@ class WiFiAPManager:
         return [action if part == "-A" else part for part in rule]
 
     @staticmethod
-    def _nat_commands(ap_iface: str, uplink: str) -> list[list[str]]:
-        """NAT, forwarding and transparent-redirect rules for the AP subnet."""
-        from core.proxy.engine import TRANSPARENT_PORT
+    def _net_commands(
+        ap_iface: str,
+        uplink: str,
+        subnet: str,
+        proxy_port: int | None = None,
+    ) -> list[list[str]]:
+        """NAT, forwarding, redirect and QUIC rules for the AP subnet."""
+        if proxy_port is None:
+            # Imported lazily: the engine pulls in mitmproxy, and the offline
+            # netns test passes an explicit port so it does not need that.
+            from core.proxy.engine import TRANSPARENT_PORT
 
-        subnet = "192.168.42.0/24"
-        redirect = str(TRANSPARENT_PORT)
+            proxy_port = TRANSPARENT_PORT
+        redirect = str(proxy_port)
         return [
+            # Masquerade AP traffic that leaves through the uplink. The old
+            # "! -o uplink" form did the opposite: it NATed every other route
+            # and let the clients' private source reach the internet, which
+            # routers drop. The netns test catches exactly this.
             ["iptables", "-t", "nat", "-A", "POSTROUTING", "-s", subnet,
-             "!", "-o", uplink, "-j", "MASQUERADE"],
+             "-o", uplink, "-j", "MASQUERADE"],
+            # QUIC cannot be intercepted; reject it so browsers fall back to
+            # TCP/TLS quickly instead of timing out. It must come BEFORE the
+            # generic ACCEPT below, otherwise the ACCEPT lets UDP/443 pass.
+            ["iptables", "-A", "FORWARD", "-i", ap_iface, "-p", "udp",
+             "--dport", "443", "-j", "REJECT", "--reject-with",
+             "icmp-port-unreachable"],
             ["iptables", "-A", "FORWARD", "-i", ap_iface, "-o", uplink,
              "-j", "ACCEPT"],
             ["iptables", "-A", "FORWARD", "-i", uplink, "-o", ap_iface,
              "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED",
              "-j", "ACCEPT"],
+            # The DNATed connection is delivered locally, so it passes INPUT,
+            # not FORWARD. A default-deny INPUT (ufw) would drop it.
+            ["iptables", "-A", "INPUT", "-i", ap_iface, "-p", "tcp",
+             "--dport", redirect, "-j", "ACCEPT"],
+            # DNAT to loopback: the proxy keeps listening on 127.0.0.1, and
+            # SO_ORIGINAL_DST gives it the destination the client asked for.
             ["iptables", "-t", "nat", "-A", "PREROUTING", "-i", ap_iface,
-             "-p", "tcp", "--dport", "80", "-j", "REDIRECT",
-             "--to-port", redirect],
+             "-p", "tcp", "--dport", "80", "-j", "DNAT",
+             "--to-destination", f"127.0.0.1:{redirect}"],
             ["iptables", "-t", "nat", "-A", "PREROUTING", "-i", ap_iface,
-             "-p", "tcp", "--dport", "443", "-j", "REDIRECT",
-             "--to-port", redirect],
+             "-p", "tcp", "--dport", "443", "-j", "DNAT",
+             "--to-destination", f"127.0.0.1:{redirect}"],
         ]
+
+    @staticmethod
+    def _nat_commands(
+        ap_iface: str,
+        uplink: str,
+        subnet: str = _SUBNET,
+        proxy_port: int | None = None,
+    ) -> list[list[str]]:
+        """Backward-compatible wrapper around :meth:`_net_commands`.
+
+        ``proxy_port`` is only used by the network-namespace test, which needs
+        a free port; the product always uses TRANSPARENT_PORT.
+        """
+        return WiFiAPManager._net_commands(ap_iface, uplink, subnet, proxy_port)
 
     @staticmethod
     def _find_uplink_iface() -> str | None:
@@ -514,11 +691,15 @@ class WiFiAPManager:
         return None
 
     @staticmethod
-    def _find_wifi_iface_linux() -> str | None:
-        """Find a WiFi interface (wlan0, wlpXsY) on Linux."""
+    def _find_wifi_iface_linux(exclude: str | None = None) -> str | None:
+        """Find a WiFi interface (wlan0, wlpXsY) on Linux.
+
+        ``exclude`` skips the interface that carries the uplink, which cannot
+        be the AP on the same card.
+        """
         try:
-            for iface in os.listdir("/sys/class/net"):
-                if iface.startswith(("wlan", "wl", "wlp", "wifi")):
+            for iface in sorted(os.listdir("/sys/class/net")):
+                if iface.startswith(("wlan", "wl", "wlp", "wifi")) and iface != exclude:
                     return iface
             # Fallback: iw dev, without a shell pipeline.
             out = check_output_hidden(
@@ -527,7 +708,55 @@ class WiFiAPManager:
             for line in out.splitlines():
                 fields = line.strip().split()
                 if len(fields) >= 2 and fields[0] == "Interface":
-                    return fields[1]
+                    if fields[1] != exclude:
+                        return fields[1]
         except Exception as e:
             logger.debug("WiFi iface detection failed: %s", e)
         return None
+
+    @staticmethod
+    def _host_ipv4_networks() -> list[ipaddress.IPv4Network]:
+        """Every IPv4 subnet already configured on the host."""
+        networks: list[ipaddress.IPv4Network] = []
+        try:
+            out = check_output_hidden(
+                ["ip", "-o", "-4", "addr", "show"], shell=False, timeout=5
+            ).decode()
+            for line in out.splitlines():
+                fields = line.split()
+                if "inet" not in fields:
+                    continue
+                try:
+                    networks.append(
+                        ipaddress.IPv4Network(
+                            fields[fields.index("inet") + 1], strict=False
+                        )
+                    )
+                except (ValueError, IndexError):
+                    continue
+        except Exception as e:
+            logger.debug("Host subnet detection failed: %s", e)
+        return networks
+
+    @classmethod
+    def _pick_subnet(
+        cls, in_use: list[ipaddress.IPv4Network] | None = None
+    ) -> str:
+        """Return a /24 that does not overlap any host interface.
+
+        Same-subnet AP + uplink is the classic cause of "the AP works but the
+        clients have no internet": the return route for the AP subnet leaves
+        through the uplink. Prefer the documented candidates, then scan
+        10.200.0.0/16.
+        """
+        occupied = cls._host_ipv4_networks() if in_use is None else in_use
+        candidates = list(_SUBNET_CANDIDATES)
+        candidates += [f"10.200.{third}.0/24" for third in range(256)]
+        for candidate in candidates:
+            network = ipaddress.IPv4Network(candidate, strict=False)
+            if not any(network.overlaps(other) for other in occupied):
+                return candidate
+        raise WiFiAPError(
+            "No free /24 subnet found for the AP: every candidate overlaps "
+            "an interface on this host."
+        )

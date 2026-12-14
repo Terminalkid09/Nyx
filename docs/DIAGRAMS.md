@@ -78,8 +78,9 @@ boundaries:
    tunnelled and only plain HTTP is readable.
 2. **Traffic redirection.** ARP spoofing (including reactive sniff-and-reply),
    DHCP/NDP/RA, WiFi AP mode and the WinDivert/iptables redirect. AP mode adds
-   NAT and redirects TCP 80/443 from the AP interface to the transparent
-   listener; it does not expose the regular proxy on the LAN. IP forwarding
+   NAT and DNATs TCP 80/443 from the AP interface to the transparent listener
+   on 127.0.0.1 (`route_localnet`); it does not expose the regular proxy on
+   the LAN. UDP/443 is rejected so browsers fall back to TCP/TLS. IP forwarding
    and the firewall are a fail-closed probe, and every change is rolled back on
    stop so the target recovers in seconds.
 3. **Transparent listener.** SNI/CONNECT, the TLS gate (decrypt only when the CA

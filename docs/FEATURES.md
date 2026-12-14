@@ -144,7 +144,7 @@ network path, so it has explicit safety rails and rollback.
 | DHCP spoofing | Hands the target a gateway/DNS pointing at Nyx | Rogue-DHCP-first stealth mode; leases are healed on stop |
 | NDP / RA spoofing | IPv6 equivalent | Router Advertisement with a controlled lifetime |
 | DNS spoofing | Answers selected names with a controlled address | Used with the CA portal for transparent HTTPS |
-| WiFi AP mode | The target joins Nyx's hotspot | No spoofing at all; the strongest option when the target can join a network. Linux needs hostapd + dnsmasq + iptables and root; AP start adds NAT and redirects TCP 80/443 from the AP interface to the transparent proxy, so clients need no proxy settings. The target joins manually; set the SSID/passphrase of a network it already trusts to make it join automatically (authorized engagements only). Windows needs a hosted-network driver and ICS. Only config-level tests exist; a live AP start is not in the current test report. |
+| WiFi AP mode | The target joins Nyx's hotspot | No spoofing at all; the strongest option when the target can join a network. Linux needs hostapd + dnsmasq + iptables and root; AP start adds NAT and redirects TCP 80/443 from the AP interface to the transparent proxy, so clients need no proxy settings. The target joins manually; set the SSID/passphrase of a network it already trusts to make it join automatically (authorized engagements only). Windows needs a hosted-network driver and ICS. Offline tests cover the rules, and a Linux network-namespace CI job exercises the redirect, NAT and QUIC path on a real kernel; a live AP start on WiFi hardware is not in the current test report. |
 | WinDivert / iptables | Redirects TCP 80/443 into mitmproxy | Windows uses WinDivert; Linux uses nftables/iptables |
 | QUIC handling | `drop` (default) or `allow` | `drop` forces the TCP/TLS fallback that can be intercepted; `allow` preserves HTTP/3 and leaves it visible only passively |
 | CA portal | `http://<nyx-ip>:18081` install/remove pages and QR | Exempt from the API token so the target's browser can reach it |
@@ -420,8 +420,12 @@ without bound, not because SQLite cannot handle 1000 rows.
 - WiFi AP mode is implemented for Linux and Windows but has no live-hardware
   verification in the current test report. Linux AP Range enforces a MAC/DHCP
   allowlist; Windows cannot. It does not auto-connect nearby devices: the
-  target joins the SSID manually. nftables isolation, `ap_isolate`, audit and
-  lease healing are not implemented.
+  target joins the SSID manually, and a device already connected elsewhere is
+  not redirected. The Linux traffic path (collision-free subnet, NAT, DNAT to
+  the loopback proxy, QUIC reject, rollback) is simulated in CI with network
+  namespaces; that proves the kernel rules, not that a given WiFi adapter
+  supports AP mode. nftables isolation, per-client audit and lease healing are
+  not implemented.
 - WebSocket paused frames are in memory; the captured message history is
   persisted, the live pause is not.
 - Match & Replace trace is bounded (1000 rows / 30 days by default); raise the

@@ -689,7 +689,7 @@ async def _mitm_start_locked(req: MITMStartRequest):
     # host can produce false positives.
     unreachable_targets: list[str] = []
     probe_ips = target_v4 + [ip.split("%")[0] for ip in target_v6]
-    if probe_ips:
+    if probe_ips and not req.enable_wifi_ap:
         try:
             unreachable_targets = await asyncio.wait_for(
                 _probe_target_reachability(probe_ips),
@@ -712,6 +712,7 @@ async def _mitm_start_locked(req: MITMStartRequest):
     # gateway/DHCP, so no ARP/NDP/DHCP spoofing is needed â€” nothing for
     # Android/Samsung to detect. Optional, requires driver support.
     wifi_ap_manager = None
+    ap_active = False
     if req.enable_wifi_ap:
         try:
             from modules.wifi_ap import WiFiAPManager, is_supported
@@ -733,6 +734,23 @@ async def _mitm_start_locked(req: MITMStartRequest):
                     f"{ap_result.get('note', '')}"
                 )
                 _wifi_ap_manager = wifi_ap_manager
+                ap_active = True
+                warnings.append(
+                    "AP mode: Nyx cannot force a device to join a new network. "
+                    "The target must select the SSID (or already have it saved). "
+                    "A device that stays on its current Wi-Fi keeps using the "
+                    "real router: use ARP/DHCP mode for it."
+                )
+                warnings.append(
+                    f"AP clients receive an address in {wifi_ap_manager.subnet}; "
+                    "the selected target IP is used for authorization only."
+                )
+                # The CA portal listens on all interfaces; from the AP the
+                # target must use the AP gateway, not the host's LAN address.
+                warnings.append(
+                    "From the AP, install the CA from "
+                    f"http://{wifi_ap_manager.gateway}:{ca_portal_active_port()}/."
+                )
         except Exception as e:
             warnings.append(f"WiFi AP mode failed: {e}")
 
@@ -743,7 +761,7 @@ async def _mitm_start_locked(req: MITMStartRequest):
     if spoof_method not in ("auto", "arp", "dhcp"):
         spoof_method = "auto"
 
-    if target_v4:
+    if target_v4 and not ap_active:
         # "auto" prefers DHCP (stealthy, no "suspicious network" alert on
         # Android/iOS) and falls back to ARP automatically when DHCP clearly
         # is not converting (no DISCOVER, or the router won the OFFER race).
@@ -818,7 +836,7 @@ async def _mitm_start_locked(req: MITMStartRequest):
                 _dhcp_fallback_watcher(dhcp_spoofer, target_v4, req)
             )
 
-    if target_v6:
+    if target_v6 and not ap_active:
         ndp_spoofer = NDPSpoofer(target_ips=target_v6)
         try:
             await ndp_spoofer.start()
@@ -836,7 +854,7 @@ async def _mitm_start_locked(req: MITMStartRequest):
         pass
 
     dns_active = False
-    if req.enable_dns_spoof:
+    if req.enable_dns_spoof and not ap_active:
         # spoof_ip must be OUR local IP so targets resolve domains to us.
         # NOTE: resolving to Nyx's own IP routes the target's traffic at the
         # local host, which bypasses the transparent capture on some platforms
@@ -864,9 +882,19 @@ async def _mitm_start_locked(req: MITMStartRequest):
 
     targets_str = ", ".join(req.target_ips)
     spoof_desc: list[str] = []
+    if wifi_ap_manager is not None:
+        spoof_desc.append(
+            f"WiFi AP '{wifi_ap_manager.ssid}' ({wifi_ap_manager.subnet}) — "
+            "targets must join the SSID"
+        )
     # QUIC/HTTP3 block: drop the targets' UDP/443 so QUIC-capable clients
     # fall back to interceptable TCP/TLS instead of bypassing the proxy.
-    quic_block_set_targets(set(req.target_ips), mode=req.quic_mode)
+    # AP mode has its own kernel rule on the AP interface; blocking the
+    # selected LAN IPs would not affect AP clients.
+    if ap_active:
+        quic_block_set_targets(set())
+    else:
+        quic_block_set_targets(set(req.target_ips), mode=req.quic_mode)
     if _dhcp_spoofer is not None:
         spoof_desc.append(f"DHCP spoofing (Nyx as gateway {local_ip}) <- {target_v4 or '(no IPv4 targets)'}")
         # Audit trail

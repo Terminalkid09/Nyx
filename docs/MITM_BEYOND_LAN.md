@@ -12,8 +12,11 @@ WiFi AP mode (`modules/wifi_ap.py`), transparent WinDivert/iptables/pf,
 IP forwarding, firewall rules, the CA portal and RoE-scoped authorization.
 ARP/DHCP/NDP spoofing and the Linux transparent proxy path are exercised by
 the current test suite and lab. WiFi AP mode is implemented for Linux and
-Windows, but the current test report does not exercise a live AP start. Nothing in the shipped product extends the
-interception point beyond the local segment yet.
+Windows. Its Linux traffic path is simulated in CI with network namespaces
+(NAT, DNAT to the loopback proxy, `SO_ORIGINAL_DST`, QUIC reject, rollback),
+but no test has ever started hostapd on a real WiFi adapter or associated a
+real client. Nothing in the shipped product extends the interception point
+beyond the local segment yet.
 
 **Baseline rule.** Nyx must run somewhere and terminate the traffic. The goal
 is to avoid a *third* device besides Nyx + target + existing router, and to
@@ -109,15 +112,22 @@ out of scope under the no-extra-device constraint.
   forwarding, VPN `AllowedIPs` and sensor filtering.
 - **AP Range (partial).** Linux uses a hostapd MAC allowlist
   (`macaddr_acl=1`), a dnsmasq known-host allowlist, client isolation
-  (`ap_isolate=1`), refusal to start with an empty allowlist, NAT, redirects
-  for TCP 80/443 from the AP interface to the transparent proxy, process
-  teardown, and restoration of the AP address and IP-forwarding state. It does
-  **not** yet implement nftables drops, audit records, per-client shaping or
-  lease healing. Windows hosted-network mode cannot enforce a MAC allowlist.
-  The target joins the SSID manually; use an SSID/passphrase the target already
-  trusts to make it join automatically, and only on an authorized engagement.
-  Nyx does not discover or auto-connect arbitrary nearby devices. The same
-  allowlist logic would extend to (a–d).
+  (`ap_isolate=1`), refusal to start with an empty allowlist, a subnet that
+  does not overlap the uplink, NAT through the uplink, DNAT of TCP 80/443 to
+  the transparent proxy on 127.0.0.1 (the proxy is not exposed on the LAN),
+  and a QUIC reject. It skips DHCP/ARP/NDP while the AP runs, removes its
+  rules, address, forwarding and `route_localnet` state on stop, and rolls
+  back on a failed start. Config files are private (0700 directory, 0600),
+  dnsmasq keeps no query log or lease file, and hostapd does not log to
+  syslog. It does **not** yet implement nftables isolation, per-client audit,
+  shaping or lease healing. Windows hosted-network mode cannot enforce a MAC
+  allowlist. The target joins the SSID manually; use an SSID/passphrase the
+  target already trusts to make it join automatically, and only on an
+  authorized engagement. Nyx does not discover or auto-connect arbitrary
+  nearby devices, and a device already connected to another network is not
+  redirected. **Tested offline and in a Linux network-namespace CI job only;
+  no live AP hardware test exists.** The same allowlist logic would extend to
+  (a–d).
 - Never intercept a device that is not authorized. Legal scope comes before
   technique.
 

@@ -914,7 +914,7 @@ export function MitmPage() {
                 {/* WiFi AP mode — the ultimate bypass */}
                 <div>
                   <label className="block text-xs text-gray-400 mb-1.5">
-                    WiFi AP Mode (zero detection)
+                    WiFi AP Mode (no spoofing)
                   </label>
                   <div className="flex gap-1.5">
                     <button
@@ -939,9 +939,11 @@ export function MitmPage() {
                     </button>
                   </div>
                   <p className="text-[10px] text-gray-500 mt-1">
-                    Turns Nyx into a rogue AP — the target connects to you, you
-                    ARE the gateway. Zero spoofing, zero detection. Requires
-                    driver support.
+                    Turns Nyx into an access point: the target joins your SSID
+                    and you ARE the gateway. No spoofing is sent, so the
+                    network looks like a normal router. A device already on
+                    another Wi-Fi stays there. Requires Linux and an adapter
+                    that supports AP mode.
                   </p>
                   {enableWifiAp && (
                     <div className="mt-3 space-y-2 rounded border border-gray-700 bg-gray-950/60 p-2.5">
@@ -979,9 +981,10 @@ export function MitmPage() {
                       </label>
                       <p className="text-[10px] text-amber-400/90 leading-relaxed">
                         Use the SSID and passphrase of a network the target
-                        already trusts to make it join automatically. Use this
-                        only on an authorized engagement. An empty MAC list
-                        lets any device join the AP.
+                        already trusts to make it join automatically. Nyx cannot
+                        force a device to join a new network. Use this only on
+                        an authorized engagement. An empty MAC list lets any
+                        device join the AP.
                       </p>
                     </div>
                   )}

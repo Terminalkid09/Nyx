@@ -133,6 +133,31 @@ jobs:
             backend/api/routes/compliance.py \
             -q
 
+  ap-netns-simulation:
+    name: AP Redirect Simulation (network namespaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      # The AP path needs the real kernel: veth pairs, NAT, DNAT to loopback
+      # and SO_ORIGINAL_DST. Network namespaces give that without a WiFi card,
+      # so CI can exercise the rules a live AP would install.
+      - name: Install iptables
+        run: sudo apt-get update && sudo apt-get install -y iptables
+
+      - name: Run the AP network-namespace simulation
+        env:
+          PYTHONPATH: backend
+        run: sudo -E env "PATH=$PATH" python -m pytest backend/tests/test_wifi_ap_netns.py -q --timeout=180
+
   collaborator:
     name: Collaborator (Go)
     runs-on: ubuntu-latest
