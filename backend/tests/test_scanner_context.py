@@ -51,6 +51,30 @@ def test_context_mutates_query_duplicate_form_cookie_header_and_path():
     assert "/a/..%2F..%2Fetc%2Fpasswd" in mutated
 
 
+def test_context_rejects_xml_entity_expansion():
+    bomb = (
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE lolz [<!ENTITY lol "lol">'
+        '<!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">'
+        '<!ENTITY lol3 "&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;">'
+        '<!ENTITY lol4 "&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;">'
+        '<!ENTITY lol5 "&lol4;&lol4;&lol4;&lol4;&lol4;&lol4;&lol4;&lol4;&lol4;&lol4;">'
+        '<!ENTITY lol6 "&lol5;&lol5;&lol5;&lol5;&lol5;&lol5;&lol5;&lol5;&lol5;&lol5;">'
+        '<!ENTITY lol7 "&lol6;&lol6;&lol6;&lol6;&lol6;&lol6;&lol6;&lol6;&lol6;&lol6;">'
+        '<!ENTITY lol8 "&lol7;&lol7;&lol7;&lol7;&lol7;&lol7;&lol7;&lol7;&lol7;&lol7;">'
+        '<!ENTITY lol9 "&lol8;&lol8;&lol8;&lol8;&lol8;&lol8;&lol8;&lol8;&lol8;&lol8;">'
+        ']>'
+        '<root><value>&lol9;</value></root>'
+    )
+    context = RequestContext.from_event({
+        "method": "POST",
+        "url": "https://target.test/api",
+        "request_headers": {"Content-Type": "application/xml"},
+        "request_body": bomb,
+    })
+    assert context.parameters({"xml"}) == []
+
+
 def test_context_mutates_json_pointer():
     event = {
         "method": "POST",

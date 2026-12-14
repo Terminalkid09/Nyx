@@ -24,7 +24,9 @@ from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
-from xml.etree import ElementTree
+
+from defusedxml import ElementTree
+from defusedxml.common import DefusedXmlException
 
 # Inputs we never mutate: they describe the HTTP message itself or are set by
 # the transport, and changing them produces malformed requests rather than a
@@ -148,7 +150,9 @@ class RequestContext:
         elif "xml" in content_type.lower() and body.strip():
             try:
                 root = ElementTree.fromstring(body)
-            except ElementTree.ParseError:
+            except (ElementTree.ParseError, DefusedXmlException):
+                # Captured bodies are attacker-controlled. Reject entity
+                # expansion instead of letting a target exhaust the scanner.
                 root = None
             if root is not None:
                 for pointer, value in _walk_xml(root):
