@@ -188,7 +188,7 @@ not altered.
 2. Start capture. Generate traffic (`ping`, DNS, HTTP).
 3. Confirm the packet list, detail dissection, protocol frames (ARP, ICMP, DNS,
    TLS, HTTP), TCP/UDP streams and PCAP export.
-4. Stop capture. Captures need Npcap on Windows and root on Linux/macOS.
+4. Stop capture. Captures need Npcap on Windows and root on Linux.
 5. Packet rewriting (UDP policy, QUIC blocking) requires the elevated
    transparent transport and is exercised from **MITM**.
 

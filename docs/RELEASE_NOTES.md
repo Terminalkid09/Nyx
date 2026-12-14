@@ -27,13 +27,11 @@ checklist is green.
 
 - Windows: `Nyx-Setup-2.0.0.exe` (NSIS) and `Nyx 2.0.0.msi`
 - Linux: `Nyx-2.0.0.AppImage` and the `.deb` package
-- macOS: DMG
-- Checksums: `SHA256SUMS-Windows.txt`, `SHA256SUMS-Linux.txt`,
-  `SHA256SUMS-macOS.txt`
+- Checksums: `SHA256SUMS-Windows.txt`, `SHA256SUMS-Linux.txt`
 
-The builds are **unsigned**. Windows SmartScreen and macOS Gatekeeper may warn.
-Verify the SHA256 before you run an installer. The Windows app needs UAC because
-packet capture, spoofing and firewall changes need elevation.
+The builds are **unsigned**. Windows SmartScreen may warn. Verify the SHA256
+before you run an installer. The Windows app needs UAC because packet capture,
+spoofing and firewall changes need elevation.
 
 ## Upgrade and data
 

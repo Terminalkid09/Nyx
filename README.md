@@ -22,7 +22,7 @@
   <img src="https://img.shields.io/badge/Go-1.22-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.22" />
   <img src="https://img.shields.io/badge/C++17-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="C++17" />
   <img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License" />
-  <img src="https://img.shields.io/badge/platform-windows%20%7C%20macos%20%7C%20linux-brightgreen?style=flat-square" alt="Cross-platform" />
+  <img src="https://img.shields.io/badge/platform-windows%20%7C%20linux-brightgreen?style=flat-square" alt="Windows and Linux" />
 </p>
 
 ---
@@ -45,7 +45,7 @@ Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43
 
 ### Desktop (recommended)
 
-Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI, macOS DMG, Linux AppImage/deb. No Python required. The builds are unsigned: verify the SHA256 before running; Windows may show SmartScreen.
+Download the installer from [Releases](https://github.com/Terminalkid09/Nyx/releases). Windows NSIS/MSI and Linux AppImage/deb. No Python required. The builds are unsigned: verify the SHA256 before running; Windows may show SmartScreen.
 
 The packaged desktop uses token auth. **The Windows app needs UAC** (`requireAdministrator`). On Linux, regular proxy capture works out of the box. Transparent/LAN capture needs either the `.deb` plus `desktop/scripts/linux-setup.sh`, or the AppImage's one-time polkit helper (Settings → Linux capture), which installs a root-owned copy of the backend in `/opt/nyx`. See [docs/PACKAGING.md](docs/PACKAGING.md).
 

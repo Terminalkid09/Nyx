@@ -2,7 +2,7 @@
 
 > **Version:** 2.0.0
 > **Runtime:** Python 3.12–3.15 (3.15 primary)
-> **Platform:** Windows / macOS / Linux
+> **Platform:** Windows / Linux
 
 ---
 

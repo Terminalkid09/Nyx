@@ -109,9 +109,6 @@ because WinDivert, ARP/NDP spoofing and firewall changes need elevation. There
 is no partial-elevation build yet. Declining UAC means Nyx cannot start; that is
 a known limitation, not a bug in the installer.
 
-macOS builds are unsigned too. Gatekeeper warns on first launch; right-click →
-Open is the documented workaround. Notarization is not configured.
-
 ## Linux
 
 The release publishes an AppImage and a `.deb` for Ubuntu 24.04 x86_64. Both
@@ -187,8 +184,8 @@ checklist is for.
 
 ## Checksums
 
-Each release job uploads `SHA256SUMS-Windows.txt`, `SHA256SUMS-macOS.txt` or
-`SHA256SUMS-Linux.txt`. Verify with:
+Each release job uploads `SHA256SUMS-Windows.txt` or `SHA256SUMS-Linux.txt`.
+Verify with:
 
 ```bash
 sha256sum -c SHA256SUMS-Linux.txt
@@ -202,7 +199,6 @@ Get-FileHash .\Nyx-Setup-2.0.0.exe -Algorithm SHA256
 
 - NSIS/UAC has not been exercised in a non-elevated shell on a clean machine in
   this repository; the checklist above is the release gate.
-- macOS is unsigned and not notarized.
 - Auto-update has not been tested end to end; `latest.yml` is generated.
 - Linux capture requires either the `.deb` plus `linux-setup.sh` or the
   AppImage one-time helper; the helper is re-prompted after an update.
