@@ -109,8 +109,8 @@ bash benchmarks/run-zap-juice-shop.sh
 ```
 
 The script runs the official ZAP baseline container against the same Juice Shop
-instance. On Windows/macOS it reaches the host through
-`host.docker.internal`; on Linux it uses host networking. ZAP baseline is
+instance. On Windows it reaches the host through `host.docker.internal`; on
+Linux it uses host networking. ZAP baseline is
 passive by design, so its alert count is **not** directly comparable to Nyx's
 active SQLi/XSS checks. Record it as a baseline, not as a winner.
 

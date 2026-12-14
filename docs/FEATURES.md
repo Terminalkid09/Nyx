@@ -313,7 +313,7 @@ opt-in. These are the tools and the question each answers:
 | Tool | Question it answers | Status |
 |---|---|---|
 | **Comparer** | "What changed between these two responses?" | Shipped |
-| **Auto Exploit** | "Given this CWE/finding, what is a runnable PoC?" | Shipped. Generates PoCs for 22 CWE families (curl/Python/JS/HTML), can execute the probe, and can generate an **interactive system-terminal hand-off**. The script opens PowerShell, macOS Terminal or a Linux emulator, configures the target/parameter/injection and gives CMDi a command prompt and SQLi, path traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL a raw-payload prompt. It never auto-sends a target command; the operator types each line. It is HMAC-signed by the backend and verified by the Electron main process before it is written, so the renderer cannot inject its own script. **Open terminal** is available before generating or executing a PoC; curl/Python/JavaScript/HTML remain output formats for code generation, not console modes. The command console keeps `cd` across stateless requests. CSRF and missing-auth are PoC-only because a 200 response is not proof. |
+| **Auto Exploit** | "Given this CWE/finding, what is a runnable PoC?" | Shipped. Generates PoCs for 22 CWE families (curl/Python/JS/HTML), can execute the probe, and can generate an **interactive system-terminal hand-off**. The script opens PowerShell or a Linux terminal emulator, configures the target/parameter/injection and gives CMDi a command prompt and SQLi, path traversal/LFI, SSRF, SSTI, XXE, LDAP, XPath and NoSQL a raw-payload prompt. It never auto-sends a target command; the operator types each line. It is HMAC-signed by the backend and verified by the Electron main process before it is written, so the renderer cannot inject its own script. **Open terminal** is available before generating or executing a PoC; curl/Python/JavaScript/HTML remain output formats for code generation, not console modes. The command console keeps `cd` across stateless requests. CSRF and missing-auth are PoC-only because a 200 response is not proof. |
 | **Exploit Verifier** | "Is the injected response materially different from the baseline?" | Shipped. Sends baseline + injected, classifies status/body/time delta as confirmed/probable/unverified. It is evidence, not proof. |
 | **A/B Test** | "Does user B see user A's data, or does anonymous see it?" | Shipped. This is an access-control/IDOR differential, not UI experimentation: two identities plus an optional anonymous leg, same request, diffed response. It is useful precisely when a single-identity scanner cannot tell authorization from a shared public page. |
 | **Import API** | "I already have an OpenAPI document or a Burp export; can Nyx start from it?" | Shipped. Parses OpenAPI 2.0/3.x and Burp XML locally into an endpoint inventory with contract warnings; applying declared servers to the session scope is a separate opt-in. It sends no traffic. |
@@ -367,10 +367,10 @@ main Workflow.
   `persist:nyx-browser` partition. The browser provenance token is separate
   from the API token.
 - Windows builds request UAC (`requireAdministrator`) because MITM needs
-  firewall/forwarding/WinDivert. macOS/Linux packages are unsigned by default.
+  firewall/forwarding/WinDivert. Linux packages are unsigned by default.
 - Auto-update: `electron-updater` checks the configured GitHub release feed;
   download is explicit, not silent.
-- Installer artifacts: NSIS/MSI (Windows), DMG (macOS), AppImage/deb (Linux).
+- Installer artifacts: NSIS/MSI (Windows), AppImage/deb (Linux).
 
 ### Why SQLite by default, and when to use PostgreSQL
 
@@ -433,7 +433,7 @@ without bound, not because SQLite cannot handle 1000 rows.
 - The browser provenance token is per boot, not per tab; the API token is per
   window.
 - The installer/UAC/CA/LAN path is verified on the build machine; a clean-VM
-  matrix (Windows/macOS/Linux) is a release checklist item, not a CI job in
+  matrix (Windows/Linux) is a release checklist item, not a CI job in
   this repository. The documented E2E runs from source on the build machine.
 - Active checks are not all proven against one live target; see
   [TESTING.md](TESTING.md) for the exact matrix.

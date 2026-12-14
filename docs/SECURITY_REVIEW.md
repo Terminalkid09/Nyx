@@ -21,7 +21,7 @@
 
 - Tornado CVEs via **6.6.1** + `backend/scripts/install_deps.py`; CI/release use it.
 - XML untrusted parsing → **defusedxml** for crawler sitemap + Burp import; `DefusedXmlException` handled. The scanner context (`modules/scanner/context.py`) now also parses captured XML bodies with defusedxml and rejects entity expansion (billion-laughs regression test).
-- WiFi AP teardown no longer runs `pkill -f hostapd`/`pkill -f dnsmasq`; it stops only its own processes, removes its AP address and restores the previous IP-forwarding and `route_localnet` values. The generated configs live in a 0700 directory and are written 0600 because they contain the WPA passphrase; dnsmasq has no query log and writes no lease file, and hostapd does not log to syslog. dnsmasq no longer forwards DNS to itself, and macOS reports the manual Internet Sharing requirement instead of advertising a mode that cannot start.
+- WiFi AP teardown no longer runs `pkill -f hostapd`/`pkill -f dnsmasq`; it stops only its own processes, removes its AP address and restores the previous IP-forwarding and `route_localnet` values. The generated configs live in a 0700 directory and are written 0600 because they contain the WPA passphrase; dnsmasq has no query log and writes no lease file, and hostapd does not log to syslog. dnsmasq no longer forwards DNS to itself.
 - Weak hash calls in Decoder/Fuzzer/SQLi-blind marked **`usedforsecurity=False`** (not security hashes).
 - Frontend/desktop production vulns patched; React Router v7.
 - Packaged scanner check inclusion + Playwright fallback.

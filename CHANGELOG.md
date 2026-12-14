@@ -118,6 +118,9 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Changed
 
+- macOS is no longer a documented target. The supported desktop platforms are
+  Windows 11 and Ubuntu 24.04; macOS builds are not part of the support or
+  release documentation.
 - The release soak gate is now a **6-hour, all-component run**. It visits every
   one of the 41 shipped routes and probes the version, proxy capture, MITM,
   network, interceptor and active-scanner APIs on every sample. A 72-hour run
