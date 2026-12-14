@@ -26,6 +26,9 @@ class FakeEngine:
 
 class FakeAP:
     subnet = "192.168.42.0/24"
+    gateway = "192.168.42.1"
+    portal_url = "http://192.168.42.1/"
+    open_network = False
 
     def __init__(self, **kwargs):
         self.ssid = kwargs["ssid"]
@@ -130,6 +133,8 @@ async def test_ap_mode_skips_lan_spoofing(monkeypatch, linux_route):
     assert "cannot force a device to join" in message
     assert "192.168.42.0/24" in message
     assert "wifi ap" in message
+    assert "captive portal active" in message
+    assert "http://192.168.42.1/" in message
 
 
 @pytest.mark.asyncio

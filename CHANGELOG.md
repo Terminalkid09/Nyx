@@ -8,12 +8,20 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
-- **WiFi AP routing and join controls.** The MITM screen now exposes the AP
-  SSID, WPA passphrase and an optional MAC allowlist. Set the SSID/passphrase
-  of a network the target already trusts to let it join automatically, only on
-  an authorized engagement; Nyx does not discover or auto-connect arbitrary
-  nearby devices, and a device already on another Wi-Fi keeps using that
-  network. On Linux, AP start picks a /24 that does not overlap the uplink,
+- **WiFi AP routing and join controls.** The MITM screen exposes the AP SSID,
+  WPA passphrase, an open-network option and an optional MAC allowlist, plus a
+  **Scan nearby** list fed by `GET /api/mitm/wifi/networks` (`iw` on Linux,
+  `netsh` on Windows). Clone an SSID the target already saved, with the same
+  security type (WPA2 with its key, or open + open on Linux), and the device
+  joins by itself; a new SSID always needs one manual selection, and a device
+  already on another Wi-Fi keeps using that network. Nyx does not
+  auto-connect arbitrary devices. A **captive portal** now listens on the AP
+  gateway and answers the OS probe URLs (Android, Apple, Windows, Firefox),
+  so the sign-in sheet opens the CA download page without a typed IP. Only the
+  probe names and the gateway's port 80 stay local: all other HTTP/HTTPS still
+  reaches the transparent proxy, and a busy port disables the portal without
+  failing the AP. On Linux, AP start picks a /24 that does not overlap the
+  uplink,
   NATs the AP subnet through the uplink, DNATs TCP 80/443 to the proxy on
   127.0.0.1 (`route_localnet`, so the proxy stays off the LAN) and rejects
   UDP/443 so QUIC clients fall back to TCP/TLS. While the AP runs, DHCP/ARP/NDP
@@ -22,9 +30,10 @@ All notable, user-visible changes to Nyx. Format follows
   are deleted on stop; dnsmasq keeps no query log and no lease file. Teardown
   removes the rules and restores the address, forwarding and `route_localnet`.
   Windows still requires a hosted-network driver and ICS, and this machine's
-  driver does not support it. The AP path is verified only by offline unit
-  tests and a Linux network-namespace CI job; no live WiFi hardware test
-  exists yet.
+  driver does not support it; open clones are Linux-only there. The AP path is
+  verified only by offline unit tests (including a real loopback socket test of
+  the captive portal) and a Linux network-namespace CI job; no live WiFi
+  hardware test exists yet. Status: lab-ready, not field-proven.
 - **Format-aware active probes.** The shared `RequestContext`/`inject_param`
   layer now applies CMDi, SQLi, blind SQLi, path traversal, XSS, SSTI, LDAP,
   XPath and related checks to query, form, JSON, XML (text and attributes),

@@ -157,6 +157,22 @@ except OSError:
     print("blocked")
 """
 
+_PORTAL_SERVER = """
+import socket, sys
+address, port, status = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind((address, port))
+server.listen(1)
+open(status, "w").write("ready")
+conn, peer = server.accept()
+conn.recv(4096)
+conn.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: 9\\r\\nConnection: close\\r\\n\\r\\nportalok!")
+conn.close()
+server.close()
+open(status, "w").write("served")
+"""
+
 _NAT_SERVER = """
 import socket, sys
 address, port, status = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -175,7 +191,8 @@ open(status, "w").write(peer[0])
 
 _PROXY_PORT = _free_port()
 _RULES = WiFiAPManager._nat_commands(
-    AP_IF, UP_IF, subnet=AP_SUBNET, proxy_port=_PROXY_PORT
+    AP_IF, UP_IF, subnet=AP_SUBNET, proxy_port=_PROXY_PORT,
+    captive_portal=True, gateway=AP_ADDR,
 )
 
 
@@ -185,6 +202,7 @@ def lab(tmp_path_factory):
     (scripts / "tcp_client.py").write_text(_TCP_CLIENT)
     (scripts / "udp_client.py").write_text(_UDP_CLIENT)
     (scripts / "nat_server.py").write_text(_NAT_SERVER)
+    (scripts / "portal_server.py").write_text(_PORTAL_SERVER)
 
     forward = Path("/proc/sys/net/ipv4/ip_forward")
     localnet = Path(f"/proc/sys/net/ipv4/conf/{AP_IF}/route_localnet")
@@ -291,3 +309,26 @@ def test_forwarded_traffic_reaches_the_uplink_masqueraded(lab):
 def test_quic_is_rejected_on_the_ap_interface(lab):
     output = _client(CLI_NS, lab / "udp_client.py", PROBE_DST, 443)
     assert "blocked" in output
+
+
+def test_captive_portal_on_the_gateway_is_not_dnated(lab):
+    """The sign-in page must stay local: the DNAT would send it to the proxy."""
+    status = lab / "portal-status.txt"
+    server = subprocess.Popen(
+        [sys.executable, str(lab / "portal_server.py"), AP_ADDR, "80", str(status)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert _wait_for(status, "ready"), "portal stub did not start on the gateway"
+        output = _client(CLI_NS, lab / "tcp_client.py", AP_ADDR, 80)
+        assert "portalok!" in output, (
+            "traffic to the AP gateway was DNATed to the proxy instead of the portal"
+        )
+        assert _wait_for(status, "served")
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()

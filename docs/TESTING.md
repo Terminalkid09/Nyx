@@ -58,14 +58,19 @@ and proves on the real Linux kernel that:
 1. a client TCP connection to port 80 reaches a stub proxy on 127.0.0.1, and
    `SO_ORIGINAL_DST` still returns the site the client asked for;
 2. forwarded traffic reaches the uplink masqueraded with the uplink address;
-3. UDP/443 is rejected before the generic forwarding ACCEPT.
+3. UDP/443 is rejected before the generic forwarding ACCEPT;
+4. a request to the AP gateway on port 80 reaches a stub captive portal, not
+   the proxy DNAT (the sign-in page must stay local).
 
 The **AP Redirect Simulation** job in `.github/workflows/ci.yml` runs it with
 `sudo` on `ubuntu-latest`. It is skipped on Windows and without root. It does
 **not** start hostapd, does not use a WiFi adapter and does not associate a
 real client: the WiFi layer and a live AP remain untested. Offline unit tests
 cover validation, subnet selection, rule generation, file permissions, skip of
-DHCP/ARP spoofing when the AP is active, and cleanup.
+DHCP/ARP spoofing when the AP is active, cleanup, the open/cloned SSID config,
+the dnsmasq probe hijack and the SSID-scan parsers. The captive portal has a
+real-socket test: it starts on loopback and checks the Android/Apple/Windows
+probe redirects, the CA download, the escaped SSID and the busy-port fallback.
 
 ## Measured baseline (14 December 2026)
 

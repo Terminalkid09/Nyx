@@ -56,16 +56,19 @@ Requirements: PC and target on the same network; admin/root on the Nyx host.
    - **ARP reactive** — answers only when the target asks for the gateway;
      lowest traffic, recommended for modern phones.
    - **DHCP only** — rogue DHCP lease, no ARP.
-   - **WiFi AP** — the target joins Nyx's hotspot manually instead of being
-     spoofed. Enter the SSID/passphrase of a network the target already
-     trusts to let it join automatically; use only an authorized engagement.
-     Nyx does not discover or auto-connect arbitrary nearby devices, and a
-     device already connected to another Wi-Fi is not redirected: that is what
-     ARP/DHCP mode is for. Linux needs hostapd + dnsmasq + iptables, root, and
-     a WiFi adapter that is not the uplink (typically a USB adapter). AP start
-     picks a free /24, NATs through the uplink, DNATs TCP 80/443 to the proxy
-     on 127.0.0.1 and rejects UDP/443. While the AP runs, DHCP/ARP/NDP spoofing
-     is skipped. Windows needs a hosted-network driver and ICS.
+   - **WiFi AP** — the target joins Nyx's hotspot instead of being spoofed.
+     Use **Scan nearby** to list the SSIDs in range and pick one the target
+     already saved; a device joins that SSID by itself (same security type:
+     WPA2 with its key, or open + open). A new SSID always needs one manual
+     selection by the user, and a device connected to another Wi-Fi is not
+     redirected: that is what ARP/DHCP mode is for. A **captive portal** on the
+     AP gateway makes the phone open the CA page by itself after the join.
+     Use only an authorized engagement. Linux needs hostapd + dnsmasq +
+     iptables, root, and a WiFi adapter that is not the uplink (typically a USB
+     adapter). AP start picks a free /24, NATs through the uplink, DNATs TCP
+     80/443 to the proxy on 127.0.0.1 and rejects UDP/443. While the AP runs,
+     DHCP/ARP/NDP spoofing is skipped. Open clones are Linux-only; Windows
+     needs a hosted-network driver and ICS.
 
      **AP test status.** The AP rules are covered by offline unit tests and by
      `backend/tests/test_wifi_ap_netns.py`, which CI runs as root on Ubuntu

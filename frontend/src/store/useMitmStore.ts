@@ -32,6 +32,8 @@ interface MitmState {
   wifiApSsid: string
   /** WPA passphrase for the AP (8-63 characters). */
   wifiApPassphrase: string
+  /** Clone an open SSID the target already saved (Linux/hostapd only). */
+  wifiApOpen: boolean
   /** Optional comma-separated MAC allowlist for a target-scoped AP. */
   wifiApAllowedMacs: string
   /** Whether a scan has been attempted at least once */
@@ -62,6 +64,7 @@ interface MitmState {
   setEnableWifiAp: (v: boolean) => void
   setWifiApSsid: (v: string) => void
   setWifiApPassphrase: (v: string) => void
+  setWifiApOpen: (v: boolean) => void
   setWifiApAllowedMacs: (v: string) => void
   setScanning: (v: boolean) => void
   setScanAttempted: (v: boolean) => void
@@ -90,6 +93,7 @@ export const useMitmStore = create<MitmState>()(
       enableWifiAp: false,
       wifiApSsid: 'Nyx',
       wifiApPassphrase: 'nyxmitm2026',
+      wifiApOpen: false,
       wifiApAllowedMacs: '',
       scanAttempted: false,
 
@@ -146,6 +150,7 @@ export const useMitmStore = create<MitmState>()(
       setEnableWifiAp: (v) => set({ enableWifiAp: v }),
       setWifiApSsid: (v) => set({ wifiApSsid: v }),
       setWifiApPassphrase: (v) => set({ wifiApPassphrase: v }),
+      setWifiApOpen: (v) => set({ wifiApOpen: v }),
       setWifiApAllowedMacs: (v) => set({ wifiApAllowedMacs: v }),
       setScanning: (v) => set({ scanning: v }),
       setScanAttempted: (v) => set({ scanAttempted: v }),

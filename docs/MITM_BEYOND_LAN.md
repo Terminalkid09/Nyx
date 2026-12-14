@@ -12,11 +12,13 @@ WiFi AP mode (`modules/wifi_ap.py`), transparent WinDivert/iptables/pf,
 IP forwarding, firewall rules, the CA portal and RoE-scoped authorization.
 ARP/DHCP/NDP spoofing and the Linux transparent proxy path are exercised by
 the current test suite and lab. WiFi AP mode is implemented for Linux and
-Windows. Its Linux traffic path is simulated in CI with network namespaces
-(NAT, DNAT to the loopback proxy, `SO_ORIGINAL_DST`, QUIC reject, rollback),
-but no test has ever started hostapd on a real WiFi adapter or associated a
-real client. Nothing in the shipped product extends the interception point
-beyond the local segment yet.
+Windows. It can clone an SSID the target already saved (WPA2 or open) and it
+serves a captive portal on the AP gateway, so a joined device opens the CA
+page without typing an IP. Its Linux traffic path is simulated in CI with
+network namespaces (NAT, DNAT to the loopback proxy, `SO_ORIGINAL_DST`, QUIC
+reject, portal bypass, rollback), but no test has ever started hostapd on a
+real WiFi adapter or associated a real client. Nothing in the shipped product
+extends the interception point beyond the local segment yet.
 
 **Baseline rule.** Nyx must run somewhere and terminate the traffic. The goal
 is to avoid a *third* device besides Nyx + target + existing router, and to
@@ -121,13 +123,21 @@ out of scope under the no-extra-device constraint.
   dnsmasq keeps no query log or lease file, and hostapd does not log to
   syslog. It does **not** yet implement nftables isolation, per-client audit,
   shaping or lease healing. Windows hosted-network mode cannot enforce a MAC
-  allowlist. The target joins the SSID manually; use an SSID/passphrase the
-  target already trusts to make it join automatically, and only on an
-  authorized engagement. Nyx does not discover or auto-connect arbitrary
-  nearby devices, and a device already connected to another network is not
-  redirected. **Tested offline and in a Linux network-namespace CI job only;
-  no live AP hardware test exists.** The same allowlist logic would extend to
-  (a–d).
+  allowlist and cannot start an open clone.
+  **Join path.** `GET /api/mitm/wifi/networks` scans nearby SSIDs (Linux `iw`,
+  Windows `netsh`) so the operator can clone one the target already saved. A
+  saved WPA2 SSID with its key, or a saved open SSID on Linux, makes the device
+  join by itself; a new SSID always needs one manual selection, and a device
+  already connected to another network is not redirected. A captive portal on
+  the AP gateway answers the OS probe URLs (Android `generate_204`, Apple
+  `hotspot-detect.html`, Windows `connecttest.txt`, Firefox
+  `detectportal.firefox.com`) and offers the CA download, so the sign-in sheet
+  opens the page. Only those probe names and the gateway's port 80 are
+  answered locally; every other HTTP/HTTPS connection still reaches the
+  transparent proxy. Devices that use DNS-over-HTTPS, or that have the SSID
+  saved with a different security type, will not show the sheet.
+  **Tested offline and in a Linux network-namespace CI job only; no live AP
+  hardware test exists.** The same allowlist logic would extend to (a–d).
 - Never intercept a device that is not authorized. Legal scope comes before
   technique.
 
@@ -141,6 +151,28 @@ out of scope under the no-extra-device constraint.
 - **Privileges:** router admin access, `requireAdministrator`/sudo,
   Npcap/WinDivert.
 - **Legal:** RoE, out-of-scope targets and the threat model.
+
+## Presenting the AP path to a reviewer
+
+The AP path is labelled **lab-ready, not field-proven**. That label is the
+honest one, and it is also the stronger engineering story:
+
+- **Verified:** unit tests for validation, config generation, subnet choice,
+  rule ordering, MAC allowlists, file permissions and rollback; a real
+  loopback test of the captive portal; and a Linux kernel simulation of NAT,
+  loopback DNAT, `SO_ORIGINAL_DST`, QUIC reject and the portal bypass, run in
+  CI with `sudo` on every branch.
+- **Not verified:** a real hostapd start on a WiFi adapter, real client
+  association, driver AP mode, captive-portal detection on a physical phone,
+  and Windows hosted-network/ICS.
+- **Why it stays:** the feature is opt-in, clearly scoped, and every failure is
+  reported instead of hidden. It shows the difference between "works on my
+  laptop" and "has a reproducible test of the traffic path plus a written list
+  of what is untested". Removing it would remove the only zero-spoofing path
+  and the clearest example of that discipline.
+- **What to do next:** run the Kali + USB adapter procedure in
+  `docs/NYX_TEST_GUIDE.md`, record the result, and only then change the label
+  from lab-ready to field-tested.
 
 ## Recommendation
 

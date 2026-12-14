@@ -80,7 +80,10 @@ boundaries:
    DHCP/NDP/RA, WiFi AP mode and the WinDivert/iptables redirect. AP mode adds
    NAT and DNATs TCP 80/443 from the AP interface to the transparent listener
    on 127.0.0.1 (`route_localnet`); it does not expose the regular proxy on
-   the LAN. UDP/443 is rejected so browsers fall back to TCP/TLS. IP forwarding
+   the LAN. It can clone an SSID the target already saved, and a captive portal
+   on the AP gateway answers the OS probe names so the CA page opens by itself;
+   only the gateway's port 80 is exempt from the DNAT. UDP/443 is rejected so
+   browsers fall back to TCP/TLS. IP forwarding
    and the firewall are a fail-closed probe, and every change is rolled back on
    stop so the target recovers in seconds.
 3. **Transparent listener.** SNI/CONNECT, the TLS gate (decrypt only when the CA

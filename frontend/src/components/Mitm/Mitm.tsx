@@ -10,6 +10,8 @@ import {
   removeUdpRule,
   clearUdpPolicy,
   scanNetwork,
+  scanWifiNetworks,
+  WifiNetwork,
   removeCaFromHost,
   getCaStatus,
   CaStatus,
@@ -101,6 +103,10 @@ export function MitmPage() {
   const [udpPort, setUdpPort] = useState('')
   const [udpAction, setUdpAction] = useState<'drop' | 'pass'>('drop')
   const [udpSaving, setUdpSaving] = useState(false)
+  // SSID scan for the AP: clone a network the target already saved.
+  const [ssidOptions, setSsidOptions] = useState<WifiNetwork[]>([])
+  const [ssidScanning, setSsidScanning] = useState(false)
+  const [ssidScanError, setSsidScanError] = useState<string | null>(null)
 
   // CA removal from THIS PC (post-test cleanup)
   const [caRemoving, setCaRemoving] = useState(false)
@@ -133,6 +139,7 @@ export function MitmPage() {
     enableWifiAp,
     wifiApSsid,
     wifiApPassphrase,
+    wifiApOpen,
     wifiApAllowedMacs,
     scanning,
     scanAttempted,
@@ -152,6 +159,7 @@ export function MitmPage() {
     setEnableWifiAp,
     setWifiApSsid,
     setWifiApPassphrase,
+    setWifiApOpen,
     setWifiApAllowedMacs,
     setScanning,
     setScanAttempted,
@@ -224,6 +232,22 @@ export function MitmPage() {
     return e?.response?.data?.detail || e?.message || fallback
   }
 
+  const handleSsidScan = async () => {
+    setSsidScanning(true)
+    setSsidScanError(null)
+    try {
+      const result = await scanWifiNetworks()
+      setSsidOptions(result.networks ?? [])
+      setSsidScanError(result.error)
+    } catch (e: any) {
+      setSsidScanError(
+        e?.response?.data?.detail || e?.message || 'SSID scan failed'
+      )
+    } finally {
+      setSsidScanning(false)
+    }
+  }
+
   const handleStart = async () => {
     if (selectedIps.size === 0) return
     setLoading(true)
@@ -239,7 +263,9 @@ export function MitmPage() {
         ...(enableWifiAp
           ? {
               wifi_ap_ssid: wifiApSsid.trim() || 'Nyx',
-              wifi_ap_passphrase: wifiApPassphrase,
+              wifi_ap_passphrase: wifiApOpen ? '' : wifiApPassphrase,
+              wifi_ap_open: wifiApOpen,
+              wifi_ap_captive_portal: true,
               ...(wifiApAllowedMacs.trim()
                 ? {
                     wifi_ap_allowed_macs: wifiApAllowedMacs
@@ -941,34 +967,81 @@ export function MitmPage() {
                   <p className="text-[10px] text-gray-500 mt-1">
                     Turns Nyx into an access point: the target joins your SSID
                     and you ARE the gateway. No spoofing is sent, so the
-                    network looks like a normal router. A device already on
-                    another Wi-Fi stays there. Requires Linux and an adapter
-                    that supports AP mode.
+                    network looks like a normal router. A device joins on its
+                    own only if it already saved the SSID you advertise; a
+                    device on another Wi-Fi stays there. Requires Linux and an
+                    adapter that supports AP mode.
                   </p>
                   {enableWifiAp && (
                     <div className="mt-3 space-y-2 rounded border border-gray-700 bg-gray-950/60 p-2.5">
-                      <label className="block text-[10px] text-gray-400">
-                        AP SSID
+                      <div className="flex items-center justify-between">
+                        <label className="block text-[10px] text-gray-400">
+                          AP SSID (clone one the target knows)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleSsidScan}
+                          disabled={ssidScanning}
+                          className="text-[10px] text-purple-300 hover:text-purple-200 disabled:text-gray-600"
+                        >
+                          {ssidScanning ? 'Scanning…' : 'Scan nearby'}
+                        </button>
+                      </div>
+                      <input
+                        className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                        value={wifiApSsid}
+                        maxLength={32}
+                        onChange={(event) => setWifiApSsid(event.target.value)}
+                        placeholder="Nyx"
+                        spellCheck={false}
+                      />
+                      {ssidScanError && (
+                        <p className="text-[10px] text-red-400">
+                          {ssidScanError}
+                        </p>
+                      )}
+                      {ssidOptions.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {ssidOptions.slice(0, 8).map((network) => (
+                            <button
+                              key={network.ssid}
+                              type="button"
+                              onClick={() => setWifiApSsid(network.ssid)}
+                              title={`${network.security} · signal ${network.signal ?? '?'}%`}
+                              className="rounded border border-gray-700 bg-gray-900 px-1.5 py-1 text-[10px] text-gray-300 hover:border-purple-500"
+                            >
+                              {network.security === 'open' ? '○' : '●'}{' '}
+                              {network.ssid}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <label className="flex items-start gap-2 text-[10px] text-gray-400">
                         <input
-                          className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
-                          value={wifiApSsid}
-                          maxLength={32}
-                          onChange={(event) => setWifiApSsid(event.target.value)}
-                          placeholder="Nyx"
-                          spellCheck={false}
+                          type="checkbox"
+                          checked={wifiApOpen}
+                          onChange={(event) => setWifiApOpen(event.target.checked)}
+                          className="mt-0.5 accent-purple-600"
                         />
+                        <span>
+                          Open network (no password). Use it only to clone an
+                          open SSID the target already saved. Linux only, and
+                          more visible to nearby devices.
+                        </span>
                       </label>
-                      <label className="block text-[10px] text-gray-400">
-                        WPA passphrase (8-63 characters)
-                        <input
-                          className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
-                          type="password"
-                          value={wifiApPassphrase}
-                          maxLength={63}
-                          onChange={(event) => setWifiApPassphrase(event.target.value)}
-                          spellCheck={false}
-                        />
-                      </label>
+                      {!wifiApOpen && (
+                        <label className="block text-[10px] text-gray-400">
+                          WPA passphrase (8-63 characters)
+                          <input
+                            className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                            type="password"
+                            value={wifiApPassphrase}
+                            maxLength={63}
+                            onChange={(event) => setWifiApPassphrase(event.target.value)}
+                            spellCheck={false}
+                          />
+                        </label>
+                      )}
                       <label className="block text-[10px] text-gray-400">
                         Allowed MACs (optional, comma-separated)
                         <input
@@ -980,11 +1053,11 @@ export function MitmPage() {
                         />
                       </label>
                       <p className="text-[10px] text-amber-400/90 leading-relaxed">
-                        Use the SSID and passphrase of a network the target
-                        already trusts to make it join automatically. Nyx cannot
-                        force a device to join a new network. Use this only on
-                        an authorized engagement. An empty MAC list lets any
-                        device join the AP.
+                        Auto-join needs the SSID and the same security type the
+                        target already saved (the WPA key, or open + open).
+                        Nyx cannot force a device to join a new network. When a
+                        device joins, the sign-in sheet opens the CA page by
+                        itself. Use this only on an authorized engagement.
                       </p>
                     </div>
                   )}

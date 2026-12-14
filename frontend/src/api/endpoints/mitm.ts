@@ -100,7 +100,28 @@ export interface MitmStartRequest {
   enable_wifi_ap?: boolean
   wifi_ap_ssid?: string
   wifi_ap_passphrase?: string
+  /** Clone an open SSID the target already saved (Linux/hostapd only). */
+  wifi_ap_open?: boolean
+  /** Serve the sign-in page on the AP gateway (default true). */
+  wifi_ap_captive_portal?: boolean
   wifi_ap_allowed_macs?: string[]
+}
+
+export interface WifiNetwork {
+  ssid: string
+  security: 'open' | 'wep' | 'wpa' | 'wpa2' | 'wpa3' | string
+  signal: number | null
+}
+
+export interface WifiScanResult {
+  networks: WifiNetwork[]
+  interface: string | null
+  error: string | null
+}
+
+export async function scanWifiNetworks(): Promise<WifiScanResult> {
+  const { data } = await apiClient.get<WifiScanResult>('/api/mitm/wifi/networks')
+  return data
 }
 
 export async function getMitmStatus(): Promise<MitmStatus> {

