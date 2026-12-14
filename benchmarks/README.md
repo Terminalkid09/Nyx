@@ -196,13 +196,16 @@ category-group process lifetime is separate from the detection score and the
 the final SQLi false-positive fix; CMDi does not share that code path, but the
 run is not one atomic process.
 
-## Functional E2E and resource baseline (13 December 2026)
+## Functional E2E and resource baseline (14 December 2026)
 
 `cd desktop && npm run e2e` runs the real Electron shell, backend and proxy
-against `desktop/demo/target_server.py`. The last run passed **28/28 checks, 0
-skipped**: Repeater, Interceptor, WebSocket pause/edit/forward, active scanner,
-Crawler (**7 URLs, 3 forms**), Site Map directory discovery (**3 paths**),
-Attack Path (**98 nodes, 151 edges**), Intruder (**45/45 payload requests**),
+against `desktop/demo/target_server.py`. CI reaches **28/28 checks, 0 failed**
+when testfire.net is reachable. The 14 December local run was **27 passed, 1
+skipped, 0 failed** because the host could not reach the internet; the external
+testfire.net check was the skip. The suite covers Repeater, Interceptor,
+WebSocket pause/edit/forward, active scanner, Crawler (**7 URLs, 3 forms**),
+Site Map directory discovery (**3 paths**), Attack Path (**95 connected nodes
+of 98, 151 edges**), Intruder (**45/45 payload requests**),
 Recommendations, Reporter (**98 stored findings**), terminal hand-off,
 differential verifier, Auto Exploit (**8 probes**), A/B Test, OpenAPI import,
 Match & Replace, QUIC policy, external testfire.net and live RoE deactivation.

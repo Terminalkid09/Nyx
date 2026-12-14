@@ -144,7 +144,7 @@ network path, so it has explicit safety rails and rollback.
 | DHCP spoofing | Hands the target a gateway/DNS pointing at Nyx | Rogue-DHCP-first stealth mode; leases are healed on stop |
 | NDP / RA spoofing | IPv6 equivalent | Router Advertisement with a controlled lifetime |
 | DNS spoofing | Answers selected names with a controlled address | Used with the CA portal for transparent HTTPS |
-| WiFi AP mode | The target joins Nyx's hotspot | No spoofing at all; the strongest option when the target can join a network |
+| WiFi AP mode | The target joins Nyx's hotspot | No spoofing at all; the strongest option when the target can join a network. Linux needs hostapd + dnsmasq and root; Windows needs a hosted-network driver and ICS. The target joins manually, with no auto-connect. Only config-level tests exist; a live AP start is not in the current test report. |
 | WinDivert / iptables | Redirects TCP 80/443 into mitmproxy | Windows uses WinDivert; Linux uses nftables/iptables |
 | QUIC handling | `drop` (default) or `allow` | `drop` forces the TCP/TLS fallback that can be intercepted; `allow` preserves HTTP/3 and leaves it visible only passively |
 | CA portal | `http://<nyx-ip>:18081` install/remove pages and QR | Exempt from the API token so the target's browser can reach it |
@@ -417,6 +417,11 @@ without bound, not because SQLite cannot handle 1000 rows.
 
 - HTTP/3 is not decrypted; QUIC is blocked to force TCP fallback or observed
   passively.
+- WiFi AP mode is implemented for Linux and Windows but has no live-hardware
+  verification in the current test report. Linux AP Range enforces a MAC/DHCP
+  allowlist; Windows cannot. It does not auto-connect nearby devices: the
+  target joins the SSID manually. nftables isolation, `ap_isolate`, audit and
+  lease healing are not implemented.
 - WebSocket paused frames are in memory; the captured message history is
   persisted, the live pause is not.
 - Match & Replace trace is bounded (1000 rows / 30 days by default); raise the

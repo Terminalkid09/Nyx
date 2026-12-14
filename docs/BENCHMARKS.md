@@ -125,8 +125,9 @@ in section 7.
 ## 4. Feature E2E
 
 `cd desktop && npm run e2e` launches the real Electron shell, the real backend,
-the real proxy and a synthetic local target. Last run: **28 passed, 0 skipped,
-0 failed**.
+the real proxy and a synthetic local target. CI reaches **28/28** when
+testfire.net is reachable. The 14 December 2026 local run was **27 passed, 1
+skipped, 0 failed** because the host could not reach the external target.
 
 | Area | What the run proved | Measured result |
 |---|---|---|
@@ -139,7 +140,7 @@ the real proxy and a synthetic local target. Last run: **28 passed, 0 skipped,
 | Active scanner | SQLi and reflected XSS confirmed by real probes | sqli=1, xss=1 |
 | Crawler | live links and forms discovered | **7 URLs, 3 forms** |
 | Site Map | captured tree plus a real `content_discovery.txt` run | **3 paths from 79 requests** |
-| Attack Path | stored findings rendered as a bounded graph | **98 nodes, 151 edges** |
+| Attack Path | stored findings rendered as a bounded graph | **95 connected nodes of 98, 151 edges** |
 | Intruder | wordlist attack actually sent every payload | **45/45 requests** |
 | Recommendations | card explains itself and prefills the target tool | `generate_exploit` |
 | Reporter | JSON report generated from stored findings | **98 stored findings** |
@@ -151,6 +152,10 @@ the real proxy and a synthetic local target. Last run: **28 passed, 0 skipped,
 | QUIC | drop mode is default and HTTP/3 is not decrypted | OK |
 | External target | real network request reached testfire.net | HTTP 200 |
 | RoE deactivation | takes effect live without restarting the tool | OK |
+
+The external testfire.net row depends on network reachability. The 14 December
+2026 local gate skipped it because the host could not reach the internet; it is
+not evidence that the external check failed.
 
 The **98 stored findings** are not 98 distinct vulnerabilities: the synthetic
 target intentionally returns many passive/active findings in one session. The

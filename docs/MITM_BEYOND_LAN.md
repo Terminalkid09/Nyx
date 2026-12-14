@@ -10,8 +10,10 @@
 spoofing (`modules/arp_spoof.py`, `dns_spoof`, `dhcp_spoof`, `ndp_spoof`),
 WiFi AP mode (`modules/wifi_ap.py`), transparent WinDivert/iptables/pf,
 IP forwarding, firewall rules, the CA portal and RoE-scoped authorization.
-All of that works on a LAN. Nothing in the shipped product extends the
-interception point beyond it yet.
+ARP/DHCP/NDP spoofing and the Linux transparent proxy path are exercised by
+the current test suite and lab. WiFi AP mode is implemented for Linux and
+Windows, but the current test report does not exercise a live AP start. Nothing in the shipped product extends the
+interception point beyond the local segment yet.
 
 **Baseline rule.** Nyx must run somewhere and terminate the traffic. The goal
 is to avoid a *third* device besides Nyx + target + existing router, and to
@@ -105,9 +107,14 @@ out of scope under the no-extra-device constraint.
 - Signed RoE, target allowlist, time window, rate cap, exclusions and audit.
 - Hard enforcement everywhere: proxy, scanners, MITM, DHCP, AP, router
   forwarding, VPN `AllowedIPs` and sensor filtering.
-- **AP Range** uses MAC allowlisting (`macaddr_acl=1`), a DHCP allowlist,
-  nftables drops, refusal to start with an empty allowlist, `ap_isolate`,
-  audit, automatic teardown and lease healing. The same logic extends to (a–d).
+- **AP Range (partial).** Linux uses a hostapd MAC allowlist
+  (`macaddr_acl=1`), a dnsmasq known-host allowlist, refusal to start with an
+  empty allowlist, process teardown, and restoration of the AP address and
+  IP-forwarding state. It does **not** yet implement nftables drops,
+  `ap_isolate`, audit records or lease healing. Windows hosted-network mode
+  cannot enforce a MAC allowlist. The target joins the SSID manually; Nyx does
+  not auto-connect nearby devices. The same allowlist logic would extend to
+  (a–d).
 - Never intercept a device that is not authorized. Legal scope comes before
   technique.
 

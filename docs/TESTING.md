@@ -29,14 +29,17 @@ has **28 checks** covering version/executor contracts, per-window token, signed
 RoE and scope fail-closed, all 41 sidebar routes, docked browser provenance,
 WebSocket capture and edit, Repeater, History→Verifier, active
 scanner, Crawler (7 URLs/3 forms), Site Map directory
-discovery (3 paths), Attack Path (95 of 98 shown,
-151 edges), Intruder (45/45 requests), Recommendations
+discovery (3 paths), Attack Path (graph nodes and edges render; the first
+node selects its finding), Intruder (45/45 requests), Recommendations
 prefill, Reporter (98 stored findings), terminal
 hand-off, differential verifier, Auto Exploit
 (8 probes), A/B Test, OpenAPI import, Match & Replace,
 paused Interceptor, QUIC policy, an external
-testfire.net request and live RoE deactivation. Last run:
-**28 passed, 0 skipped**. This proves feature wiring, not detection coverage.
+testfire.net request and live RoE deactivation. CI reaches **28/28** when the
+network can reach testfire.net. The 14 December 2026 local run was
+**27 passed, 1 skipped, 0 failed**: the external testfire.net check was skipped
+because the host could not reach the internet. This proves feature wiring, not
+detection coverage.
 
 `cd desktop && NYX_SOAK_MINUTES=2 npm run soak` is a diagnostic. It cycles the
 main routes, checks health/capture at every sample and records backend RSS/CPU
@@ -46,14 +49,16 @@ last six-hour attempt was partial and must not be quoted as a pass. A short run
 also shows why the 350 MB total target is a stack limit: Electron is ~500 MiB
 and the backend ~172 MiB even when idle.
 
-## Measured baseline (13 December 2026)
+## Measured baseline (14 December 2026)
 
-- Backend full suite: **1,641 passed, 59 skipped** (~149 s). The 58 Docker
+- Backend full suite: **1,645 passed, 59 skipped** (~135 s). The 58 Docker
   integration tests are skipped unless `NYX_DOCKER_LAB` is set; they pass when
   the lab is running (58/58, 25.9 s).
 - Frontend: **75 passed** across 17 files; `tsc --noEmit` and production build
   pass.
-- Desktop E2E: **28/28**; Node syntax checks pass.
+- Desktop E2E: **27 passed, 1 skipped** locally when testfire.net is
+  unreachable; CI reaches **28/28** when it is reachable. Node syntax checks
+  pass.
 - Format/exploit/hand-off lab: **58/58**; the interactive hand-off accepted
   typed `id`, `pwd`, `recon`, `cd files`/`ls` and returned
   `uid=0(root)`/`/app`/`readme.txt` only inside the disposable container. One

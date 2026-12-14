@@ -9,12 +9,19 @@
 - `pip check` → no broken requirements.
 - `bandit -r backend` → noisy; triage below.
 - `go vet ./...` collaborator → clean.
-- Full backend **1487 passed, 1 skipped** after fixes.
+- Full backend **1,645 passed, 59 skipped** on 14 December 2026 (58 Docker tests skipped without the lab).
+
+## Current gate (14 December 2026)
+
+- `pip-audit` → no known vulnerabilities; `npm audit --omit=dev` → 0 for frontend and desktop.
+- Changed modules `modules/wifi_ap.py` and `modules/scanner/context.py` → Bandit reports no issues. The remaining global B501 `verify=False` hits are the intentional scanner TLS behaviour described below.
+- Backend full suite: **1,645 passed, 59 skipped**. Electron E2E: **27 passed, 1 skipped, 0 failed**; the skip is the external testfire.net check when the host has no internet.
 
 ## Fixed in this pass
 
 - Tornado CVEs via **6.6.1** + `backend/scripts/install_deps.py`; CI/release use it.
-- XML untrusted parsing → **defusedxml** for crawler sitemap + Burp import; `DefusedXmlException` handled.
+- XML untrusted parsing → **defusedxml** for crawler sitemap + Burp import; `DefusedXmlException` handled. The scanner context (`modules/scanner/context.py`) now also parses captured XML bodies with defusedxml and rejects entity expansion (billion-laughs regression test).
+- WiFi AP teardown no longer runs `pkill -f hostapd`/`pkill -f dnsmasq`; it stops only its own processes, removes its AP address and restores the previous IP-forwarding value. dnsmasq no longer forwards DNS to itself, and macOS reports the manual Internet Sharing requirement instead of advertising a mode that cannot start.
 - Weak hash calls in Decoder/Fuzzer/SQLi-blind marked **`usedforsecurity=False`** (not security hashes).
 - Frontend/desktop production vulns patched; React Router v7.
 - Packaged scanner check inclusion + Playwright fallback.

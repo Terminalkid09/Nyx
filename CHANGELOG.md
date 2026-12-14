@@ -109,6 +109,16 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- **WiFi AP teardown only stops Nyx's own processes.** It no longer runs
+  `pkill -f hostapd`/`pkill -f dnsmasq`, which could kill unrelated access
+  points on the same host. It removes only the AP address and restores the
+  previous IP-forwarding value. DNS no longer forwards to itself, hostapd and
+  dnsmasq are checked after start, and macOS reports that Internet Sharing
+  needs manual setup instead of offering a mode that always fails.
+- **Captured XML is parsed with defusedxml.** A malicious target could send an
+  entity-expansion body that made the scanner consume CPU and memory; the body
+  is now rejected and the request is left unscanned. The regression test uses a
+  billion-laughs payload.
 - Terminal hand-off content is normalized to LF before signing, so a Windows
   checkout's CRLF script is accepted by bash inside the Docker lab while the
   HMAC still covers exactly the written bytes.
