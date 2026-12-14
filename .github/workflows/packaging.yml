@@ -290,7 +290,9 @@ jobs:
             exit 1
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file docs/RELEASE_NOTES.md
             gh release upload "$TAG" "${assets[@]}" --clobber
           else
-            gh release create "$TAG" "${assets[@]}" --draft --title "Nyx $TAG" --generate-notes
+            gh release create "$TAG" "${assets[@]}" --draft --title "Nyx $TAG" \
+              --notes-file docs/RELEASE_NOTES.md
           fi

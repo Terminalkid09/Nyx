@@ -33,9 +33,11 @@ Nyx 2.0.0 · Python 3.12–3.15 (3.15 primary) · React 18 + Vite · Electron 43
 
 > **Production-readiness status.** The 2.0.0 builds are **unsigned** and this
 > branch is a release candidate. Windows/Ubuntu clean-install jobs and the
-> 72-hour soak are release gates, not completed claims; see
-> [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). Nyx is an
-> evidence-first, local-first workbench, **not a Burp feature-parity clone**.
+> **6-hour all-component soak** are release gates, not completed claims; see
+> [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). The production-ready
+> scope covers every shipped component **except the WiFi AP join path**, which
+> is lab-ready and not field-proven. Nyx is an evidence-first, local-first
+> workbench, **not a Burp feature-parity clone**.
 
 ---
 

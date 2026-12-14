@@ -42,12 +42,14 @@ because the host could not reach the internet. This proves feature wiring, not
 detection coverage.
 
 `cd desktop && NYX_SOAK_MINUTES=2 npm run soak` is a diagnostic. It cycles the
-main routes, checks health/capture at every sample and records backend RSS/CPU
-plus the Electron working set/CPU. A two-minute run passes and is useful for a
-memory floor, but the release gate is **6 hours** (`NYX_SOAK_MINUTES=360`). The
-last six-hour attempt was partial and must not be quoted as a pass. A short run
-also shows why the 350 MB total target is a stack limit: Electron is ~500 MiB
-and the backend ~172 MiB even when idle.
+same 41 routes as the E2E suite, probes the version, proxy capture, MITM,
+network, interceptor and active-scanner APIs at every sample, and records
+backend RSS/CPU plus the Electron working set/CPU. The release gate is **6
+hours** (`NYX_SOAK_MINUTES=360`) and fails when any route or component API was
+not covered. A 72-hour run is optional. The last six-hour attempt was partial
+and must not be quoted as a pass. A short run also shows why the 350 MB total
+target is a stack limit: Electron is ~500 MiB and the backend ~172 MiB even
+when idle.
 
 ## AP traffic-path simulation (no WiFi hardware)
 

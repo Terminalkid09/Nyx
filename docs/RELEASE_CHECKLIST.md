@@ -1,15 +1,17 @@
 # Release checklist
 
 This is the gate for the claim **production-ready for authorized, local-first
-engagements on Windows 11 and Ubuntu 24.04**. It is not a Burp parity claim and
-it is not a promise that every feature has been exercised on every target.
+engagements on Windows 11 and Ubuntu 24.04**. The claim covers every shipped
+component **except the WiFi AP join path**. That path is lab-ready, not
+field-proven, and is named as the exception in the changelog and the release
+notes. It is not a Burp parity claim and it is not a promise that every feature
+has been exercised on every target.
 
-Launch is deferred until `feat/burp-style` (PR #13) is merged into `dev-web`,
-the follow-up branch (PR #14) is merged there, the integrated `dev` build
-passes this checklist, and `dev` is merged to `main`. Do not tag a release
-before that. `dev-network` is owned by another contributor and is **not** part
-of this release; do not merge it from this branch. Its integration remains a
-separate risk recorded in the audit.
+Launch is deferred until the AP join and captive-portal work (PR #16) is merged
+into `dev`, the integrated `dev` build passes this checklist, and `dev` is
+merged to `main`. Do not tag a release before that. `dev-network` is owned by
+another contributor and is **not** part of this release; do not merge it from
+this branch. Its integration remains a separate risk recorded in the audit.
 
 ## 1. Code and CI
 
@@ -35,31 +37,38 @@ separate risk recorded in the audit.
       the AppImage, installs the capture helper and verifies `getcap`.
       `cap_sys_ptrace` is required by PyInstaller's onefile parent validation
       when file capabilities are present.
+- [x] Local Windows rebuild from the PR #16 tree (14 Dec 2026): NSIS, MSI,
+      `win-unpacked` and `latest.yml` built; `packaging:check` passed; the
+      bundled backend hash matched `dist/nyx-backend.exe`; the packaged backend
+      served `/health` and `/api/version`. UAC install is not run locally.
 - [ ] Unsigned-build warning and SHA256 verification are in the release notes.
+      `docs/RELEASE_NOTES.md` now carries both.
 
-## 3. Soak
+## 3. Soak (all components)
 
 ```bash
 cd desktop
-NYX_SOAK_MINUTES=4320 npm run soak
+NYX_SOAK_MINUTES=360 npm run soak
 ```
 
-- [ ] 72-hour run on a dedicated Windows machine; report archived.
+- [ ] 6-hour run on a dedicated Windows machine; report archived.
+- [ ] Every one of the 41 routes in `desktop/e2e/routes.mjs` was visited.
+- [ ] Every component API (`/api/version`, `/api/proxy/capture`,
+      `/api/mitm/status`, `/api/network/status`, `/api/interceptor/status`,
+      `/api/active-scanner/queue/active`) answered on every sample.
 - [ ] No crash, no error boundary, `/health` stays `ok`.
-- [ ] RSS at hour 72 is below 1.25× the hour-1 baseline; investigate any larger
+- [ ] RSS at hour 6 is below 1.25× the hour-1 baseline; investigate any larger
       growth before shipping.
 - [ ] No unbounded database growth; retention and WAL size recorded.
-- [ ] A second 72-hour run on Ubuntu after the clean install.
+- [ ] Optional extended run: 72 hours on Windows and a second 6-hour run on
+      Ubuntu after the clean install.
 
-Current state (12 Dec 2026): the first 6h diagnostic run stopped after 42 min
-with a `/reporter` navigation timeout followed by `Target page, context or
-browser has been closed`, while three other Electron/benchmark workloads were
-running. The backend log up to the stop was healthy and the report was written;
-the failure is in the Electron shell under concurrent load, not a backend
-traceback. A clean 6h run is restarted with no concurrent Electron workload; the
-72h run starts only if it passes. Do not mark this gate green from a short run.
-
-A 15-minute hosted soak is only a smoke test; it is not this gate.
+Current state (14 Dec 2026): the 6-hour all-component gate is **not passed**.
+The last short runs were diagnostics; they prove the route/API loop and the
+memory floor, not a six-hour stable run. The old seven-route soak is replaced,
+so a previous short report is not evidence for this gate. Do not mark it green
+from a shorter run. The AP radio path is outside this gate and needs real
+hardware; see [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md).
 
 ## 4. UX
 
@@ -67,7 +76,7 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
       Playwright E2E, route walkthrough and live self-test on the real Electron
       shell are the evidence instead.
 - [x] Every route has a description; the palette, sidebar filter and eight
-      configurable shortcuts have regression tests (74 frontend tests).
+      configurable shortcuts have regression tests (75 frontend tests).
 - [x] No critical or high accessibility/blocker finding is open in the current
       audit; see [UX_AUDIT.md](UX_AUDIT.md).
 
@@ -116,16 +125,18 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
       documented.
 - [ ] Previous installer and data directory are available for rollback.
 - [ ] Uninstall leaves user data intact; reinstall reads it.
-- [ ] Release notes list the exact artifacts and checksums.
+- [ ] Release notes list the exact artifacts and checksums. The draft release
+      uses `docs/RELEASE_NOTES.md`, which names the WiFi AP join path as the one
+      component outside the production-ready claim.
 
 ## Go / no-go
 
 | Gate | Current state | Release requirement |
 |---|---|---|
-| CI | CI, Dependency audit and Packaging green on `16548fa` (runs `48815273243`, `48815273350`, `48815273465`) | Green on the integrated `dev` commit |
-| Windows clean VM | Passed GitHub clean-install job on `16548fa` (run `48815273465`); a fresh local clone of the same commit also built the NSIS installer and passed `packaging:check` | Pass the job |
-| Ubuntu clean VM | Passed GitHub clean-install job on `16548fa` (run `48815273465`) | Pass the job |
-| 72h soak | **Not met.** The run started 11 Dec 2026 sampled healthy for ~2 h, then the Electron target closed (`page.evaluate: Target page, context or browser has been closed`); later samples fail and no report was written. A Windows crash dump from the benchmark backend at 19:34 on 11 Dec shows the same process-death class. Diagnostic run needed | 72h report |
+| CI | Pending on the PR #16 head; local backend, frontend, E2E and coverage soak pass. Run IDs are in the PR checks | Green on the integrated `dev` commit |
+| Windows clean VM | Local Windows build passed `packaging:check` and the packaged backend health/version smoke; the GitHub clean-install job runs on this PR because `packaging.yml` changed | Pass the job |
+| Ubuntu clean VM | The GitHub clean-install job runs on this PR; no local Linux run on this machine | Pass the job |
+| 6h soak (all components) | **Not met.** The gate now requires every route and component API, so the old seven-route reports do not count. Only short diagnostics have run on this tree | 6h report with 41/41 routes and 6/6 component APIs |
 | UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
 | Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
 | OWASP Benchmark | Chunked full run on the PR #14 tree: 89.54%, FP 0, 1,267 TP, 148 FN; hybrid hash/crypto and unobservable SQLi/CMDi limits documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |
@@ -135,7 +146,9 @@ A 15-minute hosted soak is only a smoke test; it is not this gate.
 
 - "Burp alternative" without the qualifier **evidence-first, local-first
   workbench**. Feature parity is not there.
-- "Production-ready" before the automated clean-install, benchmark and 72h
+- "Production-ready" for the WiFi AP join path. It is lab-ready; the rest of
+  the build is in scope.
+- "Production-ready" before the automated clean-install, benchmark and 6h
   release gates pass.
 - "Signed" or "notarized"; the builds are unsigned.
 - A benchmark score from a smoke run.

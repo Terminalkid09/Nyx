@@ -192,7 +192,8 @@ interval; the adapter is part of this repository, so its request mapping is
 reviewed as test code. The target address and lab setup are not reproducible
 from this repository alone. A single long-lived process was not used; the
 category-group process lifetime is separate from the detection score and the
-72-hour soak remains a release gate. The command-injection chunk was run before
+6-hour all-component soak remains a release gate; 72 hours is optional. The
+command-injection chunk was run before
 the final SQLi false-positive fix; CMDi does not share that code path, but the
 run is not one atomic process.
 

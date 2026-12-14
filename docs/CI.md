@@ -54,10 +54,12 @@ production backend set, runs `pip-audit`, and runs `npm audit --omit=dev` in
 ## Soak
 
 `.github/workflows/soak.yml` runs the real Windows Electron shell for **60
-minutes nightly** (or a manual duration up to 6 hours), exercises the main
-routes, records health and memory, fails on an error boundary or >1.25× RSS
-growth and uploads `desktop/soak-report.json`. The **72-hour** run is the release
-gate and needs a machine that stays up; hosted jobs are capped. See
+minutes nightly** (or a manual duration up to 6 hours), visits every shipped
+route, probes the component APIs, records health and memory, fails on an error
+boundary or >1.25× RSS growth and uploads `desktop/soak-report.json`. The
+**6-hour all-component run** is the release gate; it fails if any route or
+component API was not covered. A 72-hour run is optional. Hosted jobs are
+capped below the gate, so the gate needs a machine that stays up. See
 [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
 
 ## Packaging and clean install

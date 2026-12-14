@@ -452,8 +452,8 @@ Open follow-ups, not hidden gaps:
 
 - Migrate the remaining legacy active checks from query-only parsing to the
   shared matrix driver; the new families already use it.
-- Complete the 72-hour soak on a machine that stays awake and archive its
-  report.
+- Complete the 6-hour all-component soak on a machine that stays awake and
+  archive its report; the 72-hour run is optional.
 - Close the remaining benchmark gaps in `benchmarks/README.md`; unsupported
   categories stay counted as false negatives until section 13 ships. The four
   missing benchmark categories (hash, crypto, weak randomness, trust boundary)
@@ -633,8 +633,8 @@ Known weak areas to close in this pass:
 
 P0 blocks P1 and P2. P1 and P2 touch the same scanner tree, so they run in
 order rather than as parallel edits. P3 and P4 can run in parallel with the
-scanner work. P5 runs with every phase. P6 waits for the 72-hour soak. P7 is
-the last gate and is repeated on the final release commit.
+scanner work. P5 runs with every phase. P6 waits for the 6-hour all-component
+soak. P7 is the last gate and is repeated on the final release commit.
 
 Current state: P1 is implemented and tested (141 active checks; source-assisted
 hash/crypto, active weak-random/trust-boundary, reflected path). P2 is partial
@@ -642,7 +642,8 @@ hash/crypto, active weak-random/trust-boundary, reflected path). P2 is partial
 path reflection, XPath header/cookie); SQLi stored-procedure/enumeration cases
 and CMDi env-array cases are documented limits. P3 (E2E/axe/sidebar) and P6
 (demo) are not started. P7 is measured at 89.54% and remains a gate to repeat on
-the final release commit; the 6h and 72h soak gates are still open.
+the final release commit; the 6h soak gate is still open and the 72h run is
+optional.
 
 ### 13.6 Acceptance and reporting rules
 

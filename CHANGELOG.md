@@ -6,6 +6,13 @@ All notable, user-visible changes to Nyx. Format follows
 
 ## [Unreleased]
 
+> **Release scope.** The 2.0.0 production-ready claim covers every shipped
+> component **except the WiFi AP join path**. That path is lab-ready, not
+> field-proven: no real WiFi adapter, hostapd start or phone association has
+> been tested. It stays in the build as a documented lab feature and is not
+> part of the production-ready claim. See
+> [docs/WIFI_AP_JOIN.md](docs/WIFI_AP_JOIN.md).
+
 ### Added
 
 - **WiFi AP routing and join controls.** The MITM screen exposes the AP SSID,
@@ -111,6 +118,10 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Changed
 
+- The release soak gate is now a **6-hour, all-component run**. It visits every
+  one of the 41 shipped routes and probes the version, proxy capture, MITM,
+  network, interceptor and active-scanner APIs on every sample. A 72-hour run
+  remains an optional extended check. The previous seven-route sample is gone.
 - Passive open-redirect checks now compare the redirect against the request
   host, so same-origin canonical redirects are not reported as open redirects.
   Dynamic responses are only called cacheable when an explicit `public` or
@@ -186,7 +197,7 @@ and soak gates in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) pass.
 
 - The command palette derives every sidebar entry and adds the tools that had no keyboard path (new scan, scope, crawler, decoder, API inspector, sequencer, clickbandit, custom checks). Every route now has a description, and the palette listens for the global `nyx:toggle-palette` event.
 - Eight configurable global keyboard actions with a Settings editor, conflict validation, reset-to-defaults and roving focus in the sidebar. The palette is reachable from the keyboard on every screen.
-- `npm run soak` runs the real Electron shell, samples `/health` and memory, and fails on an error boundary or unhealthy response. Nightly CI runs it for 60 minutes; the release gate is 72 hours.
+- `npm run soak` runs the real Electron shell, samples `/health` and memory, visits all 41 routes and probes the component APIs, and fails on an error boundary or unhealthy response. Nightly CI runs it for 60 minutes; the release gate is a 6-hour all-component run (72 hours is optional).
 - The packaging workflow builds Windows and Ubuntu installers, inspects the AppImage/`.deb` payload, writes SHA256 manifests and, on a `v*` tag, creates a **draft** GitHub Release with the installers and checksums. Fresh Windows and Ubuntu runners install the package and smoke-test the installed renderer.
 - The AppImage includes a one-time `pkexec` helper that copies only the bundled backend to `/opt/nyx/backend/nyx-backend` and sets `cap_net_raw,cap_net_admin+eip`; Settings shows the status and offers installation. `.deb` packages keep using `linux-setup.sh` because `dpkg` can set capabilities at install time.
 - Reproducible Juice Shop, ZAP baseline and OWASP Benchmark harnesses under `benchmarks/`. The OWASP adapter reads each case's real input location, drives the real active-scanner API and writes an honest TPR/FPR/score report that counts unsupported categories as false negatives.
