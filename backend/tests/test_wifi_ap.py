@@ -56,6 +56,36 @@ class TestValidation:
             validate_iface(iface)
 
 
+class TestLifecycle:
+    def test_dnsmasq_uses_host_resolver_not_itself(self):
+        manager = WiFiAPManager(ssid="Nyx", passphrase="nyxmitm2026")
+        config = manager._dnsmasq_config("wlan0")
+        assert "no-resolv" not in config
+        assert "server=192.168.42.1" not in config
+
+    @pytest.mark.asyncio
+    async def test_linux_stop_does_not_kill_unrelated_services(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr("modules.wifi_ap.platform.system", lambda: "Linux")
+        monkeypatch.setattr(
+            subprocess, "run", lambda *args, **kwargs: calls.append(args[0])
+        )
+        manager = WiFiAPManager(ssid="Nyx", passphrase="nyxmitm2026")
+        manager._started = True
+        manager._iface = "wlan0"
+        await manager.stop()
+        assert calls, "Linux teardown should still run its own cleanup"
+        assert not any("pkill" in str(call) for call in calls)
+
+    def test_macos_requires_manual_setup(self, monkeypatch):
+        from modules.wifi_ap import is_supported
+
+        monkeypatch.setattr("modules.wifi_ap.platform.system", lambda: "Darwin")
+        result = is_supported()
+        assert result["supported"] is False
+        assert "manual" in result["reason"].lower()
+
+
 class TestWindowsCommand:
     @pytest.mark.asyncio
     async def test_start_uses_argv_without_shell(self, monkeypatch):

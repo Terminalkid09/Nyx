@@ -20,6 +20,7 @@ UI offers AP mode as an option; if unavailable it explains why.
 """
 import asyncio
 import logging
+import os
 import platform
 import re
 import shutil
@@ -117,7 +118,7 @@ def is_supported() -> dict:
         # Probe hostednetwork support via netsh (works on most Intel/Realtek).
         try:
             out = check_output_hidden(
-                "netsh wlan show drivers", shell=True, timeout=8,
+                ["netsh", "wlan", "show", "drivers"], shell=False, timeout=8,
                 stderr=subprocess.DEVNULL,
             ).decode("utf-8", errors="replace")
             if "Hosted network supported" in out and "Yes" in out:
@@ -130,9 +131,13 @@ def is_supported() -> dict:
         except Exception as e:
             return {"supported": False, "reason": f"Could not probe: {e}"}
     if sys_platform == "darwin":
+        # start() cannot enable Internet Sharing without user interaction.
+        # Report it as unsupported instead of offering a mode that always
+        # fails after the operator clicks Start.
         return {
-            "supported": True,
-            "reason": "macOS Internet Sharing (enable manually in System Settings)",
+            "supported": False,
+            "reason": "macOS requires manual Internet Sharing setup in "
+            "System Settings; Nyx cannot start the AP automatically.",
         }
     return {"supported": False, "reason": f"Unsupported platform: {sys_platform}"}
 
@@ -163,10 +168,13 @@ class WiFiAPManager:
             if self.allowed_macs is not None else None
         )
         self._running = False
+        self._started = False
         self._proc: subprocess.Popen | None = None
         self._dnsmasq_proc: subprocess.Popen | None = None
         self._hostapd_conf: str | None = None
         self._dnsmasq_conf: str | None = None
+        self._iface: str | None = None
+        self._ip_forward_before: str | None = None
 
     async def start(self) -> dict:
         """Start the AP. Returns status dict. Raises WiFiAPError on failure."""
@@ -183,7 +191,9 @@ class WiFiAPManager:
 
     async def stop(self) -> None:
         """Tear down the AP and restore the interface."""
+        was_started = self._started
         self._running = False
+        self._started = False
         if self._proc:
             try:
                 self._proc.terminate()
@@ -215,26 +225,36 @@ class WiFiAPManager:
                     pass
         sys_platform = _platform()
         try:
-            if sys_platform == "windows":
+            if sys_platform == "windows" and was_started:
+                # Do not stop a hosted network that another application owns.
                 run_hidden(
                     ["netsh", "wlan", "stop", "hostednetwork"],
                     shell=False, timeout=10, capture_output=True,
                 )
-            elif sys_platform == "linux":
-                for proc_name in ("hostapd", "dnsmasq"):
+            elif sys_platform == "linux" and was_started:
+                # Only our own Popen objects are terminated above. Never run
+                # pkill -f hostapd/dnsmasq: that kills unrelated AP services
+                # the operator may be running on the same machine.
+                if self._iface:
                     subprocess.run(
-                        ["pkill", "-f", proc_name], shell=False, timeout=10,
-                        capture_output=True,
+                        ["ip", "addr", "del", f"{_GATEWAY}/24", "dev", self._iface],
+                        shell=False, timeout=10, capture_output=True,
+                    )
+                if self._ip_forward_before == "0":
+                    subprocess.run(
+                        ["sysctl", "-w", "net.ipv4.ip_forward=0"],
+                        shell=False, timeout=10, capture_output=True,
                     )
         except Exception:
             pass
         self._hostapd_conf = None
         self._dnsmasq_conf = None
+        self._iface = None
+        self._ip_forward_before = None
         logger.info("WiFi AP stopped")
 
     async def _start_linux(self) -> dict:
         """hostapd + dnsmasq on Linux. Requires root."""
-        import os
         if os.geteuid() != 0:
             raise WiFiAPError(
                 "Linux AP mode requires root. Run Nyx as root (sudo)."
@@ -243,6 +263,13 @@ class WiFiAPManager:
         if not iface:
             raise WiFiAPError("No WiFi interface found for AP mode")
         iface = validate_iface(iface)
+        self._iface = iface
+        try:
+            self._ip_forward_before = Path(
+                "/proc/sys/net/ipv4/ip_forward"
+            ).read_text().strip()
+        except OSError:
+            self._ip_forward_before = None
 
         # Target-scoped AP: hostapd serves only the MACs in the accept file,
         # and dnsmasq only leases to hosts it knows. Config is generated from
@@ -260,6 +287,9 @@ class WiFiAPManager:
         Path(self._dnsmasq_conf).write_text(self._dnsmasq_config(iface))
 
         try:
+            # Mark the manager as owning system state before the first
+            # mutation, so a failure below runs the cleanup path.
+            self._started = True
             subprocess.run(["ip", "link", "set", iface, "up"],
                            shell=False, check=True, timeout=10)
             subprocess.run(
@@ -272,10 +302,23 @@ class WiFiAPManager:
                 ["hostapd", self._hostapd_conf],
                 shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
+            # Popen only proves the fork succeeded. Catch a driver/config
+            # failure here instead of reporting an AP that is not running.
+            await asyncio.sleep(0.7)
+            if self._proc.poll() is not None:
+                raise WiFiAPError(
+                    "hostapd exited immediately; the interface may be busy "
+                    "or the driver may not support AP mode"
+                )
             self._dnsmasq_proc = subprocess.Popen(
                 ["dnsmasq", f"--conf-file={self._dnsmasq_conf}"],
                 shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
+            await asyncio.sleep(0.3)
+            if self._dnsmasq_proc.poll() is not None:
+                raise WiFiAPError(
+                    "dnsmasq exited immediately; UDP/67 may be in use"
+                )
             self._running = True
             return {
                 "status": "ok",
@@ -283,11 +326,13 @@ class WiFiAPManager:
                 "ssid": self.ssid,
                 "gateway": _GATEWAY,
                 "dhcp_range": _DHCP_RANGE,
-                "note": "Target connects to the 'Nyx' SSID — no spoofing, "
-                "zero detection. Set the proxy to 192.168.42.1:8080 on the "
-                "target, or use DHCP option 252 (WPAD) for automatic proxy.",
+                "note": "Target connects to the 'Nyx' SSID — no spoofing. "
+                "Set the proxy to 192.168.42.1:8080 on the target.",
             }
         except Exception as e:
+            await self.stop()
+            if isinstance(e, WiFiAPError):
+                raise
             raise WiFiAPError(f"Linux AP start failed: {e}")
 
     def _hostapd_config(self, iface: str) -> str:
@@ -315,13 +360,13 @@ class WiFiAPManager:
 
     def _dnsmasq_config(self, iface: str) -> str:
         """Render dnsmasq.conf, including the DHCP allowlist when scoped."""
+        # Let dnsmasq use the host resolver. "no-resolv" plus server=gateway
+        # makes dnsmasq forward to itself, so DNS never resolves for clients.
         lines = [
             f"interface={iface}",
             f"dhcp-range={_DHCP_RANGE}",
             f"dhcp-option=3,{_GATEWAY}",
             f"dhcp-option=6,{_GATEWAY}",
-            "no-resolv",
-            f"server={_GATEWAY}",
             "log-queries",
         ]
         if self.allowed_macs is not None:
@@ -345,6 +390,9 @@ class WiFiAPManager:
                  f"ssid={self.ssid}", f"key={self.passphrase}"],
                 shell=False, check=True, timeout=15, capture_output=True,
             )
+            # The hosted-network settings now belong to this manager; a
+            # failure on the start call must stop them again.
+            self._started = True
             run_hidden(
                 ["netsh", "wlan", "start", "hostednetwork"],
                 shell=False, check=True, timeout=15, capture_output=True,
@@ -361,29 +409,29 @@ class WiFiAPManager:
                 "(Control Panel > Network > Adapter > Sharing).",
             }
         except subprocess.CalledProcessError as e:
+            await self.stop()
             raise WiFiAPError(
                 f"Windows hosted network failed (driver may not support it): {e}"
             )
         except Exception as e:
+            await self.stop()
             raise WiFiAPError(f"Windows AP start failed: {e}")
 
     @staticmethod
     def _find_wifi_iface_linux() -> str | None:
         """Find a WiFi interface (wlan0, wlpXsY) on Linux."""
         try:
-            out = check_output_hidden(
-                "ls /sys/class/net/", shell=True, timeout=5
-            ).decode().split()
-            for iface in out:
+            for iface in os.listdir("/sys/class/net"):
                 if iface.startswith(("wlan", "wl", "wlp", "wifi")):
                     return iface
-            # Fallback: iw dev
+            # Fallback: iw dev, without a shell pipeline.
             out = check_output_hidden(
-                "iw dev 2>/dev/null | grep Interface | awk '{print $2}'",
-                shell=True, timeout=5,
-            ).decode().split()
-            if out:
-                return out[0]
+                ["iw", "dev"], shell=False, timeout=5
+            ).decode()
+            for line in out.splitlines():
+                fields = line.strip().split()
+                if len(fields) >= 2 and fields[0] == "Interface":
+                    return fields[1]
         except Exception as e:
             logger.debug("WiFi iface detection failed: %s", e)
         return None
