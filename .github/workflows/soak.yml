@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: 'Soak duration in minutes (15-360; 72h is the local release gate)'
+        description: 'Soak duration in minutes (15-360; 360 is the six-hour release gate)'
         required: false
         default: '60'
   schedule:
-    # Nightly one-hour leak check on the real Windows shell. The 72-hour run is
-    # the release gate and needs a machine that stays up; hosted jobs are
-    # capped well below that.
+    # Nightly one-hour leak check on the real Windows shell. The six-hour
+    # all-component run is the release gate and needs a machine that stays up;
+    # hosted jobs are capped at 360 minutes.
     - cron: '0 3 * * *'
 
 permissions:

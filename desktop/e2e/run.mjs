@@ -36,6 +36,7 @@ import {
   startTarget,
   waitFor,
 } from './harness.mjs'
+import { routeSmoke } from './routes.mjs'
 
 const artifacts = process.env.NYX_E2E_ARTIFACTS || path.join(here, 'artifacts')
 const results = []
@@ -92,50 +93,6 @@ async function curlProxyInBackground(app, url, options = {}) {
   const done = new Promise((resolve) => child.on('exit', () => resolve({ body: stdout, stderr })))
   return { child, done }
 }
-
-const routeSmoke = [
-  ['/dashboard', 'Dashboard'],
-  ['/workbench?tool=history', 'Workbench'],
-  ['/workbench?tool=repeater', 'Repeater'],
-  ['/workbench?tool=intruder', 'Intruder'],
-  ['/workbench?tool=scanner', 'Active Scanner'],
-  ['/workbench?tool=browser', 'Browser'],
-  ['/recommendations', 'Recommendations'],
-  ['/projects', 'Projects'],
-  ['/organizer', 'Organizer'],
-  ['/reporter', 'Reporter'],
-  ['/sitemap', 'Site Map'],
-  ['/network', 'Network'],
-  ['/mitm', 'MITM'],
-  ['/interceptor', 'Interceptor'],
-  ['/match-replace', 'Match'],
-  ['/websocket', 'WebSocket'],
-  ['/scanner', 'Findings'],
-  ['/content-discovery', 'Discovery'],
-  ['/automation', 'AutoScan'],
-  ['/live-audit', 'Live Audit'],
-  ['/comparer', 'Comparer'],
-  ['/auto-exploit', 'Auto Exploit'],
-  ['/verifier', 'Exploit Verifier'],
-  ['/ab-test', 'A/B Test'],
-  ['/import', 'Import API'],
-  ['/attack-path', 'Attack Path'],
-  ['/ws-messages', 'WebSocket'],
-  ['/triage', 'Triage'],
-  ['/auth-scan', 'Auth'],
-  ['/scan-policies', 'Scan Policies'],
-  ['/automations', 'Automations'],
-  ['/inspector', 'Inspector'],
-  ['/search', 'Search'],
-  ['/proxy-config', 'Proxy'],
-  ['/settings', 'Settings'],
-  ['/auth', 'Authentication'],
-  ['/session', 'Session'],
-  ['/scan-jobs', 'Scan Jobs'],
-  ['/compliance', 'Compliance'],
-  ['/roe', 'Rules of Engagement'],
-  ['/metrics', 'Metrics'],
-]
 
 async function webviewEval(app, script) {
   // Evaluate in the docked <webview>. Playwright does not reliably await a
