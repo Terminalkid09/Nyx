@@ -9,6 +9,10 @@ The `.drawio` file is the editable source; the `.svg` and `.png` files next to
 it are generated artifacts for GitHub and slides. Do not edit the SVG/PNG by
 hand: change the `.drawio`, re-export, and commit all three formats.
 
+The AP join path has a closer view in [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md):
+that document contains a flow diagram and a sequence diagram for the SSID
+clone, the DHCP lease, the captive portal and the DNAT to the proxy.
+
 | Diagram | Question it answers | Source |
 |---|---|---|
 | System architecture | Which processes exist, how the Electron shell talks to the backend, where traffic and data live | [`diagrams/system-architecture.drawio`](diagrams/system-architecture.drawio) |
@@ -83,7 +87,8 @@ boundaries:
    the LAN. It can clone an SSID the target already saved, and a captive portal
    on the AP gateway answers the OS probe names so the CA page opens by itself;
    only the gateway's port 80 is exempt from the DNAT. UDP/443 is rejected so
-   browsers fall back to TCP/TLS. IP forwarding
+   browsers fall back to TCP/TLS. The complete AP path is in
+   [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md). IP forwarding
    and the firewall are a fail-closed probe, and every change is rolled back on
    stop so the target recovers in seconds.
 3. **Transparent listener.** SNI/CONNECT, the TLS gate (decrypt only when the CA

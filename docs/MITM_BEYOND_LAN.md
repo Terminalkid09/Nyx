@@ -1,9 +1,12 @@
 # MITM Beyond the LAN — Four Strategies
 
-> **Status:** technical analysis, not an implemented feature. This document
-> answers four questions: does a strategy need another device, what is free,
-> what can Nyx actually see, and how are scope and the RoE preserved once the
-> target is outside the local segment.
+> **Status:** technical analysis plus the implemented WiFi AP path. Strategies
+> (a)–(d) are still analysis, not shipped. The AP join and captive portal are
+> implemented; see [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md) for the complete
+> feature, its test evidence and its limits. This document answers four
+> questions: does a strategy need another device, what is free, what can Nyx
+> actually see, and how are scope and the RoE preserved once the target is
+> outside the local segment.
 
 **Today.** Nyx intercepts traffic on the segment where it runs: local MITM
 (`backend/api/routes/mitm.py`, `backend/core/proxy/engine.py`), ARP/DHCP/NDP
@@ -137,7 +140,10 @@ out of scope under the no-extra-device constraint.
   transparent proxy. Devices that use DNS-over-HTTPS, or that have the SSID
   saved with a different security type, will not show the sheet.
   **Tested offline and in a Linux network-namespace CI job only; no live AP
-  hardware test exists.** The same allowlist logic would extend to (a–d).
+  hardware test exists.** When the MAC allowlist is omitted the AP serves
+  every client that joins, and an open clone with no allowlist is reachable by
+  nearby devices; use the allowlist or stop the AP after the test. The same
+  allowlist logic would extend to (a–d).
 - Never intercept a device that is not authorized. Legal scope comes before
   technique.
 

@@ -123,6 +123,7 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |
 | [docs/TESTING.md](docs/TESTING.md) | Track 1/2/3, test targets |
 | [docs/TESTING_MITM.md](docs/TESTING_MITM.md) | MITM simulation + CA on/off |
+| [docs/WIFI_AP_JOIN.md](docs/WIFI_AP_JOIN.md) | WiFi AP join: SSID clone, captive portal, limits, security |
 | [docs/SECURITY.md](docs/SECURITY.md) | security posture + Tornado + production/dev-only |
 | [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) | tools run + fixes + Bandit triage |
 | [docs/PACKAGING.md](docs/PACKAGING.md) | PyInstaller/Electron packaging |

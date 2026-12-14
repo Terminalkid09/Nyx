@@ -33,7 +33,8 @@ All notable, user-visible changes to Nyx. Format follows
   driver does not support it; open clones are Linux-only there. The AP path is
   verified only by offline unit tests (including a real loopback socket test of
   the captive portal) and a Linux network-namespace CI job; no live WiFi
-  hardware test exists yet. Status: lab-ready, not field-proven.
+  hardware test exists yet. Status: lab-ready, not field-proven. Full guide,
+  limits and security notes: `docs/WIFI_AP_JOIN.md`.
 - **Format-aware active probes.** The shared `RequestContext`/`inject_param`
   layer now applies CMDi, SQLi, blind SQLi, path traversal, XSS, SSTI, LDAP,
   XPath and related checks to query, form, JSON, XML (text and attributes),

@@ -41,7 +41,7 @@
         <mxCell id="dhcp" value="DHCP / NDP spoof&#10;gateway + DNS&#10;RA for IPv6" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
           <mxGeometry x="20" y="145" width="260" height="70" as="geometry" />
         </mxCell>
-        <mxCell id="ap" value="WiFi AP mode&#10;target joins Nyx directly&#10;(no spoofing)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
+        <mxCell id="ap" value="WiFi AP mode&#10;clone a saved SSID&#10;target joins; no spoofing" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
           <mxGeometry x="20" y="230" width="260" height="70" as="geometry" />
         </mxCell>
         <mxCell id="windivert" value="WinDivert / iptables&#10;redirect TCP 80/443 to the&#10;transparent listener" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
@@ -49,6 +49,9 @@
         </mxCell>
         <mxCell id="forward" value="IP forwarding + firewall&#10;fail-closed probe&#10;rollback on stop" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;" vertex="1" parent="redirect-panel">
           <mxGeometry x="20" y="405" width="260" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="portal" value="Captive portal on gateway :80&#10;OS probes → sign-in page&#10;probe + CA stay local" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a8a;dashed=1;" vertex="1" parent="redirect-panel">
+          <mxGeometry x="20" y="490" width="260" height="70" as="geometry" />
         </mxCell>
 
         <mxCell id="proxy-panel" value="3 · mitmproxy transparent listener :8080" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f3ff;strokeColor=#c4b5fd;verticalAlign=top;align=left;spacingLeft=12;spacingTop=8;fontStyle=1;fontSize=14;fontColor=#4c1d95;" vertex="1" parent="1">

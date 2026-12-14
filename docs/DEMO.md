@@ -112,7 +112,8 @@ when the opening screens change.
 | `09b-auto-exploit.png` | Auto Exploit probes |
 | `09c-ab-test.png` | A/B Test authorization diff |
 | `09d-import.png` | Import API endpoint inventory |
-| `10-mitm.png` | MITM tools and controls |
+| `10-mitm.png` | MITM tools and controls (before the AP join panel was added) |
+| `captive-portal.png` | Real captive portal page served on loopback, with a test SSID |
 | `10b-network.png` | Network and passive capture |
 | `11-roe.png` | Rules of Engagement |
 
@@ -125,7 +126,8 @@ node e2e/run.mjs
 
 The suite starts the vulnerable local target itself, launches the real Electron
 app with `API_REQUIRE_SESSION_TOKEN=1` and random API/proxy ports, and asserts
-21 checks. Current result: **21 passed, 0 skipped, 0 failed**. It covers:
+28 checks. Current result: **28/28 in CI**; the local run is 27 passed and 1
+skipped when testfire.net is unreachable. It covers:
 
 - version and executor capabilities;
 - the per-window child token (the boot token stays in the main process);
@@ -152,7 +154,7 @@ local and deterministic.
 
 The tours are not only local scripts:
 
-- **Every push/PR:** `.github/workflows/ci.yml` runs the real 21-check E2E
+- **Every push/PR:** `.github/workflows/ci.yml` runs the real 28-check E2E
   suite in `desktop-e2e` and the quick tour in `desktop-tour` on
   `windows-latest`, as two isolated jobs. Each uploads its own screenshots;
   the tour does not record video on the hosted runner.
@@ -199,6 +201,11 @@ It does not drive the installer or the UAC prompt.
 
 - The full tour proves the recorded flow, not every feature or every active
   check against every target.
+- The tour predates the **WiFi AP join** panel (`Scan nearby`, open clone,
+  captive portal). No screenshot or video shows that panel. The only new image
+  is `captive-portal.png`, a real portal page served on loopback. Its behavior
+  is documented in [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md) and covered by unit
+  tests, not by the recording.
 - External testfire can be unavailable; the suite marks that check skipped.
 - Installer/UAC/CA/LAN behavior is not exercised from a clean virtual machine in
   this repository. The installed smoke attaches to an already-running build.

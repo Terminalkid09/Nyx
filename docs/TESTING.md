@@ -51,6 +51,9 @@ and the backend ~172 MiB even when idle.
 
 ## AP traffic-path simulation (no WiFi hardware)
 
+The complete feature, its limits and the live-hardware procedure are in
+[`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md). This section records the test contract.
+
 `backend/tests/test_wifi_ap_netns.py` creates two network namespaces joined by
 veth pairs, applies the exact rules `WiFiAPManager._nat_commands()` generates,
 and proves on the real Linux kernel that:
@@ -74,8 +77,8 @@ probe redirects, the CA download, the escaped SSID and the busy-port fallback.
 
 ## Measured baseline (14 December 2026)
 
-- Backend full suite: **1,666 passed, 63 skipped** (~127 s). The four new
-  skips are the Linux-only AP network-namespace tests plus the POSIX file-mode
+- Backend full suite: **1,689 passed, 64 skipped** (~3 min). The AP-related
+  skips are the four Linux-only network-namespace tests and the POSIX file-mode
   check on Windows. The 58 Docker
   integration tests are skipped unless `NYX_DOCKER_LAB` is set; they pass when
   the lab is running (58/58, 25.9 s).
