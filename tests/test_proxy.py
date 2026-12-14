@@ -32,7 +32,7 @@ def test_api_endpoints():
     print("\n=== Step 3: API Endpoints Test ===")
     endpoints = [
         ("GET", "/api/sessions"),
-        ("GET", "/api/requests"),
+        ("GET", "/api/workbench/history"),
         ("GET", "/api/findings"),
         ("GET", "/api/match-replace/"),
         ("GET", "/api/triage/findings/recent?hours=48"),

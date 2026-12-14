@@ -589,10 +589,14 @@ async def export_pcap():
 
 @router.websocket("/ws/live")
 async def websocket_live(websocket: WebSocket):
-    from core.api_auth import validate_ws_origin
+    from core.api_auth import validate_ws_origin, validate_ws_token
 
     if not validate_ws_origin(websocket):
         logger.warning("Rejected network WebSocket from foreign origin")
+        await websocket.close(code=1008)
+        return
+    if not validate_ws_token(websocket):
+        logger.warning("Rejected network WebSocket without a valid session token")
         await websocket.close(code=1008)
         return
 

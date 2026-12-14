@@ -3,7 +3,7 @@ import logging
 import platform
 import random
 import socket
-import subprocess
+from core.proc import check_output_hidden
 import time
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ def _get_local_ip(remote_host: str = "8.8.8.8") -> str:
     sys_platform = platform.system().lower()
     try:
         if sys_platform == "windows":
-            out = subprocess.check_output("ipconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden("ipconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
             for line in out.splitlines():
                 if "IPv4" in line or "IP Address" in line:
                     parts = line.strip().split(":")
@@ -39,13 +39,13 @@ def _get_local_ip(remote_host: str = "8.8.8.8") -> str:
                         if ip and not ip.startswith("127."):
                             return ip
         elif sys_platform == "linux":
-            out = subprocess.check_output(["hostname", "-I"], timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden(["hostname", "-I"], timeout=5).decode("utf-8", errors="replace")
             ips = out.strip().split()
             for ip in ips:
                 if ip and not ip.startswith("127."):
                     return ip
         elif sys_platform == "darwin":
-            out = subprocess.check_output(["ifconfig"], timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden(["ifconfig"], timeout=5).decode("utf-8", errors="replace")
             for line in out.splitlines():
                 if "inet " in line and "127.0.0.1" not in line:
                     parts = line.strip().split()
@@ -65,6 +65,63 @@ def _get_mac(ip: str, timeout: float = 1.5) -> str | None:
             return rcv[Ether].src
     except Exception as e:
         logger.debug("Failed to get MAC for %s: %s", ip, e)
+    return None
+
+
+def _get_local_mac(local_ip: str | None = None) -> str | None:
+    """Return the MAC address of the interface that owns ``local_ip``.
+
+    Unlike :func:`_get_mac`, this does NOT send an ARP probe for our own IP
+    (which never gets answered and therefore always failed). It reads the
+    interface table directly via psutil, so it works even when libpcap /
+    raw sockets are unavailable. Falls back to the first non-loopback
+    interface, then to ``uuid.getnode()``.
+    """
+    try:
+        import psutil
+        import socket
+
+        target_iface: str | None = None
+        if local_ip and local_ip != "127.0.0.1":
+            for iface, addrs in psutil.net_if_addrs().items():
+                for addr in addrs:
+                    if getattr(addr, "family", None) == socket.AF_INET and addr.address == local_ip:
+                        target_iface = iface
+                        break
+                if target_iface:
+                    break
+
+        def _mac_for_iface(iface: str) -> str | None:
+            for addr in psutil.net_if_addrs().get(iface, []):
+                if addr.family == psutil.AF_LINK:
+                    mac = (addr.address or "").lower().replace("-", ":")
+                    if mac and mac != "00:00:00:00:00:00":
+                        return mac
+            return None
+
+        if target_iface:
+            mac = _mac_for_iface(target_iface)
+            if mac:
+                return mac
+
+        # Fall back to the first non-loopback interface carrying a MAC.
+        for iface, addrs in psutil.net_if_addrs().items():
+            if iface.lower().startswith("lo"):
+                continue
+            mac = _mac_for_iface(iface)
+            if mac:
+                return mac
+    except Exception as e:
+        logger.debug("psutil local MAC lookup failed: %s", e)
+
+    # Last resort: uuid.getnode() (may be stale/cached but better than None).
+    try:
+        import uuid
+        node = uuid.getnode()
+        if node and node != 0:
+            return ":".join(f"{(node >> (8 * i)) & 0xff:02x}" for i in range(5, -1, -1))
+    except Exception as e:
+        logger.debug("uuid.getnode() fallback failed: %s", e)
     return None
 
 
@@ -161,19 +218,19 @@ class ARPSpoofer:
         sys_platform = platform.system().lower()
         try:
             if sys_platform == "windows":
-                out = subprocess.check_output("route print 0.0.0.0", shell=True).decode("utf-8", errors="replace")
+                out = check_output_hidden("route print 0.0.0.0", shell=True).decode("utf-8", errors="replace")
                 for line in out.splitlines():
                     parts = line.strip().split()
                     if len(parts) >= 3 and parts[0] == "0.0.0.0":
                         return parts[2]
             elif sys_platform == "linux":
-                out = subprocess.check_output("ip route show default", shell=True).decode("utf-8", errors="replace")
+                out = check_output_hidden("ip route show default", shell=True).decode("utf-8", errors="replace")
                 parts = out.strip().split()
                 for i, p in enumerate(parts):
                     if p == "via":
                         return parts[i + 1]
             else:
-                out = subprocess.check_output("netstat -rn", shell=True).decode("utf-8", errors="replace")
+                out = check_output_hidden("netstat -rn", shell=True).decode("utf-8", errors="replace")
                 for line in out.splitlines():
                     if line.startswith("default"):
                         parts = line.strip().split()
@@ -187,7 +244,7 @@ class ARPSpoofer:
         if self._running:
             return
         self._running = True
-        self._local_mac = await asyncio.to_thread(_get_mac, self._local_ip)
+        self._local_mac = await asyncio.to_thread(_get_local_mac, self._local_ip)
         if not self._local_mac:
             logger.warning("Could not determine local MAC address")
         self._task = asyncio.create_task(self._spoof_loop())

@@ -1,0 +1,188 @@
+# MITM Beyond the LAN — Four Strategies
+
+> **Status:** technical analysis plus the implemented WiFi AP path. Strategies
+> (a)–(d) are still analysis, not shipped. The AP join and captive portal are
+> implemented; see [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md) for the complete
+> feature, its test evidence and its limits. This document answers four
+> questions: does a strategy need another device, what is free, what can Nyx
+> actually see, and how are scope and the RoE preserved once the target is
+> outside the local segment.
+
+**Today.** Nyx intercepts traffic on the segment where it runs: local MITM
+(`backend/api/routes/mitm.py`, `backend/core/proxy/engine.py`), ARP/DHCP/NDP
+spoofing (`modules/arp_spoof.py`, `dns_spoof`, `dhcp_spoof`, `ndp_spoof`),
+WiFi AP mode (`modules/wifi_ap.py`), transparent WinDivert/iptables/pf,
+IP forwarding, firewall rules, the CA portal and RoE-scoped authorization.
+ARP/DHCP/NDP spoofing and the Linux transparent proxy path are exercised by
+the current test suite and lab. WiFi AP mode is implemented for Linux and
+Windows. It can clone an SSID the target already saved (WPA2 or open) and it
+serves a captive portal on the AP gateway, so a joined device opens the CA
+page without typing an IP. Its Linux traffic path is simulated in CI with
+network namespaces (NAT, DNAT to the loopback proxy, `SO_ORIGINAL_DST`, QUIC
+reject, portal bypass, rollback), but no test has ever started hostapd on a
+real WiFi adapter or associated a real client. Nothing in the shipped product
+extends the interception point beyond the local segment yet.
+
+**Baseline rule.** Nyx must run somewhere and terminate the traffic. The goal
+is to avoid a *third* device besides Nyx + target + existing router, and to
+avoid recurring cost. Admin rights, routing, and CA trust on the target cannot
+be avoided. No strategy is "free and problem-free".
+
+---
+
+## (a) Remote sensor / agent
+
+- **What it is.** A small Go binary on a second machine or Raspberry Pi in
+  another segment. It captures or probes locally and forwards events to the
+  Nyx controller, collaborator-style. Nyx does not spoof on that segment.
+- **Extra device?** Yes, a dedicated sensor, or an agent installed on an
+  existing target/router.
+- **Free / problem-free?** Open source, but it needs installation, network
+  reachability to the controller, mTLS, version management and store-and-forward.
+- **What Nyx sees.** Only what the sensor captures in its own segment. TLS is
+  not decrypted unless the CA is trusted by the target.
+- **Scope / RoE.** Signed RoE, allowlist, filtering **before** events leave the
+  sensor, no capture outside scope.
+- **Effort:** L. Reuses the Go collaborator. Backlog, not a first step when
+  "no extra device" is a requirement.
+
+## (b) VPN / TUN overlay with Nyx as the server
+
+- **What it is.** Nyx runs a WireGuard server; the existing remote router or
+  the target's OS joins as a peer. Once in the overlay, Nyx intercepts in-band
+  or transparently. No extra Nyx device.
+- **Extra device?** No, beyond Nyx + target + router. The remote side must be
+  WireGuard-capable (often the router itself).
+- **Free / problem-free?** WireGuard is free and open source, but routing,
+  keys, admin access, firewall rules, MTU and CA trust still have to be handled.
+- **What Nyx sees.** Peer traffic that is routed to Nyx. Traffic from non-peers
+  is invisible. TLS still needs the CA.
+- **Scope / RoE.** `AllowedIPs`, signed RoE, target scope, no interception
+  outside the allowlist.
+- **Effort:** M/L.
+
+## (c) Existing upstream router / AP
+
+- **What it is.** SSH or API access to the router (OpenWrt, UniFi, Fritz,
+  ASUS, MikroTik): port mirroring/SPAN, `redir`, DHCP/DNS changes or
+  transparent forwarding toward Nyx's address. Nyx orchestrates the router and
+  does no local spoofing.
+- **Extra device?** No, beyond Nyx + the existing router.
+- **Free / problem-free?** Free firmware features, but router admin access is
+  required, not every router exposes SPAN, and managed routers may forbid it.
+- **What Nyx sees.** What the router mirrors or redirects. A partial SPAN
+  leaves traffic invisible. TLS still needs the CA.
+- **Scope / RoE.** Signed RoE + allowlist; router rules restricted to the
+  engagement; no forwarding outside scope.
+- **Effort:** M.
+
+## (d) Cloud relay / orchestrator
+
+- **What it is.** A cloud controller where remote sensors register; commands
+  fan out to local Nyx instances; multi-site and multi-tenant.
+- **Extra device?** Yes: cloud infrastructure plus sensors.
+- **Free / problem-free?** No. Cloud account, connectivity, mTLS, data
+  residency and scaling costs apply.
+- **What Nyx sees.** What the sensors forward. TLS still needs the CA.
+- **Scope / RoE.** Signed RoE, no data outside scope, explicit retention.
+- **Effort:** L. Backlog, not a first step when "no extra device / no cloud"
+  is a requirement.
+
+---
+
+## If "no extra device" and "free" are hard requirements
+
+No technique satisfies both plus zero configuration, zero admin work and no CA.
+The honest minimum is **(b) + (c)**:
+
+1. One Nyx host, the target and the existing router.
+2. **(c)** Router SSH/API → SPAN/`redir` toward Nyx, or **(b)** Nyx as a
+   WireGuard server with the remote router/OS as a peer.
+3. CA trust on the target for decryption. Without it, use Activity Monitor and
+   the packet views, which show destinations but not plaintext.
+4. Router admin access, routing, firewall rules, a signed RoE, and "no scope =
+   no start" enforcement.
+
+**(a)** and **(d)** need an extra device or cloud infrastructure, so they are
+out of scope under the no-extra-device constraint.
+
+---
+
+## Scope and RoE (non-negotiable)
+
+- `core/authorization`, `core/scope` and `core/roe` are the enforcement layer;
+  the existing review references are §12 (Authorization Firewall) and §13.
+- Signed RoE, target allowlist, time window, rate cap, exclusions and audit.
+- Hard enforcement everywhere: proxy, scanners, MITM, DHCP, AP, router
+  forwarding, VPN `AllowedIPs` and sensor filtering.
+- **AP Range (partial).** Linux uses a hostapd MAC allowlist
+  (`macaddr_acl=1`), a dnsmasq known-host allowlist, client isolation
+  (`ap_isolate=1`), refusal to start with an empty allowlist, a subnet that
+  does not overlap the uplink, NAT through the uplink, DNAT of TCP 80/443 to
+  the transparent proxy on 127.0.0.1 (the proxy is not exposed on the LAN),
+  and a QUIC reject. It skips DHCP/ARP/NDP while the AP runs, removes its
+  rules, address, forwarding and `route_localnet` state on stop, and rolls
+  back on a failed start. Config files are private (0700 directory, 0600),
+  dnsmasq keeps no query log or lease file, and hostapd does not log to
+  syslog. It does **not** yet implement nftables isolation, per-client audit,
+  shaping or lease healing. Windows hosted-network mode cannot enforce a MAC
+  allowlist and cannot start an open clone.
+  **Join path.** `GET /api/mitm/wifi/networks` scans nearby SSIDs (Linux `iw`,
+  Windows `netsh`) so the operator can clone one the target already saved. A
+  saved WPA2 SSID with its key, or a saved open SSID on Linux, makes the device
+  join by itself; a new SSID always needs one manual selection, and a device
+  already connected to another network is not redirected. A captive portal on
+  the AP gateway answers the OS probe URLs (Android `generate_204`, Apple
+  `hotspot-detect.html`, Windows `connecttest.txt`, Firefox
+  `detectportal.firefox.com`) and offers the CA download, so the sign-in sheet
+  opens the page. Only those probe names and the gateway's port 80 are
+  answered locally; every other HTTP/HTTPS connection still reaches the
+  transparent proxy. Devices that use DNS-over-HTTPS, or that have the SSID
+  saved with a different security type, will not show the sheet.
+  **Tested offline and in a Linux network-namespace CI job only; no live AP
+  hardware test exists.** When the MAC allowlist is omitted the AP serves
+  every client that joins, and an open clone with no allowlist is reachable by
+  nearby devices; use the allowlist or stop the AP after the test. The same
+  allowlist logic would extend to (a–d).
+- Never intercept a device that is not authorized. Legal scope comes before
+  technique.
+
+## Remaining technical blockers (do not promise them away)
+
+- **TLS:** without the CA on the target there is no decryption. Android 7+ and
+  iOS apps ignore user-installed CAs; mTLS and pinning defeat it entirely;
+  QUIC/HTTP3 needs separate handling.
+- **Network:** asymmetric routing, NAT, partial SPAN, WireGuard MTU,
+  iptables/pf/WinDivert and nftables behaviour differ per environment.
+- **Privileges:** router admin access, `requireAdministrator`/sudo,
+  Npcap/WinDivert.
+- **Legal:** RoE, out-of-scope targets and the threat model.
+
+## Presenting the AP path to a reviewer
+
+The AP path is labelled **lab-ready, not field-proven**. That label is the
+honest one, and it is also the stronger engineering story:
+
+- **Verified:** unit tests for validation, config generation, subnet choice,
+  rule ordering, MAC allowlists, file permissions and rollback; a real
+  loopback test of the captive portal; and a Linux kernel simulation of NAT,
+  loopback DNAT, `SO_ORIGINAL_DST`, QUIC reject and the portal bypass, run in
+  CI with `sudo` on every branch.
+- **Not verified:** a real hostapd start on a WiFi adapter, real client
+  association, driver AP mode, captive-portal detection on a physical phone,
+  and Windows hosted-network/ICS.
+- **Why it stays:** the feature is opt-in, clearly scoped, and every failure is
+  reported instead of hidden. It shows the difference between "works on my
+  laptop" and "has a reproducible test of the traffic path plus a written list
+  of what is untested". Removing it would remove the only zero-spoofing path
+  and the clearest example of that discipline.
+- **What to do next:** run the Kali + USB adapter procedure in
+  `docs/NYX_TEST_GUIDE.md`, record the result, and only then change the label
+  from lab-ready to field-tested.
+
+## Recommendation
+
+With "no extra device + no cloud", the implementable path is **Phase G =
+(b) + (c)** using the existing Nyx host, the existing router, CA trust and a
+signed RoE. Strategies (a) and (d) remain backlog and require infrastructure
+outside Nyx.

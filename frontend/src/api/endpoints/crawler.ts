@@ -1,5 +1,13 @@
 import { apiClient } from '../client'
 
+export interface CrawlEndpoint {
+  url: string
+  method: string
+  source: string
+  page_url: string
+  depth: number
+}
+
 export interface CrawlJob {
   id: string
   start_url: string
@@ -8,11 +16,13 @@ export interface CrawlJob {
   max_pages: number
   discovered_urls: string[]
   discovered_forms: any[]
+  endpoints?: CrawlEndpoint[]
   created_at: string
 }
 
 export async function startCrawl(config: {
   start_url: string
+  session_id: string
   max_depth?: number
   max_pages?: number
   scope_include?: string[]
@@ -42,5 +52,23 @@ export async function listCrawlJobs(): Promise<CrawlJob[]> {
 
 export async function getCrawlForms(jobId: string): Promise<any[]> {
   const { data } = await apiClient.get(`/api/crawler/forms/${jobId}`)
+  return data
+}
+
+export async function getSiteMap(jobId: string): Promise<{ job_id: string; total: number; endpoints: CrawlEndpoint[] }> {
+  const { data } = await apiClient.get(`/api/crawler/site-map/${jobId}`)
+  return data
+}
+
+export async function scanSiteMap(
+  jobId: string,
+  config: { urls: string[]; checks?: string[]; depth?: string },
+): Promise<{ queued: number; job_ids: string[] }> {
+  const { data } = await apiClient.post(`/api/crawler/site-map/${jobId}/scan`, config)
+  return data
+}
+
+export async function resumeCrawl(jobId: string): Promise<{ job_id: string; status: string }> {
+  const { data } = await apiClient.post(`/api/crawler/resume/${jobId}`)
   return data
 }

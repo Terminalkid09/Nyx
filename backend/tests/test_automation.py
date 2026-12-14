@@ -1,11 +1,12 @@
 import pytest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 
 @pytest.fixture
 def engine():
     from modules.automation.engine import AutoScanEngine
-    bus = AsyncMock()
+    bus = MagicMock()
+    bus.publish = AsyncMock()
     passive = AsyncMock()
     active = AsyncMock()
     return AutoScanEngine(bus, passive, active)

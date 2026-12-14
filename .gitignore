@@ -56,6 +56,7 @@ startup.err
 # Packet-capture runtime output (real traffic — never commit)
 *.pcap
 *.pcapng
+captures/
 backend/captures/
 backend/stats/
 
@@ -87,10 +88,13 @@ desktop/backend/
 desktop/package.bak.json
 
 # Electron installer outputs
+# NOTE: this used to be a bare ``*.yml``, which silently ignored every future
+# workflow, compose file or CI config in the repository. Scope it to the
+# electron-builder output directory instead.
 desktop/dist_n*/
+desktop/*.yml
+desktop/latest*.yml
 *.blockmap
-*.yml
-!desktop/nyx-backend.spec
 
 # Frontend dist (root level — not desktop/dist)
 frontend/dist/
@@ -98,10 +102,6 @@ frontend/dist/
 # Nyx runtime
 test_stdout.log
 test_stderr.log
-*.nyx
-*.bloom
-startup.log
-startup.err
 
 # Database backups
 *.db.bak
@@ -133,6 +133,8 @@ nyx.db-shm
 nyx.db-wal
 
 # Test artifacts
+.live_test/
+desktop/e2e/artifacts/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -145,12 +147,43 @@ tests/__pycache__/
 # Local build output (root dist/ + versioned installer copies)
 /dist/
 /dist-v*/
-test_stdout.log
-test_stderr.log
 
 # GitHub Actions
 !.github/
 
-# Freebuff client metadata
+# Freebuff client metadata and exported chats
 .freebuff/
+freebuff-chat-*.md
 
+# Local agent skills/instructions (tooling, not product code)
+.agents/
+.perch/
+
+
+# Live-test scratch data (isolated databases, session tokens, generated TLS)
+.live_test/live_run/
+.live_test/tls/
+# Freebuff client metadata
+
+# Live-test screenshots and runtime capture output
+.live_test/*.png
+/stats/
+session-*.md
+
+# Cold-start verification checkout
+.coldstart/
+
+# Crawler runtime checkpoints (tests and local crawls)
+backend/crawl-checkpoints/
+
+# Raw Playwright recordings for the two README tours; the published
+# H.264 MP4/GIF are committed.
+docs/assets/demo/nyx-quick.webm
+docs/assets/demo/nyx-tour.webm
+
+# Local soak report
+desktop/soak-report.json
+
+# Benchmark outputs
+benchmarks/results/*
+!benchmarks/results/.gitkeep

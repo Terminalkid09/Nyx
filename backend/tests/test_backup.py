@@ -1,6 +1,8 @@
 import pytest
 import json
 
+from api.routes.backup import _redact_headers
+
 
 class TestBackupService:
     def test_csv_export_empty(self):
@@ -55,6 +57,16 @@ class TestBackupService:
         assert backup["nyx_version"] == "1.0.0"
         assert isinstance(backup["data"]["sessions"], list)
         assert isinstance(backup["data"]["findings"], list)
+
+    def test_sensitive_backup_headers_are_redacted(self):
+        redacted = _redact_headers({
+            "Authorization": "Bearer secret",
+            "Cookie": "sid=secret",
+            "Accept": "application/json",
+        })
+        assert redacted["Authorization"] == "[redacted]"
+        assert redacted["Cookie"] == "[redacted]"
+        assert redacted["Accept"] == "application/json"
 
     def test_finding_export_fields(self):
         row = {

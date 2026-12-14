@@ -1,6 +1,7 @@
 # Nyx User Guide
 
-> **Version:** 1.0.0  
+> **Version:** 2.0.0
+> **Runtime:** Python 3.12–3.15 (3.15 primary)
 > **Platform:** Windows / macOS / Linux
 
 ---
@@ -16,8 +17,9 @@
 7. [Decoder](#7-decoder)
 8. [Fuzzer](#8-fuzzer)
 9. [Session Handling](#9-session-handling)
-10. [Report Generation](#10-report-generation)
-11. [Troubleshooting](#11-troubleshooting)
+10. [Keyboard shortcuts](#10-keyboard-shortcuts)
+11. [Report Generation](#11-report-generation)
+12. [Troubleshooting](#12-troubleshooting)
 
 ---
 
@@ -31,10 +33,11 @@
 
 ### Development Mode
 
-**Terminal 1 — Backend:**
+**Terminal 1 — Backend** (Python 3.12–3.15):
 ```bash
 cd backend
-uvicorn main:app --host 127.0.0.1 --port 8000
+pip install -r requirements.txt -r requirements-dev.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 **Terminal 2 — Frontend:**
@@ -91,7 +94,7 @@ For intercepting traffic from other devices:
 1. Go to **MITM** from the sidebar
 2. **Scan Network** (or type the **Target IP**, e.g. phone on same WiFi)
 3. Set **Gateway IP** (your router)
-4. Choose the interception method: **Auto** (default) = rogue DHCP first (stealth, no "suspicious network" alert), with automatic **ARP fallback** if DHCP does not convert within ~20s; **ARP** = instant spoofing but the target may show a "suspicious network" alert (pick **ARP mode: Reactive** to answer only when the target asks — no flooding, virtually undetectable); **DHCP** = rogue DHCP only; **WiFi AP mode** = Nyx creates its own hotspot (**Nyx** SSID) — the target connects to you and you become the legitimate gateway, so no spoofing occurs at all and even client-isolated networks work
+4. Choose the interception method: **Auto** (default) = rogue DHCP first (stealth, no "suspicious network" alert), with automatic **ARP fallback** if DHCP does not convert within ~20s; **ARP** = instant spoofing but the target may show a "suspicious network" alert (pick **ARP mode: Reactive** to answer only when the target asks — no flooding, virtually undetectable); **DHCP** = rogue DHCP only; **WiFi AP mode** = Nyx creates its own hotspot — enter the **SSID** and **WPA passphrase**, plus an optional comma-separated **MAC allowlist**; the target joins and you become the legitimate gateway, so no spoofing occurs at all. Use the SSID/passphrase of a network the target already trusts to make it join automatically; only on an authorized engagement. (Nyx does not discover or auto-connect arbitrary nearby devices.) On Linux this needs hostapd + dnsmasq + iptables, root, and a WiFi adapter that is not the one carrying the internet connection (use a USB adapter). AP start picks a subnet that does not overlap your LAN, NATs clients through the uplink and redirects TCP 80/443 to the transparent proxy, so the target needs no proxy settings. A device already connected to another Wi-Fi is not moved to the AP: it stays on the real router until someone reconnects it. The AP path is covered by offline tests and a Linux network-namespace CI simulation only; it has never been run on real WiFi hardware, and Nyx does not promise a trace-free AP.
 5. Enable **DNS Spoof** if needed
 6. Click **Start**
 
@@ -102,6 +105,72 @@ For intercepting traffic from other devices:
 Go to **Proxy** → all requests appear in real-time.
 Filter by method, host, or status code.
 Click a request to view headers and body.
+
+### Site Map
+
+Go to **Site Map** for the target tree of the current session: every host,
+every path, the HTTP methods seen, response status codes and hit counts.
+Use the filter to search by host, path or method, and copy a path's URL with
+one click. The map is aggregated in the backend, so it stays fast on sessions
+with tens of thousands of requests. When the capture is larger than the map
+limit, the header shows **partial** instead of silently hiding hosts.
+
+#### Directory discovery
+
+The same page has a **Directory discovery** panel for paths that no link points
+to. It is the gobuster-style step, but it runs in the backend and respects the
+session scope and RoE:
+
+1. Choose a wordlist, optional extensions (`php,html,js`) and the target base
+   URL.
+2. Start the run and watch the results table: status, size, redirect and
+   response time. The run can be stopped at any time.
+3. Soft-404 calibration marks catch-all responses as not-found instead of
+   reporting every path as a hit. A `200` that is identical to the calibration
+   page is not a discovery.
+4. Scope/RoE are checked for every probe. Out-of-scope targets fail closed.
+
+The panel reuses `/api/content-discovery`, so the wordlist catalog and the
+scanner share the same lists. A discovered path can be sent to the Crawler or
+the active scanner without copy-paste.
+
+#### Attack Path
+
+**Attack Path** builds a graph from the findings stored in the current session.
+Nodes are findings. The five columns are severity lanes,
+not attack steps: a box further right is more
+severe, not necessarily later. An edge has one
+of two reasons: "the same HTTP exchange" or
+"a lower-severity exposure precedes a severe
+finding on the same host". Arrows can point left;
+they describe stored evidence, not chronology.
+Use it to review a chain (for example a leaked
+key → an admin endpoint → an IDOR) before
+writing the report. The default **Connected
+only** view hides findings with no edge;
+**Show all** audits the full session. It is
+an investigation aid: an edge is a correlation
+from stored evidence, not proof that the
+chain was exploited. The graph is capped
+(500 nodes / 100 edges per host) so a long
+session cannot exhaust memory. The UI draws
+at most 100 visible nodes.
+
+### Beyond the LAN (WAN / VPN)
+
+Nyx intercepts any device that can reach the proxy port; the physical LAN is
+not a requirement. These topologies are supported today:
+
+| Strategy | How | Notes |
+|---|---|---|
+| **Manual proxy over a routed network** | Set **Proxy Host** to `0.0.0.0`, forward TCP 8080 on the router/firewall, then point the target's HTTP and HTTPS proxy at `<public-ip>:8080` | Works across the internet; the target must trust the Nyx CA for HTTPS |
+| **VPN (site-to-site or client)** | Put the target and the Nyx host on the same VPN (WireGuard, OpenVPN, Tailscale) and use Nyx's VPN address as the proxy | Recommended: the proxy port is never exposed publicly |
+| **Reverse SSH tunnel** | On a public VPS: `ssh -R 8080:127.0.0.1:8080 user@vps`; point the target at `vps:8080` | No inbound port on the Nyx machine; the tunnel dies with the SSH session |
+| **Dedicated relay/agent** | A small relay on a VPS with authenticated proxy access | Not bundled: requires infrastructure and certificate handling outside Nyx |
+
+> **Security:** the proxy has no built-in authentication. Expose it only over a
+> VPN or a firewall rule restricted to the target's address; never on an open
+> public interface. Stop interception when the engagement ends.
 
 ### Stop Interception
 
@@ -174,6 +243,24 @@ Runs automatically on proxied traffic:
    - SSRF, Open Redirect, LFI, IDOR, SSTI, XXE
 4. Click **Run Scan**
 5. Results appear below with title, description, and evidence
+
+### Scan Stealth
+
+Controls how active scanning, fuzzing, discovery and automation reach the
+target. Open **Settings → Scan Stealth** and choose a profile:
+
+| Profile | Spacing | Use it when |
+|---|---|---|
+| `off` | none | The target is yours and speed matters most. Nyx identifies itself. |
+| `balanced` (default) | 50 ms + 0–150 ms jitter | Normal engagements. Browser-like headers and adaptive backoff on block responses. |
+| `paranoid` | 400 ms + 0–800 ms jitter | Monitored targets. Slower, irregular probing. |
+
+Requests are spaced per host, jittered, and slowed further when the target
+answers 403, 429 or 503. Explicit headers (including a `User-Agent` in a raw
+request) are never overwritten, and the Repeater and proxy always send exactly
+what you wrote. `NYX_STEALTH_PROFILE` sets the startup default; `PUT
+/api/stealth` changes it at runtime. The panel shows paced requests, blocked
+answers, backoffs and hosts tracked.
 
 ### Custom Checks
 
@@ -265,7 +352,15 @@ Pause and modify traffic in real-time:
 
 ---
 
-## 10. Report Generation
+## 10. Keyboard shortcuts
+
+Settings → Keyboard shortcuts controls eight global actions: command palette,
+sidebar focus, next/previous workspace, close workspace, new scan, evidence
+search and Settings. Chords require a modifier, duplicate assignments are
+rejected and **Reset defaults** restores the shipped map. The palette is the
+fastest way to reach every route; [ROUTES.md](ROUTES.md) lists them.
+
+## 11. Report Generation
 
 1. Go to **Reporter** or click **Generate Report** from Dashboard
 2. Select a session (or generate from all findings)
@@ -278,7 +373,7 @@ Pause and modify traffic in real-time:
 
 ---
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 ### Common Issues
 
@@ -290,13 +385,21 @@ Pause and modify traffic in real-time:
 | Active Scanner no results | Select a request from proxy first |
 | Electron app won't start | Run as administrator (Windows) or check Python install |
 | MITM not intercepting | Ensure target and gateway IPs are correct on the same subnet |
+| Site Map empty | Traffic was captured under another session; switch session or browse through the proxy again |
+| Crawler stuck on running | Install Playwright Chromium and confirm the crawler uses the live proxy port shown in Settings |
+| Scans feel slow | Check the Scan Stealth profile; `balanced` adds spacing and jitter by design |
 
 ### Known Limitations
 
-- Active scanner checks run sequentially (not parallel)
+- The proxy has no built-in authentication: reach it over a VPN or a
+  firewalled address when the target is outside the LAN
 - Crawler requires Playwright browsers (`playwright install chromium`)
 - HTTPS interception requires CA certificate installation
-- ARP spoofing requires admin/root privileges
+- ARP/DHCP/NDP spoofing requires admin/root privileges
+- Stealth pacing trades speed for lower observability. A `paranoid` scan of a
+  large parameter set legitimately takes much longer than `off`.
+- PDF reports need WeasyPrint and native Pango/GTK; without them the API
+  returns a 400 and HTML/Markdown/JSON reports keep working.
 
 ### Logs
 

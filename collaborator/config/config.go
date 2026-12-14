@@ -5,17 +5,19 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
-	Domain       string
-	Secret       string
-	HTTPPort     int
-	DNSPort      int
-	APIPort      int
+	Domain         string
+	Secret         string
+	HTTPPort       int
+	DNSPort        int
+	APIPort        int
 	InteractionTTL int // hours
-	WebhookURL   string
-	RateLimit    int // max interactions per token per second
+	WebhookURL     string
+	WebhookToken   string
+	RateLimit      int // max interactions per token per second
 }
 
 func Load() (*Config, error) {
@@ -23,6 +25,10 @@ func Load() (*Config, error) {
 	secret := getEnv("COLLAB_SECRET", "")
 	if secret == "" {
 		return nil, fmt.Errorf("COLLAB_SECRET is required")
+	}
+	switch strings.ToLower(strings.TrimSpace(secret)) {
+	case "change-me", "changeme", "change_me", "secret", "test-secret":
+		return nil, fmt.Errorf("COLLAB_SECRET must not be an example placeholder")
 	}
 
 	httpPort := getEnvInt("COLLAB_HTTP_PORT", 9999)
@@ -43,6 +49,7 @@ func Load() (*Config, error) {
 		APIPort:        apiPort,
 		InteractionTTL: ttl,
 		WebhookURL:     getEnv("COLLAB_WEBHOOK_URL", ""),
+		WebhookToken:   getEnv("COLLAB_WEBHOOK_TOKEN", ""),
 		RateLimit:      rateLimit,
 	}, nil
 }

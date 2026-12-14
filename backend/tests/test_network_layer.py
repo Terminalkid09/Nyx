@@ -729,6 +729,36 @@ class TestStats:
         assert d["pps"] == 0.0
         assert d["active_flows"] == 0
 
+    def test_window_prunes_expired_samples_and_keeps_bytes_consistent(self):
+        """The sliding window must drop stale samples without corrupting the
+        byte total, and the running byte counter must match what is left.
+
+        Regression guard for the O(n)-per-packet ``list.pop(0)`` path: the
+        implementation now uses deques plus a running total, so an expiring
+        sample must subtract its own size and nothing else.
+        """
+        import time
+
+        collector = StatsCollector(window_seconds=0.05)
+        for size in (100, 200):
+            collector.record_packet(
+                RawPacket(timestamp=datetime.now(), raw_bytes=b"x" * size, interface="eth0")
+            )
+        time.sleep(0.08)
+        collector.record_packet(
+            RawPacket(timestamp=datetime.now(), raw_bytes=b"x" * 300, interface="eth0")
+        )
+
+        stats = collector.get_stats()
+        # Counters are cumulative for the capture, the window only drives rates.
+        assert stats.packets_total == 3
+        assert stats.bytes_total == 600
+        assert stats.pps == pytest.approx(20.0, rel=0.5)
+        assert stats.bps == pytest.approx(6000.0, rel=0.5)
+        # Only the fresh 300-byte sample survives the 50 ms window.
+        assert collector._window_bytes == 300
+        assert len(collector._packet_times) == len(collector._packet_sizes) == 1
+
     def test_record_packet_thread_safety(self):
         """The capture thread records while the event loop reads — the shared
         counters must be lock-protected (regression: the lock existed but was

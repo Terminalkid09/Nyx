@@ -12,8 +12,8 @@ not just noise.
 import time
 import asyncio
 import httpx
-from modules.scanner.base_check import BaseCheck, CheckResult
-from urllib.parse import urlparse, parse_qsl, urlencode
+from modules.scanner.active.inject import inject_param
+from modules.scanner.base_check import BaseCheck, CheckResult, cap_payloads
 
 # (payload, category, description)
 TIME_PAYLOADS: list[tuple[str, str, str]] = [
@@ -46,6 +46,9 @@ class ActiveTimeBlindCheck(BaseCheck):
     """Time-based blind injection — SQLi, CMDi, SSTI."""
 
     name = "active_time_blind"
+    supported_locations = frozenset(
+        {"query", "form", "json", "xml", "multipart", "graphql", "cookie", "header", "path"}
+    )
 
     async def run(self, base_request: dict, target_params: list[str]) -> list[CheckResult]:
         results: list[CheckResult] = []
@@ -57,9 +60,11 @@ class ActiveTimeBlindCheck(BaseCheck):
                 return results  # Target unreachable
 
             for param in target_params:
-                for payload, category, desc in TIME_PAYLOADS:
+                for payload, category, desc in cap_payloads(TIME_PAYLOADS):
                     try:
-                        elapsed = await self._time_request(client, base_request, param, payload)
+                        elapsed, location = await self._time_request(
+                            client, base_request, param, payload
+                        )
                         if elapsed is None:
                             continue
                         ratio = elapsed / baseline if baseline > 0 else 999
@@ -72,11 +77,13 @@ class ActiveTimeBlindCheck(BaseCheck):
                                 severity=sev,
                                 title=f"Time-based blind injection ({category})",
                                 description=(
-                                    f"Parameter '{param}' caused a {elapsed:.1f}s delay "
-                                    f"(baseline: {baseline:.1f}s, ratio: {ratio:.1f}×). "
-                                    f"Consistent with time-based {category} injection."
+                                    f"Parameter '{param}' in {location} caused a "
+                                    f"{elapsed:.1f}s delay (baseline: {baseline:.1f}s, "
+                                    f"ratio: {ratio:.1f}×). Consistent with time-based "
+                                    f"{category} injection."
                                 ),
                                 evidence=(
+                                    f"Location: {location}\n"
                                     f"Payload: {payload} ({desc})\n"
                                     f"Response time: {elapsed:.2f}s\n"
                                     f"Baseline: {baseline:.2f}s\n"
@@ -87,6 +94,9 @@ class ActiveTimeBlindCheck(BaseCheck):
                                     "Validate and sanitize all user input."
                                 ),
                                 cwe="CWE-89" if "sqli" in category else "CWE-78",
+                                param=param,
+                                location=location,
+                                payload=payload,
                             ))
                             break  # Found one for this param, move to next param
                     except Exception:
@@ -100,7 +110,7 @@ class ActiveTimeBlindCheck(BaseCheck):
         for _ in range(3):
             try:
                 t0 = time.monotonic()
-                await client.request(**base)
+                await client.request(**_request_args(base))
                 latencies.append(time.monotonic() - t0)
             except Exception:
                 return None
@@ -112,23 +122,34 @@ class ActiveTimeBlindCheck(BaseCheck):
 
     async def _time_request(
         self, client: httpx.AsyncClient, base: dict, param: str, payload: str
-    ) -> float | None:
-        """Inject payload and return response latency in seconds."""
-        import copy
-        req = copy.deepcopy(base)
-        parsed = urlparse(req["url"])
-        params = dict(parse_qsl(parsed.query))
-        if param not in params:
-            return None
-        params[param] = payload
-        req["url"] = parsed._replace(query=urlencode(params)).geturl()
-
+    ) -> tuple[float | None, str]:
+        """Inject payload in the real input location and return its latency."""
+        request, location = inject_param(base, param, payload)
         t0 = time.monotonic()
         try:
-            await asyncio.wait_for(client.request(**req), timeout=15)
+            await asyncio.wait_for(client.request(**_request_args(request)), timeout=15)
         except (httpx.TimeoutException, asyncio.TimeoutError):
             # Timeout is a valid signal — payload caused ≥15s delay
-            return 15.0
+            return 15.0, location
         except Exception:
-            return None
-        return time.monotonic() - t0
+            return None, location
+        return time.monotonic() - t0, location
+
+
+def _request_args(base: dict) -> dict:
+    headers = {
+        key: value
+        for key, value in (base.get("headers") or base.get("request_headers") or {}).items()
+        if key.lower() not in {"content-length", "host", "connection"}
+    }
+    method = str(base.get("method") or "GET").upper()
+    args = {"method": method, "url": base.get("url", ""), "headers": headers}
+    if method not in {"GET", "HEAD"}:
+        content = base.get("content")
+        if content is None:
+            content = base.get("body")
+        if content is None:
+            content = base.get("request_body")
+        if content is not None:
+            args["content"] = content.encode() if isinstance(content, str) else content
+    return args

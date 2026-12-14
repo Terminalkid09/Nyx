@@ -12,6 +12,8 @@ import { RequestDetail } from './RequestDetail'
 import { useFuzzerStore } from '../../store/useFuzzerStore'
 import { useAutoExploitStore } from '../../store/useAutoExploitStore'
 import { useSessionStore } from '../../store/useSessionStore'
+import { HandoffMenu } from '../HandoffMenu'
+import type { RequestSeed } from '../../utils/requestHandoff'
 
 const STATUS_COLOR: Record<number, string> = {
   2: 'text-green-400',
@@ -25,6 +27,9 @@ const columnHelper = createColumnHelper<NyxRequest>()
 export function ProxyLog() {
   const navigate = useNavigate()
   const [captureActive, setCaptureActive] = useState(true)
+  // The shell moves the proxy off 8080 when that port is taken, so the hint
+  // text has to show the real listener instead of a hard-coded 8080.
+  const [proxyPort, setProxyPort] = useState(8080)
   const [sendingToRepeater, setSendingToRepeater] = useState<string | null>(null)
 
   const { requests, selectedId, filter, select } = useProxyStore()
@@ -49,6 +54,9 @@ export function ProxyLog() {
     apiClient.get('/api/proxy/capture')
       .then(r => setCaptureActive(r.data.capture_active))
       .catch(() => {})
+    apiClient.get('/api/settings/proxy')
+      .then(r => { if (typeof r.data?.port === 'number') setProxyPort(r.data.port) })
+      .catch(() => {})
   }, [])
 
   const toggleCapture = () => {
@@ -56,7 +64,8 @@ export function ProxyLog() {
     setCaptureActive(next)
     apiClient.post('/api/proxy/capture', { active: next }).catch(() => setCaptureActive(!next))
     if ((window as any).nyxDesktop) {
-      (window as any).nyxDesktop.setProxyCapture(next)
+      const result = (window as any).nyxDesktop.setProxyCapture(next)
+      if (result?.catch) result.catch(() => {})
     }
   }
 
@@ -73,7 +82,7 @@ export function ProxyLog() {
         },
       })
       setSendingToRepeater(null)
-      navigate(`/repeater?tab=${res.data.id}`)
+      navigate(`/workbench?tool=repeater&tab=${res.data.id}`)
     } catch (err) {
       setSendingToRepeater(null)
       console.error('[sendToRepeater] Failed:', err)
@@ -222,13 +231,13 @@ export function ProxyLog() {
         {captureActive && requests.length === 0 && (
           <div className="flex flex-col items-center justify-center flex-1 text-gray-500 p-4 gap-2">
             <Radio size={36} className="text-green-400 animate-pulse" />
-            <p className="text-sm font-medium text-gray-300">Proxy is listening on port 8080</p>
+            <p className="text-sm font-medium text-gray-300">Proxy is listening on port {proxyPort}</p>
             <p className="text-xs text-gray-500">Waiting for traffic…</p>
             <div className="mt-2 bg-gray-900 border border-gray-800 rounded-lg p-3 text-left text-[11px] text-gray-400 space-y-1 max-w-xs">
               <p className="text-gray-300 font-medium text-xs mb-1">📌 To get started:</p>
-              <p>• <strong>Browser:</strong> configure proxy to <code className="text-purple-300">127.0.0.1:8080</code></p>
+              <p>• <strong>Browser:</strong> configure proxy to <code className="text-purple-300">127.0.0.1:{proxyPort}</code></p>
               <p>• <strong>MITM tab:</strong> scan a network and start intercepting a target</p>
-              <p>• <strong>Stealth Mode:</strong> set a target device's proxy to <code className="text-purple-300">NYX_IP:8080</code></p>
+              <p>• <strong>Stealth Mode:</strong> set a target device's proxy to <code className="text-purple-300">NYX_IP:{proxyPort}</code></p>
             </div>
           </div>
         )}
@@ -298,7 +307,7 @@ export function ProxyLog() {
                   zIndex: 9999,
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-40 bg-gray-800 border border-gray-700 rounded shadow-xl flex flex-col py-1 text-xs"
+                className="w-48 bg-gray-800 border border-gray-700 rounded shadow-xl flex flex-col py-1 text-xs"
               >
                 <button
                   className="text-left px-3 py-1.5 hover:bg-gray-700 text-gray-200 flex items-center justify-between"
@@ -317,7 +326,7 @@ export function ProxyLog() {
                     setOpenMenuId(null)
                     const body = menuReq.request_body ? `\r\n${menuReq.request_body}` : ''
                     setFuzzerTarget(menuReq.id, `${menuReq.method} ${menuReq.path} HTTP/1.1\r\nHost: ${menuReq.host}\r\n${body}`)
-                    navigate('/fuzzer')
+                    navigate('/workbench?tool=intruder')
                   }}
                 >
                   Send to Fuzzer
@@ -337,6 +346,23 @@ export function ProxyLog() {
                 >
                   Send to Auto-Exploit
                 </button>
+                <div className="mt-1 border-t border-gray-700 px-2 pb-1 pt-1">
+                  <HandoffMenu
+                    align="left"
+                    className="[&>button]:w-full"
+                    seed={{
+                      method: menuReq.method,
+                      url: menuReq.url,
+                      headers: menuReq.request_headers,
+                      body: menuReq.request_body || '',
+                      host: menuReq.host,
+                      path: menuReq.path,
+                      requestId: menuReq.id,
+                      requestSessionId: menuReq.session_id,
+                      parentId: menuReq.id,
+                    } satisfies RequestSeed}
+                  />
+                </div>
               </div>
             )
           })(),

@@ -7,6 +7,7 @@ is converted to a RawPacket (timestamp, raw_bytes, interface, metadata) and
 queued for the async consumers (engine, PCAP writer, decoders).
 """
 import asyncio
+import inspect
 import logging
 import queue
 import socket
@@ -360,7 +361,7 @@ class PacketCapture:
                 break
             for cb in self._packet_callbacks:
                 try:
-                    if asyncio.iscoroutinefunction(cb):
+                    if inspect.iscoroutinefunction(cb):
                         await cb(pkt)
                     else:
                         cb(pkt)

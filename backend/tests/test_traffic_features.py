@@ -195,7 +195,7 @@ async def har_client():
         await db.commit()
 
     from api.deps import get_db
-    from api.routes.requests import router
+    from api.routes.workbench import router
 
     async def _get_db():
         async with session_maker() as db:
@@ -214,7 +214,7 @@ async def har_client():
 
 @pytest.mark.asyncio
 async def test_har_export_structure(har_client):
-    resp = await har_client.get("/api/requests/export/har")
+    resp = await har_client.get("/api/workbench/export/har")
     assert resp.status_code == 200
     assert "attachment" in resp.headers.get("content-disposition", "")
     log = resp.json()["log"]

@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import select, desc, func, update
+from sqlalchemy import select, desc, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.storage.models import Request
 
@@ -25,6 +25,7 @@ async def list_requests(
     status: int | None = None,
     search: str | None = None,
     flagged: bool | None = None,
+    source: str | None = None,
     page: int = 1,
     per_page: int = 50,
 ) -> tuple[list[Request], int]:
@@ -40,8 +41,16 @@ async def list_requests(
         query = query.where(Request.response_status == status)
     if flagged is not None:
         query = query.where(Request.is_flagged == flagged)
+    if source:
+        query = query.where(Request.source == source)
     if search:
-        query = query.where(Request.url.ilike(f"%{search}%"))
+        query = query.where(
+            or_(
+                Request.url.ilike(f"%{search}%"),
+                Request.host.ilike(f"%{search}%"),
+                Request.path.ilike(f"%{search}%"),
+            )
+        )
 
     count_query = select(func.count()).select_from(query.subquery())
     total = (await db.execute(count_query)).scalar()

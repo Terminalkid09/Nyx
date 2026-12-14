@@ -20,6 +20,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _TMP_DB_DIR = tempfile.mkdtemp(prefix="nyx-test-db-")
 _DB_FILE = (Path(_TMP_DB_DIR) / "nyx-test.db").as_posix()
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_DB_FILE}")
+# Importing main.py registers an atexit hook that clears the Windows system
+# proxy / disables IP forwarding. A test run must never reconfigure the host.
+os.environ.setdefault("NYX_SKIP_OS_CLEANUP", "1")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -35,10 +38,15 @@ def _init_test_database():
     import core.audit  # noqa: F401 — registers AuditRecord on Base.metadata
     from core.storage.database import engine
     from core.storage.models import Base
+    from core.storage.traffic import ensure_default_session
 
     async def _create():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        # Services fall back to DEFAULT_SESSION_ID when a task has no session.
+        # Create it up front so those inserts cannot fail with a foreign key
+        # error depending on which test happened to run first.
+        await ensure_default_session()
 
     asyncio.run(_create())
     yield

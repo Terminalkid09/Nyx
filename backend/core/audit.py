@@ -181,11 +181,16 @@ def flush_audit_sync() -> int:
         try:
             now = datetime.now(timezone.utc).isoformat()
             for entry in drained:
+                ts_value = entry.get("ts") or now
+                # sqlite3 removed the implicit datetime adapter in 3.12; pass
+                # ISO text so nothing relies on the deprecated default.
+                if isinstance(ts_value, datetime):
+                    ts_value = ts_value.isoformat()
                 conn.execute(
                     "INSERT INTO audit_trail (ts, actor, action, target, result, detail) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (
-                        entry.get("ts") or now,
+                        ts_value,
                         entry.get("actor") or "nyx-operator",
                         entry.get("action", ""),
                         entry.get("target"),

@@ -1,10 +1,16 @@
 name: CI
 
 on:
+  # Every branch push, including feat/*, is validated directly; pull requests
+  # get their own run as well. The concurrency group cancels the older run.
   push:
-    branches: [main, develop, dev]
+    branches: ['**']
   pull_request:
-    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend-unit:
@@ -13,13 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.15'
 
       - name: Install Python dependencies
-        run: pip install -r backend/requirements-dev.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Run unit tests
         working-directory: .
@@ -29,10 +35,27 @@ jobs:
                            tests/test_content_discovery.py \
                            tests/test_auto_exploit.py \
                            tests/test_recommender.py \
-                           -q --timeout=60 -x --asyncio-mode=auto \
+                           -q --timeout=60 -x \
                            --tb=short
         env:
           PYTHONPATH: backend
+
+  docs-index:
+    name: Module Index Fresh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Regenerate the module index
+        run: python backend/scripts/generate_module_index.py
+
+      - name: Fail when the committed index is stale
+        run: git diff --exit-code docs/MODULES.md
 
   backend-tests:
     name: Backend Full Test Suite
@@ -40,19 +63,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.15'
 
       - name: Install Python dependencies
-        run: pip install -r backend/requirements-dev.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Run full backend test suite
         working-directory: .
-        run: python -m pytest backend/tests -q --asyncio-mode=auto --tb=short
+        run: python -m pytest backend/tests -q --tb=short
         env:
           PYTHONPATH: backend
+
+  backend-tests-windows:
+    name: Backend DB and API smoke (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      # The Windows install/import job cannot see a Windows-only database
+      # failure. Run the path, migration and evidence tests where the OS is
+      # actually Windows; #11 was invisible on the Ubuntu-only suite.
+      - name: Run Windows-sensitive backend tests
+        env:
+          PYTHONPATH: backend
+        # One physical line: the default Windows shell is PowerShell, where
+        # a trailing backslash is not a continuation and pytest would collect
+        # from the drive root.
+        run: python -m pytest backend/tests/test_db_baseline.py backend/tests/test_migrations.py backend/tests/test_evidence.py backend/tests/test_ab_test.py -q --tb=short
 
   backend-syntax:
     name: Backend Syntax Check
@@ -60,13 +108,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Python 3.10
+      - name: Setup Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.15'
 
       - name: Install Python dependencies
-        run: pip install -r backend/requirements.txt
+        run: python backend/scripts/install_deps.py
 
       - name: Compile all backend modules
         run: python -m compileall backend/ -q
@@ -84,6 +132,103 @@ jobs:
             backend/core/storage/encrypted.py \
             backend/api/routes/compliance.py \
             -q
+
+  ap-netns-simulation:
+    name: AP Redirect Simulation (network namespaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      # The AP path needs the real kernel: veth pairs, NAT, DNAT to loopback
+      # and SO_ORIGINAL_DST. Network namespaces give that without a WiFi card,
+      # so CI can exercise the rules a live AP would install.
+      - name: Install iptables
+        run: sudo apt-get update && sudo apt-get install -y iptables
+
+      - name: Run the AP network-namespace simulation
+        env:
+          PYTHONPATH: backend
+        run: sudo -E env "PATH=$PATH" python -m pytest backend/tests/test_wifi_ap_netns.py -q --timeout=180
+
+  collaborator:
+    name: Collaborator (Go)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: collaborator/go.mod
+          cache-dependency-path: collaborator/go.sum
+
+      - name: Test and vet
+        working-directory: collaborator
+        run: |
+          go test ./...
+          go vet ./...
+
+  backend-deps-windows:
+    name: Backend Dependencies (Windows fresh install)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      # This job exists because the 2.0.0 tree asked for pydivert>=3 while
+      # mitmproxy 11.0.2 pinned pydivert<=2.1.0: every Windows user who cloned
+      # the repo got ResolutionImpossible before a single test ran. A Linux
+      # runner cannot see it (the pin is win32-only), so the install itself is
+      # the test. It also proves the 3.15 wheels exist on Windows (the CI
+      # runner has no MSVC, so any source build fails here).
+      - name: Install exactly what the README tells users to install
+        run: python backend/scripts/install_deps.py
+
+      - name: Import the app from a clean install
+        working-directory: backend
+        env:
+          # Importing main must not reconfigure the runner's network stack.
+          NYX_SKIP_OS_CLEANUP: '1'
+        run: python -c "import main; print('import ok')"
+
+  backend-compat:
+    name: Backend Install (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python ${{ matrix.python }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The supported floor and the release before the new 3.15 job: a
+      # dependency that silently drops 3.12 must fail here, not in a user's
+      # environment.
+      - name: Install dependencies from the lockstep requirements
+        run: python backend/scripts/install_deps.py
+
+      - name: Import the app
+        working-directory: backend
+        env:
+          NYX_SKIP_OS_CLEANUP: '1'
+        run: python -c "import main; print('import ok')"
 
   frontend:
     name: Frontend Build, Type Check, Lint & Tests
@@ -138,3 +283,150 @@ jobs:
       - name: Verify electron-builder is available
         working-directory: desktop
         run: npx electron-builder --help > /dev/null 2>&1 && echo "electron-builder OK"
+
+      - name: Syntax check Electron entry points
+        working-directory: desktop
+        run: |
+          node --check main.js
+          node --check preload.js
+          node --check browser-preload.js
+          node --check browser-renderer.js
+
+  desktop-e2e:
+    name: Electron E2E
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install backend dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install frontend and build production bundle
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Real Electron E2E
+        working-directory: desktop
+        run: node e2e/run.mjs
+
+      - name: Upload E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-e2e-windows
+          path: desktop/e2e/artifacts/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  desktop-tour:
+    # A separate Windows job, not a step after E2E: the two Electron sessions
+    # leave different firewall/proxy state, and the demo must prove it works
+    # from a clean profile on its own.
+    name: Electron demo tour
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install backend dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install frontend and build production bundle
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Quick tour smoke
+        working-directory: desktop
+        env:
+          NYX_E2E_DEBUG: '1'
+          NYX_TOUR_NO_VIDEO: '1'
+        run: node demo/tour.mjs --quick
+
+      - name: Upload tour screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-tour-screenshots
+          path: docs/assets/demo/tour/**
+          if-no-files-found: warn
+          retention-days: 14
+
+  format-lab:
+    name: Format lab (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Build and start the disposable lab
+        run: |
+          docker compose -f benchmarks/lab/docker-compose.yml build lab runner
+          docker compose -f benchmarks/lab/docker-compose.yml up -d lab
+
+      - name: Wait for the lab health endpoint
+        run: |
+          for i in $(seq 1 30); do
+            python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18099/health', timeout=2)" && exit 0
+            sleep 1
+          done
+          echo "lab did not become healthy" >&2
+          exit 1
+
+      - name: Run format, exploit and hand-off tests
+        env:
+          PYTHONPATH: backend
+          NYX_DOCKER_LAB: http://127.0.0.1:18099
+        run: python -m pytest backend/tests/integration/test_format_matrix_docker.py -q --tb=short
+
+      - name: Tear down the disposable lab
+        if: always()
+        run: docker compose -f benchmarks/lab/docker-compose.yml down -v

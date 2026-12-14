@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import platform
 import socket
 import subprocess
@@ -11,6 +12,8 @@ from mitmproxy.tools.dump import DumpMaster
 from mitmproxy.options import Options
 from core.events.bus import EventBus
 from core.config import settings
+from core.netports import pick_free_port
+from core.proc import run_hidden
 
 logger = logging.getLogger(__name__)
 
@@ -21,109 +24,280 @@ logger = logging.getLogger(__name__)
 TRANSPARENT_PORT = 8082
 
 
-def _ca_in_trust_store(ca_path: str | Path | None = None) -> bool:
-    """Best-effort check whether the Nyx/mitmproxy CA is installed in the OS trust store.
+# Subject the Nyx CA is issued with. mitmproxy names its CA "mitmproxy"; the
+# portal and docs use the same string.
+_CA_SUBJECT_MATCH = "mitmproxy"
+_WIN_STORES = ("CurrentUser", "LocalMachine")
 
-    Windows: looks for a cert whose subject contains 'mitmproxy' in the
-    CurrentUser/LocalMachine Root store.
-    macOS:   uses ``security find-certificate`` against the login/system chain.
-    Linux:   checks whether the CA was copied into /usr/local/share/ca-certificates
-             (the standard location ``update-ca-certificates`` reads).
 
-    Returns True when the CA is present or when detection is inconclusive
-    (fails safe: we never silently disable TLS MITM on an unknown platform).
+def _run_powershell(script: str, timeout: float = 20) -> subprocess.CompletedProcess | None:
+    """Run a PowerShell snippet without a console window, or return None.
+
+    ``CREATE_NO_WINDOW`` keeps a console from being attached to the backend
+    when it shells out, and ``-NonInteractive`` prevents a prompt (e.g. a
+    certificate-consent dialog) from blocking the request forever.
     """
-    if platform.system().lower() == "windows":
+    if platform.system().lower() != "windows":
+        return None
+    try:
+        return run_hidden(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        logger.warning("PowerShell call failed: %s", e)
+        return None
+
+
+def _windows_ca_counts() -> dict[str, int]:
+    """Count the Nyx CA in every Windows root store, per store.
+
+    Returns ``{}`` when the stores could not be read — callers treat that as
+    "unknown", never as "not installed".
+    """
+    script = (
+        "foreach ($store in @('CurrentUser','LocalMachine')) { "
+        "$n = @(Get-ChildItem -Path \"Cert:\\$store\\Root\" -ErrorAction SilentlyContinue "
+        "| Where-Object { $_.Subject -match '" + _CA_SUBJECT_MATCH + "' }).Count; "
+        "\"$store=$n\" }"
+    )
+    result = _run_powershell(script, timeout=15)
+    if result is None:
+        return {}
+    counts: dict[str, int] = {}
+    for line in result.stdout.splitlines():
+        name, _, value = line.strip().partition("=")
+        if name in _WIN_STORES and value.strip().isdigit():
+            counts[name] = int(value.strip())
+    return counts
+
+
+def _macos_ca_counts() -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for chain, label in (
+        ("/Library/Keychains/System.keychain", "System"),
+        ("login.keychain", "Login"),
+    ):
         try:
             out = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 "Get-ChildItem -Path Cert:\\LocalMachine\\Root, Cert:\\CurrentUser\\Root "
-                 "-ErrorAction SilentlyContinue | Where-Object { $_.Subject -match 'mitmproxy' }"],
-                capture_output=True, text=True, timeout=10,
+                ["security", "find-certificate", "-a", "-c", _CA_SUBJECT_MATCH, chain],
+                capture_output=True, text=True, timeout=15,
             )
-            # certutil-compatible: any output row means the CA subject is present.
-            return "mitmproxy" in out.stdout.lower()
-        except Exception as e:
-            logger.debug("CA trust check (Windows) inconclusive: %s", e)
-            return True
-    if platform.system().lower() == "darwin":
+            present = "mitmproxy" in (out.stdout + out.stderr).lower()
+            counts[label] = 1 if present else 0
+        except (subprocess.TimeoutExpired, OSError) as e:
+            logger.debug("CA trust check (macOS %s) failed: %s", label, e)
+    return counts
+
+
+def _linux_ca_files() -> list:
+    dirs = [Path("/usr/local/share/ca-certificates"), Path("/etc/ssl/certs")]
+    found = []
+    for d in dirs:
         try:
-            out = subprocess.run(
-                ["security", "find-certificate", "-a", "-c", "mitmproxy"],
-                capture_output=True, text=True, timeout=10,
+            if not d.exists():
+                continue
+            for p in d.iterdir():
+                if p.is_file() and (_CA_SUBJECT_MATCH in p.name.lower() or "nyx" in p.name.lower()):
+                    found.append(p)
+        except OSError as e:
+            logger.debug("CA trust check (Linux %s) failed: %s", d, e)
+    return found
+
+
+def ca_trust_state() -> dict:
+    """Where the Nyx/mitmproxy CA is trusted on THIS machine.
+
+    ``trusted`` is ``None`` when the platform could not be queried: a caller
+    must not read that as "not installed". Installing the CA on the operator
+    machine is optional — it is only needed to browse through Nyx from this
+    PC, while targets install it from the LAN portal.
+    """
+    system = platform.system().lower()
+    if system == "windows":
+        counts = _windows_ca_counts()
+        if not counts:
+            return {
+                "platform": system, "trusted": None, "inconclusive": True,
+                "stores": {}, "detail": "Could not read the Windows certificate stores.",
+            }
+        return {
+            "platform": system,
+            "trusted": any(counts.values()),
+            "inconclusive": False,
+            "stores": counts,
+            "detail": "Root stores queried: CurrentUser (this user) and LocalMachine (this PC).",
+        }
+    if system == "darwin":
+        counts = _macos_ca_counts()
+        if not counts:
+            return {
+                "platform": system, "trusted": None, "inconclusive": True,
+                "stores": {}, "detail": "Could not read the macOS keychains.",
+            }
+        return {
+            "platform": system,
+            "trusted": any(counts.values()),
+            "inconclusive": False,
+            "stores": counts,
+            "detail": "Keychains queried: System and login.",
+        }
+    if system == "linux":
+        files = _linux_ca_files()
+        return {
+            "platform": system,
+            "trusted": bool(files),
+            "inconclusive": False,
+            "stores": {"System": len(files)},
+            "detail": "Files under /usr/local/share/ca-certificates and /etc/ssl/certs.",
+        }
+    return {
+        "platform": system, "trusted": None, "inconclusive": True,
+        "stores": {}, "detail": f"Unsupported platform: {system}",
+    }
+
+
+def _ca_in_trust_store(ca_path: str | Path | None = None) -> bool:
+    """True when the CA is trusted somewhere on this machine.
+
+    Kept for callers that only need a boolean; "unknown" counts as True so an
+    undetectable platform never silently disables TLS interception.
+    """
+    state = ca_trust_state()
+    return True if state["trusted"] is None else bool(state["trusted"])
+
+
+def remove_ca_verified() -> dict:
+    """Remove the Nyx/mitmproxy CA everywhere we can see it, then verify.
+
+    Verification is the point: the previous implementation reported success
+    after a best-effort delete, so a CA left in the LocalMachine hive (no
+    admin) or a half-finished PowerShell run looked like a clean removal. This
+    returns per-store counts before/after and only sets ``removed`` when a
+    fresh query finds nothing.
+
+    Note: Windows stores are the only trust store checked here. Firefox (its
+    own NSS store) and Java keystores are separate and are reported, not
+    touched.
+    """
+    system = platform.system().lower()
+    result: dict = {
+        "platform": system,
+        "removed": False,
+        "still_present": [],
+        "stores": {},
+        "message": "",
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+    if system == "windows":
+        before = _windows_ca_counts()
+        if not before:
+            result["message"] = (
+                "Could not read the Windows certificate stores, so removal could "
+                "not be verified. Check with certmgr.msc."
             )
-            return "mitmproxy" in out.stdout.lower() or "mitmproxy" in out.stderr.lower()
-        except Exception as e:
-            logger.debug("CA trust check (macOS) inconclusive: %s", e)
-            return True
-    if platform.system().lower() == "linux":
-        dirs = [Path("/usr/local/share/ca-certificates"), Path("/etc/ssl/certs")]
-        for d in dirs:
+            return result
+        script = (
+            "foreach ($store in @('CurrentUser','LocalMachine')) { "
+            "try { "
+            "$s = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', $store); "
+            "$s.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite); "
+            "@($s.Certificates | Where-Object { $_.Subject -match '" + _CA_SUBJECT_MATCH + "' }) "
+            "| ForEach-Object { $s.Remove($_) }; "
+            "$s.Close() "
+            "} catch { \"ERROR $store $($_.Exception.Message)\" } }"
+        )
+        _run_powershell(script, timeout=30)
+        after = _windows_ca_counts()
+        result["stores"] = {
+            name: {"before": before.get(name), "after": after.get(name)}
+            for name in before
+        }
+        if not after:
+            result["message"] = (
+                "Removal ran but the stores could not be re-read, so it is NOT "
+                "verified. Check with certmgr.msc."
+            )
+            return result
+        still = [name for name, count in after.items() if count]
+        result["still_present"] = still
+        result["removed"] = not still
+        if still:
+            result["message"] = (
+                "CA still present in " + ", ".join(still) + ". Removing it from "
+                "LocalMachine needs Nyx running as Administrator; otherwise open "
+                "certmgr.msc (Trusted Root Certification Authorities → Certificates) "
+                "and delete the mitmproxy entry."
+            )
+        else:
+            result["message"] = (
+                "Nyx/mitmproxy CA removed and verified: no entry left in the "
+                "CurrentUser or LocalMachine root store."
+            )
+        return result
+
+    if system == "darwin":
+        for chain in ("/Library/Keychains/System.keychain", "login.keychain"):
             try:
-                if d.exists():
-                    entries = [p.name.lower() for p in d.iterdir() if p.is_file()]
-                    if any("mitmproxy" in name or "nyx" in name for name in entries):
-                        return True
-            except Exception as e:
-                logger.debug("CA trust check (Linux) inconclusive: %s", e)
-        return False
-    return True
+                subprocess.run(
+                    ["security", "delete-certificate", "-c", _CA_SUBJECT_MATCH, chain],
+                    capture_output=True, text=True, timeout=15,
+                )
+            except (subprocess.TimeoutExpired, OSError) as e:
+                logger.warning("CA removal failed on %s: %s", chain, e)
+        after = _macos_ca_counts()
+        result["stores"] = {name: {"after": count} for name, count in after.items()}
+        still = [name for name, count in after.items() if count]
+        result["still_present"] = still
+        result["removed"] = bool(after) and not still
+        result["message"] = (
+            "Nyx/mitmproxy CA removed and verified from the System and login keychains."
+            if result["removed"] else
+            "CA still present in " + (", ".join(still) or "an unreadable keychain") +
+            ". Remove it from Keychain Access."
+        )
+        return result
+
+    if system == "linux":
+        files = _linux_ca_files()
+        removed = 0
+        for p in files:
+            try:
+                p.unlink()
+                removed += 1
+            except OSError as e:
+                logger.warning("Could not remove %s: %s", p, e)
+        if removed:
+            try:
+                subprocess.run(
+                    ["update-ca-certificates"],
+                    capture_output=True, text=True, timeout=60,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except (subprocess.TimeoutExpired, OSError) as e:
+                logger.warning("update-ca-certificates failed: %s", e)
+        after = _linux_ca_files()
+        result["stores"] = {"System": {"before": len(files), "after": len(after)}}
+        result["still_present"] = ["System"] if after else []
+        result["removed"] = not after
+        result["message"] = (
+            f"Nyx/mitmproxy CA removed and verified ({removed} file(s), bundle refreshed)."
+            if result["removed"] else
+            "CA files are still present (a root-owned directory needs sudo)."
+        )
+        return result
+
+    result["message"] = f"Unsupported platform: {system}"
+    return result
 
 
 def remove_ca_from_trust_store() -> tuple[bool, str]:
-    """Remove the Nyx/mitmproxy CA from this machine's trust store.
-
-    Used for post-engagement cleanup: leaving a testing CA trusted after the
-    test is a security hazard. Best-effort per platform; returns (ok, message).
-    """
-    system = platform.system().lower()
-    try:
-        if system == "windows":
-            ps_cmd = (
-                "Get-ChildItem -Path Cert:\\LocalMachine\\Root, Cert:\\CurrentUser\\Root "
-                "-ErrorAction SilentlyContinue "
-                "| Where-Object { $_.Subject -match 'mitmproxy' } "
-                "| Remove-Item -Force -ErrorAction SilentlyContinue"
-            )
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", ps_cmd],
-                capture_output=True, text=True, timeout=15,
-            )
-            still = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 "Get-ChildItem -Path Cert:\\LocalMachine\\Root, Cert:\\CurrentUser\\Root "
-                 "-ErrorAction SilentlyContinue | Where-Object { $_.Subject -match 'mitmproxy' }"],
-                capture_output=True, text=True, timeout=10,
-            )
-            if "mitmproxy" in still.stdout.lower():
-                return False, "CA still present in the Windows trust store (LocalMachine removal may need admin)."
-            return True, "Nyx/mitmproxy CA removed from the Windows trust store."
-        if system == "darwin":
-            for chain in ("/Library/Keychains/System.keychain", "login.keychain"):
-                subprocess.run(
-                    ["security", "delete-certificate", "-c", "mitmproxy", chain],
-                    capture_output=True, text=True, timeout=10,
-                )
-            return True, "Nyx/mitmproxy CA removed from the macOS keychains."
-        if system == "linux":
-            removed = 0
-            for d in [Path("/usr/local/share/ca-certificates"), Path("/etc/ssl/certs")]:
-                if not d.exists():
-                    continue
-                for p in d.iterdir():
-                    if p.is_file() and ("mitmproxy" in p.name.lower() or "nyx" in p.name.lower()):
-                        try:
-                            p.unlink()
-                            removed += 1
-                        except OSError:
-                            pass
-            if removed:
-                subprocess.run(["update-ca-certificates"], capture_output=True, text=True, timeout=30)
-            return True, f"Removed {removed} Nyx/mitmproxy CA file(s)."
-        return False, f"Unsupported platform: {system}"
-    except Exception as e:
-        logger.warning("CA removal failed: %s", e)
-        return False, f"CA removal failed: {e}"
+    """Backwards-compatible wrapper around :func:`remove_ca_verified`."""
+    outcome = remove_ca_verified()
+    return bool(outcome["removed"]), outcome["message"]
 
 
 def _linux_default_iface() -> str:
@@ -211,6 +385,11 @@ def _port_in_use(port: int) -> bool:
     """
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        # Windows lets a plain bind steal a port another process holds with
+        # SO_REUSEADDR on a different address (127.0.0.1 vs 0.0.0.0), so the
+        # probe must ask for exclusive use to see the real conflict.
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         s.bind(("0.0.0.0", port))
         s.close()
         return False
@@ -256,12 +435,13 @@ def _ip_forwarding_interface_count() -> int:
     if platform.system().lower() != "windows":
         return -1
     try:
-        check = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "(Get-NetIPInterface -AddressFamily IPv4 | "
-             "Where-Object { $_.Forwarding -eq 'Enabled' }).Count"],
-            capture_output=True, text=True, timeout=15
+        check = _run_powershell(
+            "(Get-NetIPInterface -AddressFamily IPv4 | "
+            "Where-Object { $_.Forwarding -eq 'Enabled' }).Count",
+            timeout=15,
         )
+        if check is None:
+            return 0
         try:
             return int(check.stdout.strip() or "0")
         except ValueError:
@@ -296,10 +476,9 @@ def _set_ip_forwarding(enable: bool) -> bool:
             "Get-NetIPInterface -AddressFamily IPv4 "
             f"| Set-NetIPInterface -Forwarding {action}"
         )
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_cmd],
-            capture_output=True, text=True, timeout=30
-        )
+        result = _run_powershell(ps_cmd, timeout=30)
+        if result is None:
+            return False
         if result.returncode != 0:
             logger.warning(
                 "PowerShell IP forwarding %s failed (rc=%d): %s",
@@ -352,10 +531,7 @@ def _clear_windows_system_proxy() -> None:
             'Remove-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" '
             '-Name ProxyServer -ErrorAction SilentlyContinue'
         )
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_cmd],
-            capture_output=True, text=True, timeout=10,
-        )
+        _run_powershell(ps_cmd, timeout=10)
         logger.info("Cleared Windows system proxy settings")
     except Exception as e:
         logger.debug("Could not clear Windows system proxy: %s", e)
@@ -803,14 +979,78 @@ class ProxyEngine:
         # really started. False here means traffic will not reach the proxy
         # automatically and the UI should suggest manual proxy (Stealth).
         self.transport_ready: bool = False
+        # Explicit lifecycle state instead of inferring readiness from
+        # "does the port accept a connection". The UI shows a real phase and
+        # the measured startup time; a failed start keeps the reason.
+        self.state: str = "stopped"  # stopped | starting | running | stopping | error
+        self.state_changed_at: float = time.time()
+        self.last_error: str | None = None
+        self.last_startup_ms: int | None = None
+        self.started_at: float | None = None
+
+    def _set_state(self, state: str, error: str | None = None) -> None:
+        self.state = state
+        self.state_changed_at = time.time()
+        if error is not None:
+            self.last_error = error
+        if state == "running":
+            self.last_error = None
+
+    def state_snapshot(self) -> dict:
+        """JSON-safe lifecycle snapshot for /api/mitm/status."""
+        return {
+            "state": self.state,
+            "state_changed_at": self.state_changed_at,
+            "last_startup_ms": self.last_startup_ms,
+            "started_at": self.started_at,
+            "last_error": self.last_error,
+        }
 
     def register_addon(self, addon):
         self._addons.append(addon)
+
+    def _preflight_ports(self) -> str | None:
+        """Decide where to listen before mitmproxy binds.
+
+        Our listener port can be taken by an unrelated process (a dev server,
+        another tool) or by a dying Nyx instance. Moving one port up is always
+        better than refusing to start the whole app, so the engine falls back
+        automatically and keeps ``settings.PROXY_PORT`` in sync — the firewall
+        rules, the PAC file and the UI all read it.
+
+        Returns an error message when no usable configuration exists.
+        """
+        if _port_in_use(self.port):
+            replacement = pick_free_port(self.port + 1, host=self.host or "127.0.0.1")
+            if replacement == self.port:
+                return (
+                    f"Port {self.port} is already in use and no neighbouring "
+                    "port is free. Close the process holding it and restart."
+                )
+            logger.warning(
+                "Proxy port %d is busy; this session listens on %d instead",
+                self.port,
+                replacement,
+            )
+            self.port = replacement
+            settings.PROXY_PORT = replacement
+
+        # The transparent redirect port is a separate listener (WinDivert
+        # re-injects there): it cannot move without re-pointing the OS rules.
+        if self.mode in ("transparent", "both") and _port_in_use(TRANSPARENT_PORT):
+            return (
+                f"Port {TRANSPARENT_PORT} is already in use — another Nyx "
+                "instance is probably running. Close all other Nyx "
+                "windows and restart."
+            )
+        return None
 
     def start(self, fastapi_loop: asyncio.AbstractEventLoop) -> tuple[bool, str]:
         self.fastapi_loop = fastapi_loop
         self._stopped.clear()
         self._startup_done.clear()
+        self._set_state("starting")
+        _started_monotonic = time.monotonic()
         # Clear any stale system proxy settings left by a previous Nyx session
         # that crashed or was killed while in transparent mode — this is the #1
         # reason browsers and OpenCode stop working after a bad Nyx shutdown.
@@ -833,6 +1073,7 @@ class ProxyEngine:
             self._start_error = None
             msg = f"Proxy failed to start: {err}"
             logger.error(msg)
+            self._set_state("error", msg)
             return False, msg
         if self._startup_done.is_set():
             # Give the new listener a moment to bind (the bind happens inside
@@ -847,14 +1088,24 @@ class ProxyEngine:
                 err, self._start_error = self._start_error, None
                 msg = f"Proxy failed to start: {err}"
                 logger.error(msg)
+                self._set_state("error", msg)
                 return False, msg
-            logger.info("Proxy engine ready on %s:%d", self.host, self.port)
+            self.last_startup_ms = int((time.monotonic() - _started_monotonic) * 1000)
+            self.started_at = time.time()
+            self._set_state("running")
+            logger.info(
+                "Proxy engine ready on %s:%d in %d ms",
+                self.host, self.port, self.last_startup_ms,
+            )
             return True, "Proxy running"
         msg = "Proxy did not become ready within 15s — check backend logs"
         logger.error(msg)
+        self._set_state("error", msg)
         return False, msg
 
     def stop(self):
+        if self.state != "stopped":
+            self._set_state("stopping")
         self._stopped.set()
         if self._master:
             try:
@@ -870,6 +1121,8 @@ class ProxyEngine:
                 logger.warning("Proxy thread still alive after 30s shutdown — proceeding anyway")
         self._thread = None
         self._master = None
+        self.started_at = None
+        self._set_state("stopped")
         _stop_windivert()
         # Re-disable IP forwarding on physical interfaces and clear any system
         # proxy left behind by mitmproxy so browsers/apps work normally after
@@ -909,6 +1162,17 @@ class ProxyEngine:
             self._start_error = str(e)
 
     async def _start_mitmproxy(self):
+        # Must run BEFORE the options are built: the fallback port is written
+        # into both self.port and settings.PROXY_PORT, and the listener (plus
+        # the firewall rule and the UI) reads those. Doing it later left the
+        # already-built Options pointing at the busy port.
+        preflight_error = self._preflight_ports()
+        if preflight_error:
+            logger.critical(preflight_error)
+            self._start_error = preflight_error
+            self.transport_ready = False
+            self._startup_done.set()
+            return
         mitm_mode = ["regular"]
         if self.mode == "transparent" or self.mode == "both":
             if platform.system().lower() == "windows":
@@ -943,22 +1207,6 @@ class ProxyEngine:
                 "Traffic from target devices will not reach the proxy unless "
                 "they use a manual proxy (Stealth Mode)."
             )
-        # Pre-flight: refuse to start when our listener port is already taken
-        # (second Nyx instance / leftover backend). mitmproxy would fail the
-        # bind inside run() and keep running with a dead listener — the engine
-        # would report "ready" and MITM would blackhole targets.
-        for check_port in sorted({self.port, TRANSPARENT_PORT if self.mode in ("transparent", "both") else self.port}):
-            if _port_in_use(check_port):
-                msg = (
-                    f"Port {check_port} is already in use — another Nyx "
-                    "instance is probably running. Close all other Nyx "
-                    "windows and restart."
-                )
-                logger.critical(msg)
-                self._start_error = msg
-                self.transport_ready = False
-                self._startup_done.set()
-                return
         try:
             self._master = DumpMaster(options)
         except OSError as e:

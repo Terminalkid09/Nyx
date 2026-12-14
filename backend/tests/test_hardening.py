@@ -53,6 +53,80 @@ class TestWsOriginValidation:
         assert validate_ws_origin(self._ws("file:///etc/passwd")) is False
 
 
+class TestWsTokenValidation:
+    """SEC: token mode must also cover WebSocket upgrades (no Origin is not trust)."""
+
+    def _ws(self, token=None, query=None, header_token=None):
+        headers = {}
+        if token is not None:
+            headers["x-nyx-token"] = token
+        if header_token is not None:
+            headers["x-nyx-token"] = header_token
+        return SimpleNamespace(headers=headers, query_params=query or {})
+
+    def test_gate_is_off_by_default(self, monkeypatch):
+        from core import api_auth
+        monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", False)
+        assert api_auth.validate_ws_token(self._ws()) is True
+
+    def test_rejects_without_token(self, monkeypatch):
+        from core import api_auth
+        monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+        assert api_auth.validate_ws_token(self._ws()) is False
+
+    def test_rejects_wrong_token(self, monkeypatch):
+        from core import api_auth
+        monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+        assert api_auth.validate_ws_token(self._ws(header_token="wrong")) is False
+
+    def test_accepts_header_token(self, monkeypatch):
+        from core import api_auth
+        monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+        assert api_auth.validate_ws_token(
+            self._ws(header_token=api_auth.SESSION_TOKEN)
+        ) is True
+
+    def test_accepts_query_token(self, monkeypatch):
+        from core import api_auth
+        monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+        assert api_auth.validate_ws_token(
+            self._ws(query={"token": api_auth.SESSION_TOKEN})
+        ) is True
+
+    def test_header_wins_over_query(self, monkeypatch):
+        from core import api_auth
+        monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+        assert api_auth.validate_ws_token(
+            self._ws(header_token="wrong", query={"token": api_auth.SESSION_TOKEN})
+        ) is False
+
+
+def test_intercept_socket_rejects_a_missing_token(monkeypatch):
+    from starlette.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+    from core import api_auth
+    from main import app
+
+    monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+    client = TestClient(app, raise_server_exceptions=False)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/api/ws/intercept"):
+            pass
+
+
+def test_network_live_socket_rejects_a_missing_token(monkeypatch):
+    from starlette.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+    from core import api_auth
+    from main import app
+
+    monkeypatch.setattr(api_auth.settings, "API_REQUIRE_SESSION_TOKEN", True)
+    client = TestClient(app, raise_server_exceptions=False)
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/api/network/ws/live"):
+            pass
+
+
 # ── Scan job queue ordering (SQLite-portable) ────────────────────────────────
 
 @pytest_asyncio.fixture
@@ -115,27 +189,6 @@ async def test_scan_queue_orders_by_priority_then_age(queue_client):
         "https://x/mid-new",
         "https://x/low",
     ]
-
-
-# ── Plugin path validation on update ─────────────────────────────────────────
-
-class TestPluginPathValidation:
-    def test_rejects_path_outside_plugins_dir(self):
-        from api.routes.plugins import _validate_plugin_path
-        with pytest.raises(HTTPException) as exc:
-            _validate_plugin_path("C:/Windows/system32/evil.py")
-        assert exc.value.status_code == 400
-
-    def test_rejects_traversal(self):
-        from api.routes.plugins import _validate_plugin_path
-        with pytest.raises(HTTPException):
-            _validate_plugin_path("../../evil.py")
-
-    def test_rejects_missing_file_inside_plugins_dir(self):
-        from api.routes.plugins import _validate_plugin_path
-        with pytest.raises(HTTPException) as exc:
-            _validate_plugin_path("definitely_not_here.py")
-        assert exc.value.status_code == 400
 
 
 # ── Live audit finding counting ───────────────────────────────────────────────

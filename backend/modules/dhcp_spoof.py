@@ -2,7 +2,7 @@ import ipaddress
 import logging
 import platform
 import socket
-import subprocess
+from core.proc import check_output_hidden
 import threading
 import time
 
@@ -27,7 +27,7 @@ def detect_subnet_mask(local_ip: str | None = None) -> str:
     sys_platform = platform.system().lower()
     try:
         if sys_platform == "windows":
-            out = subprocess.check_output("ipconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden("ipconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
             lines = out.splitlines()
             for i, line in enumerate(lines):
                 if local_ip and local_ip in line:
@@ -37,13 +37,13 @@ def detect_subnet_mask(local_ip: str | None = None) -> str:
                             if len(parts) >= 2:
                                 return parts[-1].strip().strip()
         elif sys_platform == "linux":
-            out = subprocess.check_output("ip -o -f inet addr show", shell=True, timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden("ip -o -f inet addr show", shell=True, timeout=5).decode("utf-8", errors="replace")
             for tok in out.split():
                 if local_ip and tok.startswith(local_ip + "/"):
                     cidr = tok.split("/")[1]
                     return str(ipaddress.IPv4Network(f"0.0.0.0/{cidr}", strict=False).netmask)
         else:  # darwin / other unix
-            out = subprocess.check_output("ifconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
+            out = check_output_hidden("ifconfig", shell=True, timeout=5).decode("utf-8", errors="replace")
             for line in out.splitlines():
                 parts = line.split()
                 for k, p in enumerate(parts):

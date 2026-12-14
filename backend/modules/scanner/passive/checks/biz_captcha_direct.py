@@ -7,12 +7,16 @@ class BizCaptchaDirectCheck(BaseCheck):
 
     async def run(self, event: dict, request_data: dict) -> list[CheckResult]:
         results = []
-        path = request_data.get("path", request_data.get("url", ""))
-        body = event.get("request_body", "") or event.get("body", "") or ""
+        path = str(event.get("url", ""))
+        body = str(event.get("request_body", "") or "")
         combined = path + " " + body
         captcha_endpoints = re.findall(r"(captcha|recaptcha|g-recaptcha|hcaptcha|turnstile)", combined, re.IGNORECASE)
         if captcha_endpoints:
-            referer = (request_data.get("headers", {}) or {}).get("referer", request_data.get("headers", {}) or {}).get("Referer", "")
+            headers = event.get("request_headers", {}) or {}
+            referer = next(
+                (value for key, value in headers.items() if str(key).lower() == "referer"),
+                "",
+            )
             if not referer:
                 results.append(CheckResult(
                     triggered=True,

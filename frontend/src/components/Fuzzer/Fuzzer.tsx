@@ -1,17 +1,25 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Radio } from 'lucide-react'
 import { useProxyStore } from '../../store/useProxyStore'
-import { useSessionStore } from '../../store/useSessionStore'
+import { DEFAULT_SESSION_ID, useSessionStore } from '../../store/useSessionStore'
 import {
   createFuzzJob,
   getFuzzJob,
+  getFuzzJobResults,
   fetchWordlists,
   previewFuzzJob,
   fetchAttackTypes,
   fetchProcessors,
   cancelFuzzJob,
+  pauseFuzzJob,
+  resumeFuzzJob,
+  type FuzzOptions,
 } from '../../api/endpoints/fuzzer'
 import { FuzzResults } from './FuzzResults'
+import { WordlistSelect } from '../Wordlists/WordlistSelect'
+import { OastPanel } from '../Workbench/OastPanel'
+import { highlightTemplate } from '../../utils/highlightTemplate'
 
 interface PositionConfig {
   name: string
@@ -36,7 +44,6 @@ import { useFuzzerStore } from '../../store/useFuzzerStore'
 import { useJobsStore } from '../../store/useJobsStore'
 import { ProxyRequestPicker } from '../ProxyRequestPicker/ProxyRequestPicker'
 
-const DEFAULT_SESSION_ID = '00000000-0000-0000-0000-000000000001'
 
 export function Fuzzer() {
   const requests = useProxyStore((s) => s.requests)
@@ -44,10 +51,23 @@ export function Fuzzer() {
   const { selectedReqId, template, setFuzzerTarget } = useFuzzerStore()
   const { jobs: storedJobs, setJob: storeJob, clearJob: clearStoredJob } = useJobsStore()
   const location = useLocation()
+  const navigate = useNavigate()
   const navState = (location.state || {}) as Record<string, any>
   
   const [attackType, setAttackType] = useState('sniper')
   const [rateLimit, setRateLimit] = useState(10)
+  const [options, setOptions] = useState<FuzzOptions>({
+    follow_redirects: false,
+    verify_tls: false,
+    http_version: 'auto',
+    timeout: 15,
+    proxy: '',
+    stealth: true,
+    use_cookies: true,
+    concurrency: 20,
+    jitter_ms: 0,
+    stop_on_match: false,
+  })
   const [positions, setPositions] = useState<PositionConfig[]>([])
   const [grepMatches, setGrepMatches] = useState<GrepMatch[]>([])
   const [extractors, setExtractors] = useState<Extractor[]>([])
@@ -60,8 +80,10 @@ export function Fuzzer() {
   const [results, setResults] = useState<any[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [oastOpen, setOastOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const appliedNav = useRef<string | null>(null)
 
   useEffect(() => {
     fetchWordlists().then(setWordlists).catch(() => {})
@@ -70,6 +92,8 @@ export function Fuzzer() {
   }, [])
 
   useEffect(() => {
+    if (appliedNav.current === location.key) return
+    appliedNav.current = location.key
     if (!navState.url) return
     const baseReq = requests.find((r) => r.id === navState.request_id)
     if (baseReq) {
@@ -94,9 +118,21 @@ export function Fuzzer() {
       headerLines = Object.entries(navState.headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')
     }
     const hdrs = headerLines ? headerLines.replace(/\r?\n/g, '\r\n') + '\r\n' : ''
-    const template = `${navState.method || 'GET'} ${path} HTTP/1.1\r\nHost: ${host}\r\n${hdrs}\r\n${navState.body || ''}`
+    let template = `${navState.method || 'GET'} ${path} HTTP/1.1\r\nHost: ${host}\r\n${hdrs}\r\n${navState.body || ''}`
+    // A recommendation knows the exact parameter. Mark its value with the
+    // Intruder §marker§ so the operator does not have to find it by hand.
+    if (navState.param) {
+      const name = String(navState.param).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const queryMarker = new RegExp(`([?&]${name}=)([^&\\s\\r\\n]+)`)
+      if (queryMarker.test(template)) {
+        template = template.replace(queryMarker, `$1§${navState.param}§`)
+      }
+    }
     setFuzzerTarget(navState.request_id || '', template)
-  }, [])
+    // The navigation state belongs to this location.key. Keep the effect from
+    // re-applying it on every later render while the panel stays mounted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
 
   const extractPositionsFromTemplate = useCallback((tmpl: string): string[] => {
     const regex = /§([^§]+)§/g
@@ -152,6 +188,14 @@ export function Fuzzer() {
     setFuzzerTarget(targetId, `${req.method} ${req.path} HTTP/1.1\r\nHost: ${req.host}\r\n${body}`)
   }
 
+  const insertOastPayload = (payload: string) => {
+    const ta = textareaRef.current
+    const start = ta?.selectionStart ?? template.length
+    const end = ta?.selectionEnd ?? start
+    const next = template.slice(0, start) + payload + template.slice(end)
+    setFuzzerTarget(selectedReqId, next)
+  }
+
   const insertMarker = () => {
     const ta = textareaRef.current
     if (!ta) return
@@ -194,6 +238,7 @@ export function Fuzzer() {
         grep_matches: grepMatches,
         extractors: extractors,
         rate_limit_rps: rateLimit,
+        options,
       })
       setJobId(job.id)
       setJobStatus(job.status)
@@ -211,10 +256,13 @@ export function Fuzzer() {
       try {
         const job = await getFuzzJob(id)
         setJobStatus(job.status)
-        if (job.results && job.results.length > 0) {
-          setResults(job.results)
+        // Results are rows in their own table now: the job endpoint returns
+        // metadata only, so they have to be fetched alongside it.
+        const rows = await getFuzzJobResults(id)
+        if (rows.length > 0) {
+          setResults(rows)
         }
-        if (job.status === 'done' || job.status === 'cancelled') {
+        if (['done', 'cancelled', 'stopped', 'failed'].includes(job.status)) {
           if (pollRef.current) clearInterval(pollRef.current)
           setLoading(false)
           clearStoredJob('fuzzer')
@@ -235,10 +283,15 @@ export function Fuzzer() {
       setJobStatus(saved.status || 'running')
       setLoading(true)
       getFuzzJob(saved.id)
-        .then((job) => {
+        .then(async (job) => {
           setJobStatus(job.status)
-          if (job.results && job.results.length > 0) setResults(job.results)
-          if (job.status === 'done' || job.status === 'cancelled') {
+          if (job.results && job.results.length > 0) {
+            setResults(job.results)
+          } else {
+            const rows = await getFuzzJobResults(saved.id)
+            if (rows.length > 0) setResults(rows)
+          }
+          if (['done', 'cancelled', 'stopped', 'failed'].includes(job.status)) {
             clearStoredJob('fuzzer')
           } else {
             pollResults(saved.id)
@@ -261,6 +314,55 @@ export function Fuzzer() {
     } catch (err: any) {
       setError(err.response?.data?.detail || err.message)
     }
+  }
+
+  const togglePause = async () => {
+    if (!jobId) return
+    try {
+      if (jobStatus === 'paused') {
+        await resumeFuzzJob(jobId)
+        setJobStatus('running')
+        pollResults(jobId)
+      } else {
+        await pauseFuzzJob(jobId)
+        setJobStatus('paused')
+        if (pollRef.current) clearInterval(pollRef.current)
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.detail || err.message)
+    }
+  }
+
+  const sendResultToRepeater = (row: { request?: string | null }) => {
+    const raw = row.request || ''
+    const lines = raw.split(/\r?\n/)
+    const [method, path] = (lines[0] || '').split(' ')
+    const headers: Record<string, string> = {}
+    let index = 1
+    for (; index < lines.length; index++) {
+      if (!lines[index].trim()) break
+      const sep = lines[index].indexOf(':')
+      if (sep > 0) {
+        const key = lines[index].slice(0, sep).trim()
+        const value = lines[index].slice(sep + 1).trim()
+        if (key) headers[key] = value
+      }
+    }
+    const body = lines.slice(index + 1).join('\n')
+    const host = headers.Host || headers.host || ''
+    const secure = !host.includes(':') || /:(443|8443)$/.test(host)
+    const url = /^https?:\/\//i.test(path || '')
+      ? path
+      : `${secure ? 'https' : 'http'}://${host}${path || '/'}`
+    navigate('/workbench?tool=repeater', {
+      state: {
+        method: method || 'GET',
+        url,
+        headers: Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n'),
+        body,
+        parentId: selectedReqId || undefined,
+      },
+    })
   }
 
   useEffect(() => {
@@ -309,20 +411,30 @@ export function Fuzzer() {
     })
   }
 
-  const highlightedTemplate = template.replace(
-    /§([^§]+)§/g,
-    '<mark class="bg-purple-700 text-purple-200 rounded px-0.5">§$1§</mark>'
-  )
+  const highlightedTemplate = highlightTemplate(template)
 
   return (
     <div className="flex flex-col h-full">
       <div className="p-2 border-b border-gray-800 text-sm font-medium text-gray-300 flex items-center gap-2">
-        <span>Fuzzer</span>
+        <span>Intruder</span>
+        <button
+          className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border transition-colors ${
+            oastOpen
+              ? 'border-purple-700/60 bg-purple-600/20 text-purple-200'
+              : 'border-gray-700 text-gray-400 hover:text-gray-200 hover:bg-gray-800'
+          }`}
+          onClick={() => setOastOpen((value) => !value)}
+          aria-expanded={oastOpen}
+        >
+          <Radio className="w-3 h-3" /> OAST
+        </button>
         {jobStatus && (
           <span className={`text-[10px] px-1.5 py-0.5 rounded ${
             jobStatus === 'running' ? 'bg-yellow-900 text-yellow-300' :
             jobStatus === 'done' ? 'bg-green-900 text-green-300' :
             jobStatus === 'cancelled' ? 'bg-red-900 text-red-300' :
+            jobStatus === 'paused' ? 'bg-sky-900 text-sky-300' :
+            jobStatus === 'stopped' ? 'bg-amber-900 text-amber-300' :
             'bg-gray-800 text-gray-400'
           }`}>
             {jobStatus}
@@ -335,6 +447,10 @@ export function Fuzzer() {
           <div className="bg-red-900/50 border border-red-800 rounded px-3 py-2 text-xs text-red-300">
             {error}
           </div>
+        )}
+
+        {oastOpen && (
+          <OastPanel onUse={insertOastPayload} onClose={() => setOastOpen(false)} />
         )}
 
         <div className="flex gap-2 items-start">
@@ -370,7 +486,7 @@ export function Fuzzer() {
           <div className="relative">
             <textarea
               ref={textareaRef}
-              className="w-full h-36 bg-gray-900 border border-gray-800 rounded p-2 text-xs font-mono text-transparent caret-gray-200 resize-none absolute inset-0 z-10"
+              className="w-full h-36 bg-transparent border border-gray-800 rounded p-2 text-xs font-mono text-transparent caret-gray-200 resize-none absolute inset-0 z-10"
               value={template}
               onChange={(e) => setFuzzerTarget(selectedReqId, e.target.value)}
               spellCheck={false}
@@ -420,6 +536,113 @@ export function Fuzzer() {
           </div>
         </div>
 
+        <details className="border border-gray-800 rounded">
+          <summary className="px-3 py-2 text-xs text-gray-400 cursor-pointer hover:text-gray-200">
+            Attack options — transport, pacing and early stop
+          </summary>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-3 border-t border-gray-800">
+            <label className="text-xs text-gray-500 flex flex-col gap-1">
+              HTTP version
+              <select
+                className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"
+                value={options.http_version || 'auto'}
+                onChange={(e) => setOptions((prev) => ({ ...prev, http_version: e.target.value as FuzzOptions['http_version'] }))}
+              >
+                <option value="auto">Auto</option>
+                <option value="1.1">HTTP/1.1</option>
+                <option value="2">HTTP/2</option>
+              </select>
+            </label>
+            <label className="text-xs text-gray-500 flex flex-col gap-1">
+              Timeout (s)
+              <input
+                type="number"
+                min={1}
+                max={600}
+                className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"
+                value={options.timeout ?? 15}
+                onChange={(e) => setOptions((prev) => ({ ...prev, timeout: Number(e.target.value) || 15 }))}
+              />
+            </label>
+            <label className="text-xs text-gray-500 flex flex-col gap-1">
+              Concurrency
+              <input
+                type="number"
+                min={1}
+                max={100}
+                className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"
+                value={options.concurrency ?? 20}
+                onChange={(e) => setOptions((prev) => ({ ...prev, concurrency: Number(e.target.value) || 20 }))}
+              />
+            </label>
+            <label className="text-xs text-gray-500 flex flex-col gap-1">
+              Jitter (ms)
+              <input
+                type="number"
+                min={0}
+                max={5000}
+                className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"
+                value={options.jitter_ms ?? 0}
+                onChange={(e) => setOptions((prev) => ({ ...prev, jitter_ms: Number(e.target.value) || 0 }))}
+              />
+            </label>
+            <label className="text-xs text-gray-500 flex flex-col gap-1 col-span-2">
+              Upstream proxy (optional)
+              <input
+                className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono"
+                placeholder="http://127.0.0.1:8080"
+                value={options.proxy || ''}
+                onChange={(e) => setOptions((prev) => ({ ...prev, proxy: e.target.value }))}
+              />
+            </label>
+            <label className="text-xs text-gray-400 flex items-center gap-2 mt-4">
+              <input
+                type="checkbox"
+                className="accent-purple-500"
+                checked={!!options.follow_redirects}
+                onChange={(e) => setOptions((prev) => ({ ...prev, follow_redirects: e.target.checked }))}
+              />
+              Follow redirects
+            </label>
+            <label className="text-xs text-gray-400 flex items-center gap-2 mt-4">
+              <input
+                type="checkbox"
+                className="accent-purple-500"
+                checked={!!options.verify_tls}
+                onChange={(e) => setOptions((prev) => ({ ...prev, verify_tls: e.target.checked }))}
+              />
+              Verify TLS
+            </label>
+            <label className="text-xs text-gray-400 flex items-center gap-2 mt-4">
+              <input
+                type="checkbox"
+                className="accent-purple-500"
+                checked={options.stealth ?? true}
+                onChange={(e) => setOptions((prev) => ({ ...prev, stealth: e.target.checked }))}
+              />
+              Stealth headers &amp; pacing
+            </label>
+            <label className="text-xs text-gray-400 flex items-center gap-2 mt-4">
+              <input
+                type="checkbox"
+                className="accent-purple-500"
+                checked={options.use_cookies ?? true}
+                onChange={(e) => setOptions((prev) => ({ ...prev, use_cookies: e.target.checked }))}
+              />
+              Cookie jar
+            </label>
+            <label className="text-xs text-gray-400 flex items-center gap-2 mt-4">
+              <input
+                type="checkbox"
+                className="accent-purple-500"
+                checked={!!options.stop_on_match}
+                onChange={(e) => setOptions((prev) => ({ ...prev, stop_on_match: e.target.checked }))}
+              />
+              Stop on grep match
+            </label>
+          </div>
+        </details>
+
         {positions.length > 0 && (
           <div>
             <label className="text-xs text-gray-500 block mb-1">
@@ -441,25 +664,11 @@ export function Fuzzer() {
                   <tr key={pos.name} className="border-b border-gray-800/50">
                     <td className="py-1.5 pr-2 text-purple-400 font-mono">§{pos.name}§</td>
                     <td className="py-1.5 px-2">
-                      <div className="space-y-1">
-                        <select
-                          className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-0.5 text-xs text-gray-200"
-                          value={pos.wordlist_path}
-                          onChange={(e) => updatePosition(idx, 'wordlist_path', e.target.value)}
-                        >
-                          {wordlists.length === 0 && <option value="">No built-in wordlists found</option>}
-                          {wordlists.map((wl) => (
-                            // wl is an absolute path; show only the basename for readability
-                            <option key={wl} value={wl}>{wl.split(/[\\\\/]/).pop()}</option>
-                          ))}
-                        </select>
-                        <input
-                          className="w-full bg-gray-800 border border-gray-600 rounded px-1 py-0.5 text-xs text-gray-400 placeholder:text-gray-600"
-                          placeholder="Or paste absolute path: C:\\wordlists\\my.txt"
-                          value={wordlists.includes(pos.wordlist_path) ? '' : pos.wordlist_path}
-                          onChange={(e) => e.target.value && updatePosition(idx, 'wordlist_path', e.target.value)}
-                        />
-                      </div>
+                      <WordlistSelect
+                        value={pos.wordlist_path}
+                        onChange={(path) => updatePosition(idx, 'wordlist_path', path)}
+                        compact
+                      />
                     </td>
                     <td className="py-1.5 px-2">
                       <select
@@ -567,13 +776,22 @@ export function Fuzzer() {
             {loading ? 'Fuzzing...' : 'Start Fuzz'}
           </button>
           {jobId && (
-            <button
-              className="bg-red-700 hover:bg-red-600 px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
-              onClick={cancel}
-              disabled={!loading && jobStatus !== 'running'}
-            >
-              Cancel
-            </button>
+            <>
+              <button
+                className="bg-sky-700 hover:bg-sky-600 px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                onClick={togglePause}
+                disabled={!['running', 'paused'].includes(jobStatus || '')}
+              >
+                {jobStatus === 'paused' ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                className="bg-red-700 hover:bg-red-600 px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                onClick={cancel}
+                disabled={!loading && jobStatus !== 'running' && jobStatus !== 'paused'}
+              >
+                Cancel
+              </button>
+            </>
           )}
           {estimatedTotal !== null && !loading && (
             <span className="text-xs text-gray-500 ml-auto">
@@ -598,6 +816,7 @@ export function Fuzzer() {
                 grepMatchNames={grepMatches.filter((g) => g.name).map((g) => g.name)}
                 extractorNames={extractors.filter((e) => e.name).map((e) => e.name)}
                 loading={loading && results.length === 0}
+                onSendToRepeater={sendResultToRepeater}
               />
             </div>
           </div>

@@ -53,15 +53,24 @@ class CachePoisoningCheck(BaseCheck):
             t in content_type for t in ["text/html", "application/json", "application/xml"]
         ) if content_type else True
 
-        cache_control = headers_lower.get("cache-control", "")
-        if is_dynamic and "no-store" not in cache_control.lower():
+        cache_control = headers_lower.get("cache-control", "").lower()
+        # An absent Cache-Control is not evidence of cache poisoning; it is the
+        # normal shape of many dynamic pages. Report only an explicit shared
+        # cache directive that makes a dynamic response cacheable.
+        if (
+            is_dynamic
+            and "no-store" not in cache_control
+            and "no-cache" not in cache_control
+            and "private" not in cache_control
+            and ("public" in cache_control or "s-maxage" in cache_control)
+        ):
             results.append(CheckResult(
                 triggered=True,
-                severity="medium",
-                title="Missing Cache-Control: no-store on dynamic content",
-                description="Dynamic content response lacks Cache-Control: no-store, which may allow caching of sensitive responses.",
+                severity="low",
+                title="Dynamic response marked as publicly cacheable",
+                description="A dynamic response has an explicit shared-cache directive; verify the cache key includes the session and all request inputs.",
                 evidence=f"Cache-Control: {cache_control}",
-                remediation="Add 'Cache-Control: no-store' to all dynamic content responses to prevent caching.",
+                remediation="Use 'Cache-Control: private, no-store' for authenticated/dynamic responses unless a reviewed shared cache is intended.",
                 cwe="CWE-524",
             ))
 

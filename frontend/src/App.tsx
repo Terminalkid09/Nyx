@@ -2,9 +2,11 @@ import { lazy, Suspense } from 'react'
 import { Routes, Route } from 'react-router-dom'
 import { Sidebar } from './components/Layout/Sidebar'
 import { TabBar } from './components/Layout/TabBar'
+import { CommandPalette } from './components/Layout/CommandPalette'
 import { ToastProvider } from './components/Toast'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useWebSocket } from './hooks/useWebSocket'
+import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 import { WifiOff, RefreshCw, AlertTriangle, Loader2 } from 'lucide-react'
 
 // Route-level code splitting: every page loads on demand so the initial
@@ -20,11 +22,9 @@ function lazyNamed<T extends Record<string, unknown>>(
 
 const Dashboard = lazyNamed(() => import('./components/Dashboard'), 'Dashboard')
 const PipelineConfig = lazyNamed(() => import('./components/PipelineConfig'), 'PipelineConfig')
-const ProxyLog = lazyNamed(() => import('./components/ProxyLog/ProxyLog'), 'ProxyLog')
-const Repeater = lazyNamed(() => import('./components/Repeater/Repeater'), 'Repeater')
+const Workbench = lazyNamed(() => import('./components/Workbench/Workbench'), 'Workbench')
+const SiteMap = lazyNamed(() => import('./components/SiteMap/SiteMap'), 'SiteMap')
 const PassiveFindings = lazyNamed(() => import('./components/Scanner/PassiveFindings'), 'PassiveFindings')
-const ActiveScanner = lazyNamed(() => import('./components/Scanner/ActiveScanner'), 'ActiveScanner')
-const Fuzzer = lazyNamed(() => import('./components/Fuzzer/Fuzzer'), 'Fuzzer')
 const Decoder = lazyNamed(() => import('./components/Decoder/Decoder'), 'Decoder')
 const RuleManager = lazyNamed(() => import('./components/MatchReplace/RuleManager'), 'RuleManager')
 const ApiInspector = lazyNamed(() => import('./components/ApiInspector/ApiInspector'), 'ApiInspector')
@@ -47,11 +47,9 @@ const Clickbandit = lazyNamed(() => import('./components/Clickbandit'), 'Clickba
 const TargetScope = lazyNamed(() => import('./components/TargetScope'), 'TargetScope')
 const ProxyConfigPage = lazyNamed(() => import('./components/ProxyConfig'), 'ProxyConfigPage')
 const MitmPage = lazyNamed(() => import('./components/Mitm/Mitm'), 'MitmPage')
-const OnboardingWizard = lazy(() => import('./components/OnboardingWizard'))
 const LiveAudit = lazyNamed(() => import('./components/LiveAudit'), 'LiveAudit')
 const AutoExploit = lazyNamed(() => import('./components/AutoExploit/AutoExploit'), 'AutoExploit')
 const Recommendations = lazyNamed(() => import('./components/Recommendations/Recommendations'), 'Recommendations')
-const Plugins = lazyNamed(() => import('./components/Plugins/Plugins'), 'Plugins')
 const Settings = lazyNamed(() => import('./components/Settings/Settings'), 'Settings')
 const Triage = lazyNamed(() => import('./components/Triage/Triage'), 'Triage')
 const ScanPolicies = lazyNamed(() => import('./components/ScanPolicies/ScanPolicies'), 'ScanPolicies')
@@ -61,6 +59,11 @@ const AuthScan = lazyNamed(() => import('./components/AuthScan/AuthScan'), 'Auth
 const CustomChecks = lazyNamed(() => import('./components/Scanner/CustomChecks'), 'CustomChecks')
 const Compliance = lazyNamed(() => import('./components/Compliance/Compliance'), 'Compliance')
 const Metrics = lazyNamed(() => import('./components/Metrics/Metrics'), 'Metrics')
+const RulesOfEngagement = lazyNamed(() => import('./components/RoE/RulesOfEngagement'), 'RulesOfEngagement')
+const AttackPath = lazyNamed(() => import('./components/AttackPath/AttackPath'), 'AttackPath')
+const Verifier = lazyNamed(() => import('./components/Verifier/Verifier'), 'Verifier')
+const AbTest = lazyNamed(() => import('./components/AbTest/AbTest'), 'AbTest')
+const Importer = lazyNamed(() => import('./components/Importer/Importer'), 'Importer')
 const Network = lazyNamed(() => import('./components/Network/Network'), 'Network')
 
 function RouteFallback() {
@@ -80,6 +83,7 @@ function WsBanner({ state }: { state: 'connected' | 'disconnected' | 'error' }) 
 
   return (
     <div
+      data-testid="ws-banner"
       className={`flex items-center justify-between px-4 py-1.5 text-xs font-medium ${
         isError
           ? 'bg-red-900/40 border-b border-red-700/40 text-red-300'
@@ -116,11 +120,12 @@ function RouteErrorBoundary({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const { wsState } = useWebSocket()
+  useGlobalShortcuts()
 
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <OnboardingWizard />
+        <CommandPalette />
         <div className="flex h-screen bg-gray-950 text-gray-200 overflow-hidden">
           <Sidebar />
           <div className="flex flex-col flex-1 min-w-0">
@@ -133,12 +138,10 @@ export default function App() {
                 <Route path="/" element={<RouteErrorBoundary><Dashboard /></RouteErrorBoundary>} />
                 <Route path="/dashboard" element={<RouteErrorBoundary><Dashboard /></RouteErrorBoundary>} />
                 <Route path="/scan/new" element={<RouteErrorBoundary><PipelineConfig /></RouteErrorBoundary>} />
-                <Route path="/proxy" element={<RouteErrorBoundary><ProxyLog /></RouteErrorBoundary>} />
-                <Route path="/repeater" element={<RouteErrorBoundary><Repeater /></RouteErrorBoundary>} />
+                <Route path="/workbench" element={<RouteErrorBoundary><Workbench /></RouteErrorBoundary>} />
+                <Route path="/sitemap" element={<RouteErrorBoundary><SiteMap /></RouteErrorBoundary>} />
                 <Route path="/scanner" element={<RouteErrorBoundary><PassiveFindings /></RouteErrorBoundary>} />
-                <Route path="/scanner/active" element={<RouteErrorBoundary><ActiveScanner /></RouteErrorBoundary>} />
                 <Route path="/scanner/custom" element={<RouteErrorBoundary><CustomChecks /></RouteErrorBoundary>} />
-                <Route path="/fuzzer" element={<RouteErrorBoundary><Fuzzer /></RouteErrorBoundary>} />
                 <Route path="/decoder" element={<RouteErrorBoundary><Decoder /></RouteErrorBoundary>} />
                 <Route path="/match-replace" element={<RouteErrorBoundary><RuleManager /></RouteErrorBoundary>} />
                 <Route path="/api-inspector" element={<RouteErrorBoundary><ApiInspector /></RouteErrorBoundary>} />
@@ -158,7 +161,6 @@ export default function App() {
                 <Route path="/organizer" element={<RouteErrorBoundary><Organizer /></RouteErrorBoundary>} />
                 <Route path="/recommendations" element={<RouteErrorBoundary><Recommendations /></RouteErrorBoundary>} />
                 <Route path="/auto-exploit" element={<RouteErrorBoundary><AutoExploit /></RouteErrorBoundary>} />
-                <Route path="/plugins" element={<RouteErrorBoundary><Plugins /></RouteErrorBoundary>} />
                 <Route path="/settings" element={<RouteErrorBoundary><Settings /></RouteErrorBoundary>} />
                 <Route path="/triage" element={<RouteErrorBoundary><Triage /></RouteErrorBoundary>} />
                 <Route path="/scan-policies" element={<RouteErrorBoundary><ScanPolicies /></RouteErrorBoundary>} />
@@ -173,6 +175,11 @@ export default function App() {
                 <Route path="/mitm" element={<RouteErrorBoundary><MitmPage /></RouteErrorBoundary>} />
                 <Route path="/compliance" element={<RouteErrorBoundary><Compliance /></RouteErrorBoundary>} />
                 <Route path="/metrics" element={<RouteErrorBoundary><Metrics /></RouteErrorBoundary>} />
+                <Route path="/roe" element={<RouteErrorBoundary><RulesOfEngagement /></RouteErrorBoundary>} />
+                <Route path="/attack-path" element={<RouteErrorBoundary><AttackPath /></RouteErrorBoundary>} />
+                <Route path="/verifier" element={<RouteErrorBoundary><Verifier /></RouteErrorBoundary>} />
+                <Route path="/ab-test" element={<RouteErrorBoundary><AbTest /></RouteErrorBoundary>} />
+                <Route path="/import" element={<RouteErrorBoundary><Importer /></RouteErrorBoundary>} />
                 <Route path="/network" element={<RouteErrorBoundary><Network /></RouteErrorBoundary>} />
                 </Routes>
               </Suspense>

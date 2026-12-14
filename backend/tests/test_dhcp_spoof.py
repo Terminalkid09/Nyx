@@ -80,7 +80,7 @@ class TestDetectSubnetMask:
         )
         monkeypatch.setattr(platform, "system", lambda: "Windows")
         monkeypatch.setattr(
-            m.subprocess, "check_output", lambda *a, **k: ipconfig_out.encode(),
+            m, "check_output_hidden", lambda *a, **k: ipconfig_out.encode(),
         )
         assert m.detect_subnet_mask("192.168.1.50") == "255.255.255.0"
 
@@ -94,7 +94,7 @@ class TestDetectSubnetMask:
         )
         monkeypatch.setattr(platform, "system", lambda: "Linux")
         monkeypatch.setattr(
-            m.subprocess, "check_output", lambda *a, **k: ip_out.encode(),
+            m, "check_output_hidden", lambda *a, **k: ip_out.encode(),
         )
         assert m.detect_subnet_mask("192.168.1.50") == "255.255.255.0"
 
@@ -108,7 +108,7 @@ class TestDetectSubnetMask:
         )
         monkeypatch.setattr(platform, "system", lambda: "Darwin")
         monkeypatch.setattr(
-            m.subprocess, "check_output", lambda *a, **k: ifconfig_out.encode(),
+            m, "check_output_hidden", lambda *a, **k: ifconfig_out.encode(),
         )
         assert m.detect_subnet_mask("192.168.1.50") == "255.255.255.0"
 
@@ -120,7 +120,7 @@ class TestDetectSubnetMask:
             raise OSError("no ip command")
 
         monkeypatch.setattr(platform, "system", lambda: "Linux")
-        monkeypatch.setattr(m.subprocess, "check_output", boom)
+        monkeypatch.setattr(m, "check_output_hidden", boom)
         assert m.detect_subnet_mask("192.168.1.50") == "255.255.255.0"
 
 

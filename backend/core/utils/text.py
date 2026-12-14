@@ -11,6 +11,9 @@ TEXT_CONTENT_TYPES = {
     "application/json", "application/xml", "application/xhtml+xml",
     "application/javascript", "application/x-javascript", "application/ecmascript",
     "application/graphql", "application/ld+json", "application/soap+xml",
+    # Form posts are the most common editable request body. Leaving this out
+    # made Match & Replace skip them and stored them as hex instead of text.
+    "application/x-www-form-urlencoded",
 }
 
 

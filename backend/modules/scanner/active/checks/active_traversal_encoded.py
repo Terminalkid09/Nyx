@@ -4,6 +4,10 @@ from urllib.parse import urlparse, parse_qsl, urlencode
 
 
 ENCODED_TRAVERSAL_PAYLOADS = [
+    # Deep forms first: the app's working directory is often more than six
+    # levels below the root, and the depth profile sends the first few only.
+    ("URL encoded, deep", "%2e%2e%2f" * 10 + "etc%2fpasswd"),
+    ("Double URL encoded, deep", "%252e%252e%252f" * 10 + "etc%252fpasswd"),
     ("URL encoded", "%2e%2e%2f%2e%2e%2fetc%2fpasswd"),
     ("Double URL encoded", "%252e%252e%252fetc%252fpasswd"),
     ("Unicode encoded", "..%252f..%252f..%252fetc/passwd"),
@@ -37,6 +41,7 @@ class ActiveTraversalEncodedCheck(BaseCheck):
                                 evidence=f"Encoding: {encoding_name}\nPayload: {payload}",
                                 remediation="Normalize and validate paths. Reject encoded traversal sequences. Use a mapping for file access.",
                                 cwe="CWE-22",
+                                param=param,
                             ))
                     except Exception:
                         continue

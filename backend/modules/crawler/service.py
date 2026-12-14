@@ -5,11 +5,36 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Optional
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse, urljoin, urlsplit, urlunsplit
 
+from core.authorization import authorize
 from core.events.bus import EventBus
+from core.roe import pace
 
 logger = logging.getLogger(__name__)
+
+
+def canonical_url(url: str) -> str:
+    """Canonical identity for crawl dedupe.
+
+    Fragments never reach the server; the default port is part of the same
+    resource; and a trailing slash on a non-root path is normalised so
+    ``/admin`` and ``/admin/`` are not fetched twice. Query order is kept:
+    ``?a=1&b=2`` and ``?b=2&a=1`` can legitimately be different resources.
+    """
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return url.strip()
+    scheme = (parsed.scheme or "http").lower()
+    host = (parsed.hostname or "").lower()
+    port = parsed.port
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        host = f"{host}:{port}"
+    path = parsed.path or "/"
+    if path != "/" and path.endswith("/"):
+        path = path.rstrip("/")
+    return urlunsplit((scheme, host, path, parsed.query, ""))
 
 
 @dataclass
@@ -78,9 +103,32 @@ class CrawlerService:
         headers: Optional[dict[str, str]] = None,
         respect_robots_txt: bool = True,
         job_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        resume_state: Optional[dict] = None,
     ) -> dict:
         job_id = job_id or str(uuid.uuid4())
         self._stop_flag[job_id] = False
+
+        # The crawler issues hundreds of requests on its own: it must pass the
+        # same authorization gate as every other active component.
+        allowed, kind, detail = await authorize(session_id, start_url)
+        if not allowed:
+            await self.event_bus.publish({
+                "type": "crawl.blocked",
+                "job_id": job_id,
+                "start_url": start_url,
+                "reason": kind,
+                "rule": detail,
+            })
+            return {
+                "job_id": job_id,
+                "start_url": start_url,
+                "status": "blocked",
+                "pages_visited": 0,
+                "discovered_urls": [],
+                "forms_found": [],
+                "error": f"Target not authorized ({kind}: {detail})",
+            }
 
         include = scope_include or []
         exclude = scope_exclude or []
@@ -91,20 +139,41 @@ class CrawlerService:
         macro_steps = [LoginMacroStep(**s) for s in (login_macro or [])]
         extra_headers = headers or {}
 
-        visited: set[str] = set()
-        queue: list[tuple[str, int]] = [(start_url, 0)]
-        discovered_urls: list[str] = []
-        forms_found: list[dict] = []
+        state = resume_state or {}
+        visited: set[str] = set(state.get("visited") or [])
+        queue: list[tuple[str, int]] = [
+            (str(item[0]), int(item[1]))
+            for item in (state.get("queue") or [(start_url, 0)])
+            if isinstance(item, (list, tuple)) and len(item) >= 2
+        ] or [(start_url, 0)]
+        discovered_urls: list[str] = list(state.get("discovered_urls") or [])
+        forms_found: list[dict] = list(state.get("forms_found") or [])
+        endpoints: list[dict] = list(state.get("endpoints") or [])
         base_domain = urlparse(start_url).netloc
         retry_count: dict[str, int] = defaultdict(int)
 
+        def remember_endpoint(url: str, method: str, source: str, page_url: str, depth: int) -> None:
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or parsed.netloc != base_domain:
+                return
+            identity = (method.upper(), canonical_url(url))
+            if any((item.get("method"), canonical_url(item.get("url", ""))) == identity for item in endpoints):
+                return
+            endpoints.append({
+                "url": canonical_url(url),
+                "method": method.upper(),
+                "source": source,
+                "page_url": page_url,
+                "depth": depth,
+            })
+
         disallowed_prefixes: list[str] = []
         if respect_robots_txt:
-            disallowed_prefixes = await self._fetch_robots_txt(start_url)
+            disallowed_prefixes = await self._fetch_robots_txt(start_url, session_id)
 
         sitemap_urls: list[str] = []
         if extract_sitemap:
-            sitemap_urls = await self._fetch_sitemap(start_url)
+            sitemap_urls = await self._fetch_sitemap(start_url, session_id)
             for su in sitemap_urls:
                 if su not in visited:
                     queue.append((su, 0))
@@ -116,6 +185,7 @@ class CrawlerService:
             result = await self._fallback_bfs(
                 start_url, base_domain, max_depth, max_pages,
                 include, exclude, disallowed_prefixes,
+                session_id=session_id, job_id=job_id,
             )
             return {
                 "job_id": job_id,
@@ -128,11 +198,27 @@ class CrawlerService:
         collected_cookies: list[dict] = []
 
         async with async_playwright() as p:
-            browser = await p.chromium.launch(
-                headless=True,
-                proxy=self.proxy,
-                args=["--ignore-certificate-errors"],
-            )
+            try:
+                browser = await self._launch_chromium(p)
+            except Exception as e:  # noqa: BLE001 — no usable browser → BFS
+                # Packaged builds may not ship a Playwright Chromium and a
+                # stock machine may have no browser at all. Crawling must still
+                # work: fall back to a plain HTTP BFS instead of failing.
+                logger.warning(
+                    "Playwright browser unavailable (%s); falling back to basic BFS", e
+                )
+                result = await self._fallback_bfs(
+                    start_url, base_domain, max_depth, max_pages,
+                    include, exclude, disallowed_prefixes,
+                    session_id=session_id, job_id=job_id,
+                )
+                return {
+                    "job_id": job_id,
+                    "status": "completed",
+                    "discovered_urls": result,
+                    "forms_found": [],
+                    "pages_visited": len(result),
+                }
             context = await browser.new_context(
                 ignore_https_errors=True,
                 extra_http_headers=extra_headers if extra_headers else None,
@@ -162,13 +248,14 @@ class CrawlerService:
                     await login_page.close()
 
             sem = asyncio.Semaphore(max_concurrent_pages)
-            pages_visited = 0
+            pages_visited = int(state.get("pages_visited") or 0)
 
             async def process_url(url: str, depth: int):
                 nonlocal pages_visited
                 async with sem:
                     if self._stop_flag.get(job_id):
                         return
+                    url = canonical_url(url)
                     if url in visited:
                         return
                     if depth > max_depth:
@@ -178,12 +265,44 @@ class CrawlerService:
                     if disallowed_prefixes and self._is_disallowed(url, disallowed_prefixes):
                         return
 
+                    # Scope and RoE are checked for every discovered page, not
+                    # only for the start URL: a link can point at an excluded
+                    # path or at a profile whose window has since expired.
+                    allowed, kind, detail = await authorize(session_id, url)
+                    if not allowed:
+                        logger.info(
+                            "Crawler refused %s (%s: %s)", url, kind, detail
+                        )
+                        await self.event_bus.publish({
+                            "type": "crawl.blocked",
+                            "job_id": job_id,
+                            "url": url,
+                            "reason": kind,
+                            "rule": detail,
+                        })
+                        return
+                    try:
+                        await pace(url)
+                    except Exception:
+                        logger.debug("RoE pacing lookup failed", exc_info=True)
+
                     visited.add(url)
 
                     if collected_cookies:
                         await context.add_cookies(collected_cookies)
 
                     page = await context.new_page()
+
+                    def record_request(request):
+                        try:
+                            if request.resource_type in ("xhr", "fetch"):
+                                remember_endpoint(
+                                    request.url, request.method, request.resource_type, url, depth
+                                )
+                        except Exception:
+                            pass
+
+                    page.on("request", record_request)
 
                     try:
                         if cookie_consent_dismiss:
@@ -215,6 +334,14 @@ class CrawlerService:
                         for form in forms:
                             form["page_url"] = url
                             forms_found.append(form)
+                            if form.get("action"):
+                                remember_endpoint(
+                                    urljoin(url, form["action"]),
+                                    form.get("method") or "GET",
+                                    "form",
+                                    url,
+                                    depth,
+                                )
 
                         for form in forms:
                             try:
@@ -223,6 +350,8 @@ class CrawlerService:
                                 logger.debug("Form fill/submit failed: %s", e)
 
                         ajax_urls = await self._extract_ajax_urls(page)
+                        for ajax_url in ajax_urls:
+                            remember_endpoint(urljoin(url, ajax_url), "GET", "inline", url, depth)
                         all_js_urls = await self._extract_js_urls(page)
 
                         await page.close()
@@ -233,6 +362,9 @@ class CrawlerService:
                             "job_id": job_id,
                             "discovered_urls": discovered_urls.copy(),
                             "forms_found": forms_found.copy(),
+                            "endpoints": endpoints[-100:],
+                            "visited": sorted(visited)[-500:],
+                            "queue": [list(item) for item in queue[:500]],
                             "pages_visited": pages_visited,
                             "total_pages": max_pages,
                             "current_url": url,
@@ -241,10 +373,13 @@ class CrawlerService:
 
                         all_new = set(links) | set(ajax_urls) | set(all_js_urls)
                         for link in all_new:
-                            parsed = urlparse(link)
-                            if parsed.netloc == base_domain and link not in visited:
-                                queue.append((link, depth + 1))
-                                discovered_urls.append(link)
+                            canonical = canonical_url(urljoin(url, link))
+                            parsed = urlparse(canonical)
+                            if parsed.netloc == base_domain and canonical not in visited:
+                                queue.append((canonical, depth + 1))
+                                if canonical not in discovered_urls:
+                                    discovered_urls.append(canonical)
+                                remember_endpoint(canonical, "GET", "link", url, depth + 1)
 
                     except Exception as e:
                         logger.debug("Error crawling %s: %s", url, e)
@@ -276,8 +411,11 @@ class CrawlerService:
         result = {
             "job_id": job_id,
             "status": "stopped" if self._stop_flag.get(job_id) else "completed",
-            "discovered_urls": list(set(discovered_urls)),
+            "discovered_urls": sorted({canonical_url(url) for url in discovered_urls}),
             "forms_found": forms_found,
+            "endpoints": endpoints,
+            "visited": sorted(visited),
+            "queue": [list(item) for item in queue],
             "pages_visited": pages_visited,
         }
 
@@ -291,11 +429,20 @@ class CrawlerService:
 
         return result
 
-    async def _fetch_robots_txt(self, start_url: str) -> list[str]:
+    async def _fetch_robots_txt(
+        self, start_url: str, session_id: str | None = None
+    ) -> list[str]:
         try:
             import httpx
             parsed = urlparse(start_url)
             robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
+            allowed, kind, detail = await authorize(session_id, robots_url)
+            if not allowed:
+                logger.info(
+                    "Crawler refused robots.txt (%s: %s)", kind, detail
+                )
+                return []
+            await pace(robots_url)
             async with httpx.AsyncClient(timeout=10) as client:
                 resp = await client.get(robots_url)
                 if resp.status_code == 200:
@@ -314,13 +461,22 @@ class CrawlerService:
                     disallowed.append(path)
         return disallowed
 
-    async def _fetch_sitemap(self, start_url: str) -> list[str]:
+    async def _fetch_sitemap(
+        self, start_url: str, session_id: str | None = None
+    ) -> list[str]:
         urls = []
         try:
             import httpx
-            from xml.etree import ElementTree
+            from defusedxml import ElementTree
             parsed = urlparse(start_url)
             sitemap_url = f"{parsed.scheme}://{parsed.netloc}/sitemap.xml"
+            allowed, kind, detail = await authorize(session_id, sitemap_url)
+            if not allowed:
+                logger.info(
+                    "Crawler refused sitemap.xml (%s: %s)", kind, detail
+                )
+                return []
+            await pace(sitemap_url)
             async with httpx.AsyncClient(timeout=10) as client:
                 resp = await client.get(sitemap_url)
                 if resp.status_code == 200:
@@ -647,6 +803,30 @@ class CrawlerService:
             except Exception:
                 pass
 
+    async def _launch_chromium(self, p):
+        """Launch a headless Chromium, tolerating a missing Playwright browser.
+
+        Order: Playwright's own downloaded Chromium → a system Edge/Chrome
+        channel → raise. A packaged backend may not ship the ~300 MB browser
+        download; a stock Windows machine always has Edge, and any machine may
+        have Chrome. The caller falls back to plain-HTTP BFS if all fail.
+        """
+        args = ["--ignore-certificate-errors"]
+        try:
+            return await p.chromium.launch(
+                headless=True, proxy=self.proxy, args=args
+            )
+        except Exception:
+            last: Exception | None = None
+            for channel in ("msedge", "chrome"):
+                try:
+                    return await p.chromium.launch(
+                        headless=True, proxy=self.proxy, args=args, channel=channel
+                    )
+                except Exception as e:  # noqa: BLE001 — try next channel
+                    last = e
+            raise last if last is not None else RuntimeError("no chromium")
+
     async def _fallback_bfs(
         self,
         start_url: str,
@@ -656,6 +836,8 @@ class CrawlerService:
         include: list[str],
         exclude: list[str],
         disallowed_prefixes: list[str],
+        session_id: str | None = None,
+        job_id: str | None = None,
     ) -> list[str]:
         visited: set[str] = set()
         queue: list[tuple[str, int]] = [(start_url, 0)]
@@ -674,6 +856,24 @@ class CrawlerService:
 
                     if disallowed_prefixes and self._is_disallowed(url, disallowed_prefixes):
                         continue
+
+                    allowed, kind, detail = await authorize(session_id, url)
+                    if not allowed:
+                        logger.info(
+                            "Crawler refused %s (%s: %s)", url, kind, detail
+                        )
+                        await self.event_bus.publish({
+                            "type": "crawl.blocked",
+                            "job_id": job_id,
+                            "url": url,
+                            "reason": kind,
+                            "rule": detail,
+                        })
+                        continue
+                    try:
+                        await pace(url)
+                    except Exception:
+                        logger.debug("RoE pacing lookup failed", exc_info=True)
 
                     visited.add(url)
 

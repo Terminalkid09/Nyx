@@ -1,5 +1,6 @@
 import httpx
 import time
+from core.stealth import stealth
 import logging
 import asyncio
 from collections import OrderedDict
@@ -89,6 +90,8 @@ class OptimizedClient:
         async with self._semaphore:
             start = time.time()
             try:
+                await stealth.pace(url)
+                kwargs["headers"] = stealth.headers(kwargs.get("headers"))
                 async with httpx.AsyncClient(
                     verify=False,
                     timeout=self._timeout,
@@ -100,6 +103,7 @@ class OptimizedClient:
                     ),
                 ) as client:
                     resp = await client.request(method, url, **kwargs)
+                    stealth.note_response(url, resp.status_code)
                     elapsed = time.time() - start
                     self._adaptive.record_latency(elapsed)
 

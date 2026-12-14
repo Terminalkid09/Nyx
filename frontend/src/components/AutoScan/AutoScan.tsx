@@ -64,7 +64,7 @@ export function AutoScan() {
 
   useEffect(() => {
     loadData()
-    pollingRef.current = setInterval(loadData, 5000)
+    pollingRef.current = setInterval(() => { if (!document.hidden) loadData() }, 10000)
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current)
     }

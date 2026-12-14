@@ -5,12 +5,35 @@ import threading
 import time as _time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+
+# A windowed PyInstaller build (console=False) has no stdout/stderr streams.
+# uvicorn and the logging handlers write to them, and on Windows a write to a
+# closed stream raises OSError — the packaged backend then exits silently
+# before binding its port (the desktop window stays black). Bind the real
+# streams to a log file under NYX_HOME so the app keeps working and the log is
+# still inspectable.
+if getattr(__import__("sys"), "frozen", False) and (__import__("sys").stdout is None or __import__("sys").stderr is None):
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    _log_dir = _Path(os.environ.get("NYX_HOME") or os.environ.get("LOCALAPPDATA") or os.getcwd())
+    try:
+        _log_dir.mkdir(parents=True, exist_ok=True)
+        _log_file = open(_log_dir / "nyx-backend.log", "a", encoding="utf-8", buffering=1)
+    except OSError:
+        _log_file = open(os.devnull, "w", encoding="utf-8")
+    if _sys.stdout is None:
+        _sys.stdout = _log_file
+    if _sys.stderr is None:
+        _sys.stderr = _log_file
+
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from core.config import settings
 from core.events.bus import EventBus
 from core.proxy.engine import ProxyEngine
 from core.storage.database import init_db
 from core.storage.traffic import TrafficStorageService, ensure_default_session, DEFAULT_SESSION_ID
+from core.version import VERSION
 from api.websocket.manager import WebSocketManager
 
 # Structured JSON logging (env LOG_FORMAT=json). Plain text by default.
@@ -88,10 +111,36 @@ async def lifespan(app: FastAPI):
         raise
     TrafficStorageService(event_bus, settings.MAX_BODY_SIZE_BYTES)
 
+    # The collaborator used to be a third OS process (a Go helper). Its DNS
+    # and HTTP listeners now run on this event loop; a privileged DNS bind may
+    # fail, in which case OAST is reported as degraded instead of crashing.
+    app.state.collaborator = None
+    if settings.COLLABORATOR_EMBEDDED:
+        from modules.collaborator.embedded import EmbeddedCollaborator
+
+        collaborator = EmbeddedCollaborator(
+            http_port=settings.COLLABORATOR_HTTP_PORT,
+            dns_port=settings.COLLABORATOR_DNS_PORT,
+        )
+        await collaborator.start()
+        app.state.collaborator = collaborator
+
     ws_manager = WebSocketManager(event_bus)
     app.state.ws_manager = ws_manager
     app.state.event_bus = event_bus
     app.state.proxy_engine = proxy_engine
+
+    # Intruder jobs survive a restart as paused rows; the UI can resume them
+    # from the persisted template, positions and options.
+    from modules.fuzzer.service import FuzzerService
+    fuzzer_service = FuzzerService(event_bus, wordlists_dir=Path(__file__).parent / "wordlists")
+    app.state.fuzzer_service = fuzzer_service
+    try:
+        recovered = await fuzzer_service.recover_jobs()
+        if recovered:
+            logger.info("Recovered %d interrupted Intruder job(s) as paused", recovered)
+    except Exception as e:
+        logger.error("Intruder job recovery failed: %s", e)
 
     from modules.interceptor.engine import InterceptorEngine
     from modules.session_handling.engine import SessionHandlingEngine
@@ -116,8 +165,25 @@ async def lifespan(app: FastAPI):
 
     passive_scanner = PassiveScanner(event_bus)
     passive_scanner.register()
+    app.state.passive_scanner = passive_scanner
+    from api.routes.scanner import init_passive_scanner
+    init_passive_scanner(passive_scanner)
     active_scanner = ActiveScanner(event_bus)
     app.state.active_scanner = active_scanner
+
+    # One sequential queue owns active scans. Pending work survives a backend
+    # restart; per-finding dedupe is enforced when results are persisted.
+    from modules.scanner.queue import ScanQueue
+    scan_queue = ScanQueue(active_scanner)
+    app.state.scan_queue = scan_queue
+    try:
+        recovered_scans = await scan_queue.recover()
+        await scan_queue.start()
+        if recovered_scans:
+            logger.info("Recovered %d interrupted scan job(s)", recovered_scans)
+    except Exception as e:
+        logger.error("Active scan queue startup failed: %s", e)
+
     from api.routes.auth_scan import init_auth_scanner
 
     api_inspector = ApiInspector(event_bus)
@@ -149,11 +215,23 @@ async def lifespan(app: FastAPI):
     app.state.pipeline_service = pipeline_service
 
     loop = asyncio.get_event_loop()
+    # The Match & Replace addon runs on the mitmproxy thread; give it the
+    # FastAPI loop so each applied change can be written to the durable trace.
+    match_replace_engine.attach_loop(loop)
+    try:
+        await match_replace_engine.prune_now()
+    except Exception as e:
+        logger.warning("Match & Replace trace pruning failed: %s", e)
     proxy_engine.current_session_id = str(DEFAULT_SESSION_ID)
     ok, msg = proxy_engine.start(fastapi_loop=loop)
     if not ok:
         logger.critical("Proxy engine failed to start: %s", msg)
         raise RuntimeError(f"Proxy engine failed to start: {msg}")
+
+    # Firewall rules are an OS mutation: create them only in a real app boot,
+    # never as a side effect of importing this module.
+    from api.routes.mitm import startup_mitm
+    startup_mitm()
 
     # Start the CA portal now that the proxy has generated the CA — targets can
     # reach http://<nyx-ip>:18081/ to install/remove the CA without touching
@@ -245,7 +323,7 @@ async def lifespan(app: FastAPI):
     # ── Audit trail ───────────────────────────────────────────────────
     from core.audit import start_audit_trail, log_audit
     start_audit_trail()
-    log_audit(action="nyx.started", detail=f"Version 1.0.0 — proxy {settings.PROXY_HOST}:{settings.PROXY_PORT}")
+    log_audit(action="nyx.started", detail=f"Version {VERSION} — proxy {settings.PROXY_HOST}:{settings.PROXY_PORT}")
     app.state.log_audit = log_audit
 
     scheduled_scan_service = ScheduledScanService(event_bus)
@@ -268,6 +346,9 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down...")
     _shutdown_event.set()
     _shutdown_started.set()
+    collaborator = getattr(app.state, "collaborator", None)
+    if collaborator is not None:
+        await collaborator.stop()
     auto_scan_engine.stop()
     scheduled_scan_service.stop()
     await session_handling_engine.stop()
@@ -295,6 +376,10 @@ async def lifespan(app: FastAPI):
     # whole backend lifetime, not just until "Stop" is pressed.
     from api.routes.mitm import shutdown_mitm
     await shutdown_mitm()
+    try:
+        await scan_queue.stop()
+    except Exception as e:
+        logger.warning("Active scan queue shutdown failed: %s", e)
     proxy_engine.stop()
     # Dispose the SQLAlchemy async engine pool — without this, repeated
     # restarts accumulate file descriptors until the OS runs out.
@@ -417,7 +502,11 @@ import signal as _signal
 # without poking the live handler registry (pytest owns SIGINT too).
 _SIGNAL_HANDLERS_REGISTERED: list[str] = []
 
-_atexit.register(_emergency_cleanup)
+# The test suite imports this module, so the *implicit* atexit cleanup used to
+# clear the developer's Windows system proxy on every pytest run. Tests set
+# NYX_SKIP_OS_CLEANUP; explicit calls (shutdown API, signal handler) still run.
+if not os.environ.get("NYX_SKIP_OS_CLEANUP"):
+    _atexit.register(_emergency_cleanup)
 for _sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
     _sig = getattr(_signal, _sig_name, None)
     if _sig is not None:
@@ -429,6 +518,23 @@ for _sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
 
 from core.api_auth import verify_api_key
 app.middleware("http")(verify_api_key)
+
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    """Headers that browsers only honor outside a meta tag.
+
+    ``frame-ancestors`` is ignored when delivered through
+    ``<meta http-equiv>`` (Chrome logs a console error), so the clickjacking
+    guard is sent as a response header. A CSP header and the document's meta
+    policy are both enforced; they do not replace each other.
+    """
+    response = await call_next(request)
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    if "content-security-policy" not in response.headers:
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    return response
 
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
@@ -481,12 +587,18 @@ async def http_exception_handler(request, exc):
 
 @app.websocket("/ws/traffic")
 async def traffic_websocket(ws: WebSocket):
-    from core.api_auth import validate_ws_origin
+    from core.api_auth import validate_ws_origin, validate_ws_token
 
     if not validate_ws_origin(ws):
-        # Foreign origin (another web page scripting this socket) — refuse the
+        # Foreign origin (another web page scripting this socket) - refuse the
         # upgrade before accepting, so no traffic is ever streamed to it.
         logger.warning("Rejected WebSocket connection from foreign origin: %s", ws.headers.get("origin", ""))
+        await ws.close(code=1008)
+        return
+    if not validate_ws_token(ws):
+        # Token mode: no Origin is not proof of trust. A local process that did
+        # not read NYX_HOME/session.token must not stream captured traffic.
+        logger.warning("Rejected WebSocket connection without a valid session token")
         await ws.close(code=1008)
         return
     if ws_manager:
@@ -499,7 +611,7 @@ async def traffic_websocket(ws: WebSocket):
 
 
 from api.routes.sessions import router as sessions_router
-from api.routes.requests import router as requests_router
+from api.routes.workbench import router as workbench_router
 from api.routes.repeater import router as repeater_router, service as repeater_service
 from api.routes.scanner import router as scanner_router
 from api.routes.decoder import router as decoder_router
@@ -511,17 +623,23 @@ from api.routes.crawler import router as crawler_router
 from api.routes.sequencer import router as sequencer_router
 from api.routes.api_inspector import router as api_inspector_router
 from api.routes.active_scanner import router as active_scanner_router
+from api.routes.source_scan import router as source_scan_router
 from api.routes.interceptor import router as interceptor_router
 from api.routes.session_handling import router as session_handling_router
 from api.routes.comparer import router as comparer_router
 from api.routes.search import router as search_router
 from api.routes.auth_testing import router as auth_testing_router
 from api.routes.websocket_intercept import router as websocket_intercept_router
-from api.routes.plugins import router as plugins_router
+from api.routes.attack_path import router as attack_path_router
+from api.routes.roe import router as roe_router
+from api.routes.verifier import router as verifier_router
+from api.routes.imports import router as imports_router
+from api.routes.ab_test import router as ab_test_router
 from api.routes.projects import router as projects_router
 from api.routes.scan_jobs import router as scan_jobs_router
 from api.routes.automation import router as automation_router
 from api.routes.content_discovery import router as content_discovery_router
+from api.routes.wordlists import router as wordlists_router
 from api.routes.organizer import router as organizer_router
 from api.routes.inspector import router as inspector_router
 from api.routes.clickbandit import router as clickbandit_router
@@ -534,6 +652,7 @@ from api.routes.live_audit import router as live_audit_router
 from api.routes.dashboard import router as dashboard_router
 from api.routes.scan_policies import router as scan_policies_router
 from api.routes.settings import router as settings_router
+from api.routes.stealth import router as stealth_router
 from api.routes.mitm import router as mitm_router, init_mitm
 from api.routes.proxy import router as proxy_router, init_proxy
 from api.routes.auth_scan import router as auth_scan_router
@@ -558,7 +677,7 @@ else:
     FRONTEND_DIST = Path(__file__).parent.parent / "frontend" / "dist"
 
 app.include_router(sessions_router)
-app.include_router(requests_router)
+app.include_router(workbench_router)
 app.include_router(repeater_router)
 app.include_router(scanner_router)
 app.include_router(decoder_router)
@@ -570,17 +689,23 @@ app.include_router(crawler_router)
 app.include_router(sequencer_router)
 app.include_router(api_inspector_router)
 app.include_router(active_scanner_router)
+app.include_router(source_scan_router)
 app.include_router(interceptor_router)
 app.include_router(session_handling_router)
 app.include_router(comparer_router)
 app.include_router(search_router)
 app.include_router(auth_testing_router)
 app.include_router(websocket_intercept_router)
-app.include_router(plugins_router)
+app.include_router(attack_path_router)
+app.include_router(roe_router)
+app.include_router(verifier_router)
+app.include_router(imports_router)
+app.include_router(ab_test_router)
 app.include_router(projects_router)
 app.include_router(scan_jobs_router)
 app.include_router(automation_router)
 app.include_router(content_discovery_router)
+app.include_router(wordlists_router)
 app.include_router(organizer_router)
 app.include_router(inspector_router)
 app.include_router(clickbandit_router)
@@ -593,6 +718,7 @@ app.include_router(live_audit_router)
 app.include_router(dashboard_router)
 app.include_router(scan_policies_router)
 app.include_router(settings_router)
+app.include_router(stealth_router)
 app.include_router(mitm_router)
 app.include_router(proxy_router)
 app.include_router(auth_scan_router)
@@ -603,15 +729,66 @@ app.include_router(compliance_router)
 app.include_router(network_router)
 
 from api.routes.backup import router as backup_router
+from api.routes.session_tokens import router as session_tokens_router
 app.include_router(backup_router)
+app.include_router(session_tokens_router)
 
 init_mitm(proxy_engine)
 init_proxy(proxy_engine)
 
 
+class SPAStaticFiles(StaticFiles):
+    """Static mount with BrowserRouter fallback.
+
+    ``createBrowserRouter`` uses real paths (``/workbench?tool=repeater``).
+    Plain ``StaticFiles`` answers those with its own 404 before FastAPI's
+    exception handler can return index.html, so a reload or a deep link showed
+    "Not Found". Serve the shell for unknown non-API paths instead.
+    """
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 404:
+            return await super().get_response("index.html", scope)
+        return response
+
+
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
+    app.mount("/", SPAStaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host=settings.API_HOST, port=settings.API_PORT)
+
+    # The shell picks a free port and passes it in API_PORT, then loads the
+    # window on exactly that port. When API_PORT was given explicitly we MUST
+    # bind it: silently moving to another port left the window pointing at a
+    # port nothing listens on, which is the black screen users saw. Only a
+    # direct manual launch (no API_PORT in the environment) is allowed to
+    # walk to the next free port.
+    _api_port = settings.API_PORT
+    _port_was_forced = bool(os.environ.get("API_PORT"))
+    if not _port_was_forced:
+        from core.netports import pick_free_port
+
+        _api_port = pick_free_port(settings.API_PORT, host=settings.API_HOST or "127.0.0.1")
+        if _api_port != settings.API_PORT:
+            logger.warning(
+                "API port %d is busy; listening on %d instead",
+                settings.API_PORT,
+                _api_port,
+            )
+            settings.API_PORT = _api_port
+
+    # The OOB checks and the auto-exploit engine call the API through this URL.
+    # When the API moves (busy 8000, or a port chosen by the desktop shell) the
+    # default would keep pointing at the old port and every collaborator call
+    # would fail. Follow the bound port for the built-in local default; keep an
+    # operator's environment/.env override untouched.
+    _collab_default = settings.COLLABORATOR_URL.rstrip("/")
+    if not os.environ.get("COLLABORATOR_URL") and _collab_default in (
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ):
+        settings.COLLABORATOR_URL = f"http://127.0.0.1:{_api_port}"
+
+    uvicorn.run(app, host=settings.API_HOST, port=_api_port)

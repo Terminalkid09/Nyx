@@ -7,6 +7,35 @@ import site
 ROOT = Path(os.getcwd())
 BACKEND = ROOT / "backend"
 
+# curl_cffi is the optional TLS/HTTP2 impersonation backend. Its compiled
+# ``_wrapper.pyd`` is loaded lazily, so PyInstaller cannot discover it from the
+# imports in executor.py. Collect the package explicitly or the packaged backend
+# silently reports impersonation as unavailable.
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
+
+_CURL_CFFI_HIDDEN = collect_submodules("curl_cffi")
+_CURL_CFFI_BINARIES = collect_dynamic_libs("curl_cffi")
+
+
+def _modules_in(package_rel: str, prefix: str) -> list[str]:
+    """Every top-level module in a package, for PyInstaller hiddenimports.
+
+    Several packages are discovered at runtime with ``pkgutil.iter_modules``
+    (e.g. ``modules.scanner.active.registry``); PyInstaller cannot see that, so
+    every module must be listed explicitly or the packaged backend silently
+    ships only a subset. ``__init__.py`` is skipped: importing the package
+    itself is always done by its importer.
+    """
+    package_dir = BACKEND / package_rel
+    if not package_dir.is_dir():
+        return [prefix]
+    modules = [prefix]
+    for py in sorted(package_dir.glob("*.py")):
+        if py.name == "__init__.py":
+            continue
+        modules.append(f"{prefix}.{py.stem}")
+    return modules
+
 # Find asyncpg.pgproto .pyd file for bundled inclusion
 _asyncpg_pgproto_pyd = None
 for _dir in site.getsitepackages():
@@ -40,7 +69,7 @@ a = Analysis(
     pathex=[str(BACKEND)],
     binaries=(
         [(_asyncpg_pgproto_pyd, "asyncpg/pgproto")] if _asyncpg_pgproto_pyd else []
-    ) + _pydivert_binaries,
+    ) + _pydivert_binaries + _CURL_CFFI_BINARIES,
     datas=[
         # NOTE: backend/data/ is intentionally NOT bundled. It is gitignored
         # (contains nyx.secret and machine-local state) and every consumer
@@ -65,16 +94,31 @@ a = Analysis(
         "sqlalchemy.dialects.sqlite",
         "aiosqlite",
         "httpx",
+        "curl_cffi",
+        "curl_cffi.requests",
         "pydantic",
         "pydantic_settings",
         "jinja2",
         "mitmproxy",
         "mitmproxy.tools.dump",
+        # mitmproxy 12 ships its native transports in separate distributions.
+        # Without them the packaged backend starts but transparent mode and
+        # HTTP/3 support are missing at runtime.
+        "mitmproxy_rs",
+        "mitmproxy_windows",
+        "mitmproxy.platform.windows",
+        "mitmproxy.proxy.layers.tls",
+        "mitmproxy.addons.proxyauth",
         "scapy",
         "scapy.all",
         "modules.scanner.passive.scanner",
         "modules.scanner.active.scanner",
         "modules.scanner.scan_depth",
+        "modules.scanner.context",
+        "modules.scanner.finding_metadata",
+        "modules.scanner.active.matrix",
+        "modules.crawler.checkpoints",
+        "modules.wordlists.catalog",
         "modules.scanner.active.checks.active_oast",
         "modules.scanner.active.checks.active_xss_context",
         "modules.scanner.active.checks.active_sqli_blind",
@@ -130,7 +174,13 @@ a = Analysis(
         "core.proxy.addons.activity",
         "core.api_auth",
         "qrcode",
-    ],
+    ]
+    # ``modules.scanner.active.registry`` discovers checks with
+    # ``pkgutil.iter_modules`` at runtime; list every module explicitly so the
+    # packaged backend ships every check, not just the hand-picked ones above.
+    + _modules_in("modules/scanner/active/checks", "modules.scanner.active.checks")
+    + _modules_in("modules/scanner/passive/checks", "modules.scanner.passive.checks")
+    + _CURL_CFFI_HIDDEN,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -148,12 +198,13 @@ a = Analysis(
         "jupyter",
         "notebook",
         "test",
-        "unittest",
+        # unittest must stay: pyparsing.testing (imported by mitmproxy's
+        # flow filter) imports it, and excluding it makes the packaged
+        # backend fail at startup with ModuleNotFoundError.
         "pytest",
-        "distutils",
-        "setuptools",
-        "wheel",
-        "pip",
+        # Do NOT exclude distutils, setuptools, wheel or pip: PyInstaller's
+        # setuptools hook aliases its vendored copies under those names, and
+        # excluding the target aborts Analysis on Python 3.15.
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
@@ -177,7 +228,7 @@ exe = EXE(
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

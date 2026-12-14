@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Globe, ArrowUpRight, ArrowDownLeft, Trash2 } from 'lucide-react'
 import { fetchWebSocketMessages, deleteWebSocketMessage } from '../../api/endpoints/websocketMessages'
 import { WebSocketMsg } from '../../types'
+import { EmptyState } from '../ui/EmptyState'
 
 export function WebSocketViewer() {
   const [messages, setMessages] = useState<WebSocketMsg[]>([])
@@ -84,7 +85,14 @@ export function WebSocketViewer() {
         {loading ? (
           <div className="text-xs text-gray-500 p-4">Loading...</div>
         ) : messages.length === 0 ? (
-          <div className="text-xs text-gray-500 p-4">No WebSocket messages captured.</div>
+          <EmptyState
+            compact
+            icon={Globe}
+            title="No frames match this view"
+            description="The session filter or request ID may exclude every captured frame, or no WebSocket traffic has been seen yet."
+            hint="Clear the session/request filter, or browse a WebSocket endpoint through the proxied browser while capture is on."
+            className="m-3"
+          />
         ) : (
           <div className="flex flex-col h-full">
             <div className="overflow-auto flex-1">

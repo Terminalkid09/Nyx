@@ -8,6 +8,8 @@ class MiscHeadEnabledCheck(BaseCheck):
     async def run(self, event: dict, request_data: dict) -> list[CheckResult]:
         results = []
         body = event.get("response_body", "") or event.get("body", "") or ""
+        if str(event.get("method", "")).upper() != "HEAD":
+            return results
         headers = event.get("headers", {}) or {}
         headers_lower = {k.lower(): str(v) for k, v in headers.items()}
 

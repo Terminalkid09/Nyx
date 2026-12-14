@@ -309,11 +309,11 @@ export function Network() {
     // first 2s tick of a running capture.
     loadLists()
     const interval = setInterval(() => {
-      if (status?.running) {
+      if (!document.hidden && status?.running) {
         loadStatus()
         loadLists()
       }
-    }, 2000)
+    }, 4000)
     return () => clearInterval(interval)
   }, [loadStatus, loadLists, loadInterfaces, status?.running])
 
@@ -822,9 +822,9 @@ export function Network() {
                       <td className="px-3 py-1">
                         {s.link ? (
                           <button
-                            onClick={(e) => { e.stopPropagation(); navigate('/proxy') }}
+                            onClick={(e) => { e.stopPropagation(); navigate('/workbench?tool=history') }}
                             className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-purple-600/20 text-purple-300 border border-purple-700/30 hover:bg-purple-600/40 transition-colors"
-                            title="This flow is intercepted by mitmproxy — open the Proxy tab"
+                            title="This flow is intercepted by mitmproxy — open Workbench history"
                           >
                             {s.link.protocol} → Proxy tab
                             <ArrowRightCircle size={10} />

@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { apiClient } from '../api/client'
 import { useJobsStore } from '../store/useJobsStore'
+import { useSessionStore } from '../store/useSessionStore'
+import { WordlistSelect } from './Wordlists/WordlistSelect'
 
 interface DiscoveredItem {
   url: string
@@ -31,10 +34,12 @@ interface DiscoveryJob {
 }
 
 export function ContentDiscovery() {
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const location = useLocation()
+  const appliedNav = useRef('')
   const { jobs: storedJobs, setJob: storeJob, clearJob: clearStoredJob } = useJobsStore()
   const [targetUrl, setTargetUrl] = useState('')
   const [wordlist, setWordlist] = useState('')
-  const [wordlists, setWordlists] = useState<string[]>([])
   const [extensions, setExtensions] = useState('.php,.asp,.jsp,.aspx,.txt,.bak,.zip,.tar.gz,.git')
   const [methods, setMethods] = useState<string[]>(['GET'])
   const [throttle, setThrottle] = useState(0)
@@ -48,9 +53,15 @@ export function ContentDiscovery() {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
-    apiClient.get('/api/content-discovery/wordlists').then(({ data }) => setWordlists(data)).catch(() => {})
     apiClient.get('/api/content-discovery/jobs').then(({ data }) => setJobs(data)).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (appliedNav.current === location.key) return
+    appliedNav.current = location.key
+    const state = (location.state || {}) as { url?: string }
+    if (state.url) setTargetUrl(state.url)
+  }, [location.key, location.state])
 
   const toggleMethod = (m: string) => {
     setMethods((prev) =>
@@ -79,6 +90,7 @@ export function ContentDiscovery() {
         extensions: extList,
         methods,
         throttle_ms: throttle,
+        session_id: activeSessionId,
       })
       setJobId(data.job_id)
       storeJob('content-discovery', data.job_id, 'pending')
@@ -193,22 +205,7 @@ export function ContentDiscovery() {
 
         <div>
           <label className="text-xs text-gray-500 block mb-1">Wordlist</label>
-          <select
-            className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200"
-            value={wordlists.includes(wordlist) ? wordlist : ''}
-            onChange={(e) => { if (e.target.value) setWordlist(e.target.value) }}
-          >
-            <option value="">Select wordlist...</option>
-            {wordlists.map((wl) => (
-              <option key={wl} value={wl}>{wl.split(/[\\\\/]/).pop()}</option>
-            ))}
-          </select>
-          <input
-            className="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 mt-1 text-xs text-gray-400 placeholder:text-gray-600"
-            placeholder="Or paste absolute path: C:\\path\\to\\wordlist.txt"
-            value={wordlists.includes(wordlist) ? '' : wordlist}
-            onChange={(e) => e.target.value && setWordlist(e.target.value)}
-          />
+          <WordlistSelect value={wordlist} onChange={setWordlist} />
         </div>
 
         <div>

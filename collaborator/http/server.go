@@ -8,17 +8,30 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Terminalkid09/nyx/collaborator/config"
+	"github.com/Terminalkid09/nyx/collaborator/netutil"
 	"github.com/Terminalkid09/nyx/collaborator/storage"
 )
+
+const maxInteractionBody = 1 << 20 // 1 MiB: callbacks are metadata, not uploads.
+
+type rateBucket struct {
+	tokens float64
+	last   time.Time
+}
 
 type Server struct {
 	config *config.Config
 	store  *storage.Store
 	domain string
 	mux    *http.ServeMux
+	port   int
+
+	rateMu sync.Mutex
+	rates  map[string]*rateBucket
 }
 
 func New(cfg *config.Config, store *storage.Store) *Server {
@@ -27,6 +40,7 @@ func New(cfg *config.Config, store *storage.Store) *Server {
 		store:  store,
 		domain: strings.ToLower(strings.TrimSuffix(cfg.Domain, ".")),
 		mux:    http.NewServeMux(),
+		rates:  make(map[string]*rateBucket),
 	}
 
 	s.mux.HandleFunc("/api/v1/interactions", s.handlePoll)
@@ -37,19 +51,24 @@ func New(cfg *config.Config, store *storage.Store) *Server {
 }
 
 func (s *Server) Start() error {
-	addr := fmt.Sprintf(":%d", s.config.HTTPPort)
-	ln, err := net.Listen("tcp", addr)
+	ln, port, err := netutil.TCP(s.config.HTTPPort, 50)
 	if err != nil {
 		return fmt.Errorf("http listen: %w", err)
 	}
+	if port != s.config.HTTPPort {
+		log.Printf("[http] port %d busy; using %d", s.config.HTTPPort, port)
+	}
+	s.port = port
 
-	log.Printf("[http] listening on %s (domain: %s)", addr, s.domain)
+	log.Printf("[http] listening on :%d (domain: %s)", port, s.domain)
 
 	httpServer := &http.Server{
-		Handler:      s,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout:  30 * time.Second,
+		Handler:           s,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 
 	return httpServer.Serve(ln)
@@ -71,10 +90,26 @@ func (s *Server) handleInteraction(w http.ResponseWriter, r *http.Request) {
 		token = "unauthenticated"
 	}
 
-	body, _ := io.ReadAll(r.Body)
-	r.Body.Close()
-
 	remoteStr := s.splitHostPort(r.RemoteAddr)
+
+	// Key the bucket by source address, not by the attacker-controlled
+	// subdomain token: otherwise rotating tokens bypasses the limit entirely.
+	if !s.allowInteraction(remoteStr) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return
+	}
+
+	// The interaction endpoint is intentionally reachable from the LAN. A
+	// single huge POST must not be able to grow the helper's heap without
+	// bound; 1 MiB is far above a normal OAST callback.
+	r.Body = http.MaxBytesReader(w, r.Body, maxInteractionBody)
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
 
 	headers := make(map[string]string)
 	for k, v := range r.Header {
@@ -141,7 +176,42 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":    "ok",
+		"http_port": s.port,
+	})
+}
+
+// Port is the port the HTTP listener actually owns, after fallback.
+func (s *Server) Port() int {
+	return s.port
+}
+
+func (s *Server) allowInteraction(key string) bool {
+	limit := s.config.RateLimit
+	if limit <= 0 {
+		return true
+	}
+	now := time.Now()
+	capacity := float64(limit)
+
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+	bucket := s.rates[key]
+	if bucket == nil {
+		bucket = &rateBucket{tokens: capacity, last: now}
+		s.rates[key] = bucket
+	}
+	bucket.tokens += now.Sub(bucket.last).Seconds() * float64(limit)
+	if bucket.tokens > capacity {
+		bucket.tokens = capacity
+	}
+	bucket.last = now
+	if bucket.tokens < 1 {
+		return false
+	}
+	bucket.tokens--
+	return true
 }
 
 func (s *Server) splitHostPort(addr string) string {
