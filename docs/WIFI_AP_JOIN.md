@@ -3,7 +3,9 @@
 > **Status:** implemented on Linux and Windows (hosted network). **Lab-ready,
 > not field-proven.** The traffic path is tested on a real Linux kernel in CI;
 > hostapd, a WiFi adapter in AP mode and a physical phone association have
-> never been tested in this repository. See [Limits](#limits).
+> never been tested in this repository. This is the one component outside the
+> 2.0.0 production-ready claim; the changelog and release notes name it. See
+> [Limits](#limits).
 
 This document explains the one AP path that needs no spoofing: the target
 joins a network it already saved, Nyx is the gateway, and a captive portal
@@ -181,7 +183,7 @@ document, with a test SSID:
 
 ## 6. Tested, and not tested
 
-Evidence on 14 December 2026, commit `31db965`:
+Evidence on 14 December 2026, PR #16 head:
 
 | Check | Result | What it proves |
 |---|---|---|
@@ -190,7 +192,7 @@ Evidence on 14 December 2026, commit `31db965`:
 | AP network namespaces (CI) | 4 passed | real Linux kernel: NAT, DNAT, `SO_ORIGINAL_DST`, QUIC reject, portal bypass |
 | Frontend | 75 passed; tsc, ESLint, build | the panel and the request fields compile and render in tests |
 | Desktop E2E | 28/28 in CI | real Electron, backend and proxy; **not** the AP |
-| Soak | 2-minute diagnostic passes; 6-hour release gate not passed | memory floor only |
+| Soak | 8-minute full-coverage diagnostic passes (41/41 routes, 7/7 checks); 6-hour release gate not passed | route/API coverage and memory floor only |
 | CI on the PR head | 15/15 jobs green | all of the above in a clean runner |
 
 The AP job in `.github/workflows/ci.yml` runs
@@ -208,9 +210,9 @@ Not tested anywhere yet:
 - coexistence with a real uplink, captive-portal detection in every OS
   version, and DoH-only clients (which may never show the sheet).
 
-The UI change was checked by `tsc`, ESLint and the production build, not by a
-person looking at the running screen. No screenshot or video of the
-AP control panel exists in the tour; the tour predates this panel. The portal
+The UI change was checked by `tsc`, ESLint, the production build and a fresh
+screenshot of the running panel (`docs/assets/demo/tour/10a-mitm-ap.png`). The
+published tour video predates this panel and does not start an AP. The portal
 image above is a real server response, not a mock of the control panel.
 
 ## 7. Limits

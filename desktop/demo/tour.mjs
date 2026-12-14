@@ -414,6 +414,19 @@ async function main() {
       'ARP / DHCP / NDP / DNS / WiFi AP with rollback; QUIC is dropped to force interceptable TCP',
       quick ? 2_000 : 3_000, '10-mitm',
     )
+    // Show the AP join panel without starting an AP. Enabling the toggle only
+    // reveals the SSID/open/allowlist fields; the radio work needs Linux root.
+    const apPanel = app.page.getByText('WiFi AP Mode (no spoofing)', { exact: true }).locator('..')
+    await apPanel.getByRole('button', { name: 'ON', exact: true }).click()
+    await app.page.getByText('AP SSID (clone one the target knows)').waitFor({ timeout: 10_000 })
+    await app.page.getByText('WiFi AP Mode (no spoofing)', { exact: true }).scrollIntoViewIfNeeded()
+    await caption(
+      app,
+      '10a · WiFi AP join',
+      'Clone a saved SSID, then the captive portal opens the CA page. Lab-ready: no radio test yet',
+    )
+    await shot(app, '10a-mitm-ap')
+    await hold(app, quick ? 2_000 : 3_000)
     await screen(
       app, '/network', 'Network', '10b · Network',
       'Passive capture, streams, DNS and QUIC summaries, PCAP export',

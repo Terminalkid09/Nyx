@@ -64,7 +64,8 @@ The output is:
 - published video: `docs/assets/demo/nyx-tour.mp4` (H.264, 2 minutes 24 seconds)
 - screenshots: `docs/assets/demo/tour/` (`00-dashboard.png` through
   `11-roe.png`, including `04b-intruder-results.png`,
-  `08b-websocket-edited.png` and `08c-websocket-edited-evidence.png`)
+  `08b-websocket-edited.png`, `08c-websocket-edited-evidence.png` and
+  `10a-mitm-ap.png`)
 
 All route changes are in-app SPA transitions, including Workbench `?tool=` switches, so the recording does not flash through a blank reload between segments. Hold durations are 2–3 seconds, and a segment waits for the real operation to finish when one is still running. Each screenshot is taken while the relevant panel is in a useful state. It is a recording, not a replacement for the test suite.
 
@@ -112,7 +113,8 @@ when the opening screens change.
 | `09b-auto-exploit.png` | Auto Exploit probes |
 | `09c-ab-test.png` | A/B Test authorization diff |
 | `09d-import.png` | Import API endpoint inventory |
-| `10-mitm.png` | MITM tools and controls (before the AP join panel was added) |
+| `10-mitm.png` | MITM tools and controls |
+| `10a-mitm-ap.png` | WiFi AP join panel in the real shell, fields revealed but AP not started |
 | `captive-portal.png` | Real captive portal page served on loopback, with a test SSID |
 | `10b-network.png` | Network and passive capture |
 | `11-roe.png` | Rules of Engagement |
@@ -201,11 +203,12 @@ It does not drive the installer or the UAC prompt.
 
 - The full tour proves the recorded flow, not every feature or every active
   check against every target.
-- The tour predates the **WiFi AP join** panel (`Scan nearby`, open clone,
-  captive portal). No screenshot or video shows that panel. The only new image
-  is `captive-portal.png`, a real portal page served on loopback. Its behavior
-  is documented in [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md) and covered by unit
-  tests, not by the recording.
+- The published MP4 tour predates the **WiFi AP join** panel (`Scan nearby`,
+  open clone, captive portal). The fresh `10a-mitm-ap.png` screenshot shows the
+  panel in the real shell, but no recording starts the AP and no radio or phone
+  join is shown. The portal image is a real server response. Behavior is
+  documented in [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md) and covered by unit tests,
+  not by the recording.
 - External testfire can be unavailable; the suite marks that check skipped.
 - Installer/UAC/CA/LAN behavior is not exercised from a clean virtual machine in
   this repository. The installed smoke attaches to an already-running build.
