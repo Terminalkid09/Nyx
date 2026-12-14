@@ -108,13 +108,16 @@ out of scope under the no-extra-device constraint.
 - Hard enforcement everywhere: proxy, scanners, MITM, DHCP, AP, router
   forwarding, VPN `AllowedIPs` and sensor filtering.
 - **AP Range (partial).** Linux uses a hostapd MAC allowlist
-  (`macaddr_acl=1`), a dnsmasq known-host allowlist, refusal to start with an
-  empty allowlist, process teardown, and restoration of the AP address and
-  IP-forwarding state. It does **not** yet implement nftables drops,
-  `ap_isolate`, audit records or lease healing. Windows hosted-network mode
-  cannot enforce a MAC allowlist. The target joins the SSID manually; Nyx does
-  not auto-connect nearby devices. The same allowlist logic would extend to
-  (a–d).
+  (`macaddr_acl=1`), a dnsmasq known-host allowlist, client isolation
+  (`ap_isolate=1`), refusal to start with an empty allowlist, NAT, redirects
+  for TCP 80/443 from the AP interface to the transparent proxy, process
+  teardown, and restoration of the AP address and IP-forwarding state. It does
+  **not** yet implement nftables drops, audit records, per-client shaping or
+  lease healing. Windows hosted-network mode cannot enforce a MAC allowlist.
+  The target joins the SSID manually; use an SSID/passphrase the target already
+  trusts to make it join automatically, and only on an authorized engagement.
+  Nyx does not discover or auto-connect arbitrary nearby devices. The same
+  allowlist logic would extend to (a–d).
 - Never intercept a device that is not authorized. Legal scope comes before
   technique.
 

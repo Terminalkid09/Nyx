@@ -51,7 +51,7 @@ and the backend ~172 MiB even when idle.
 
 ## Measured baseline (14 December 2026)
 
-- Backend full suite: **1,645 passed, 59 skipped** (~135 s). The 58 Docker
+- Backend full suite: **1,653 passed, 59 skipped** (~259 s). The 58 Docker
   integration tests are skipped unless `NYX_DOCKER_LAB` is set; they pass when
   the lab is running (58/58, 25.9 s).
 - Frontend: **75 passed** across 17 files; `tsc --noEmit` and production build

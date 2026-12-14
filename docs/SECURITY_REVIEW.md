@@ -9,13 +9,13 @@
 - `pip check` → no broken requirements.
 - `bandit -r backend` → noisy; triage below.
 - `go vet ./...` collaborator → clean.
-- Full backend **1,645 passed, 59 skipped** on 14 December 2026 (58 Docker tests skipped without the lab).
+- Full backend **1,653 passed, 59 skipped** on 14 December 2026 (58 Docker tests skipped without the lab).
 
 ## Current gate (14 December 2026)
 
 - `pip-audit` → no known vulnerabilities; `npm audit --omit=dev` → 0 for frontend and desktop.
-- Changed modules `modules/wifi_ap.py` and `modules/scanner/context.py` → Bandit reports no issues. The remaining global B501 `verify=False` hits are the intentional scanner TLS behaviour described below.
-- Backend full suite: **1,645 passed, 59 skipped**. Electron E2E: **27 passed, 1 skipped, 0 failed**; the skip is the external testfire.net check when the host has no internet.
+- Changed modules `modules/wifi_ap.py` and `modules/scanner/context.py` → Bandit reports **no medium or high** issues. `wifi_ap.py` has 23 low findings (subprocess import/argv calls, the documented default passphrase, and best-effort cleanup `except: pass`). The remaining global B501 `verify=False` hits are the intentional scanner TLS behaviour described below.
+- Backend full suite: **1,653 passed, 59 skipped**. Electron E2E: **27 passed, 1 skipped, 0 failed**; the skip is the external testfire.net check when the host has no internet.
 
 ## Fixed in this pass
 

@@ -98,6 +98,9 @@ export interface MitmStartRequest {
   spoof_method?: 'auto' | 'arp' | 'dhcp'
   arp_mode?: 'reactive' | 'active'
   enable_wifi_ap?: boolean
+  wifi_ap_ssid?: string
+  wifi_ap_passphrase?: string
+  wifi_ap_allowed_macs?: string[]
 }
 
 export async function getMitmStatus(): Promise<MitmStatus> {

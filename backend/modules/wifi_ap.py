@@ -100,6 +100,16 @@ def _platform() -> str:
     return platform.system().lower()
 
 
+def _hosted_network_supported(output: str) -> bool:
+    """Read the hosted-network line on localized Windows builds."""
+    for line in output.splitlines():
+        key, _sep, value = line.partition(":")
+        key = key.strip().lower()
+        if "hosted network supported" in key or "rete ospitata supportata" in key:
+            return value.strip().lower() in {"yes", "sì", "si"}
+    return False
+
+
 def is_supported() -> dict:
     """Probe whether AP mode is possible on this machine.
 
@@ -107,12 +117,17 @@ def is_supported() -> dict:
     """
     sys_platform = _platform()
     if sys_platform == "linux":
-        if shutil.which("hostapd") and shutil.which("dnsmasq"):
-            return {"supported": True, "reason": "hostapd + dnsmasq available"}
+        missing = [
+            name for name in ("hostapd", "dnsmasq", "iptables")
+            if not shutil.which(name)
+        ]
+        if not missing:
+            return {"supported": True, "reason": "hostapd + dnsmasq + iptables available"}
         return {
             "supported": False,
-            "reason": "Linux AP mode requires hostapd + dnsmasq. "
-            "Install: sudo apt install hostapd dnsmasq",
+            "reason": "Linux AP mode requires hostapd + dnsmasq + iptables. "
+            f"Missing: {', '.join(missing)}. Install: sudo apt install "
+            "hostapd dnsmasq iptables",
         }
     if sys_platform == "windows":
         # Probe hostednetwork support via netsh (works on most Intel/Realtek).
@@ -121,7 +136,7 @@ def is_supported() -> dict:
                 ["netsh", "wlan", "show", "drivers"], shell=False, timeout=8,
                 stderr=subprocess.DEVNULL,
             ).decode("utf-8", errors="replace")
-            if "Hosted network supported" in out and "Yes" in out:
+            if _hosted_network_supported(out):
                 return {"supported": True, "reason": "Windows hosted network available"}
             return {
                 "supported": False,
@@ -174,7 +189,9 @@ class WiFiAPManager:
         self._hostapd_conf: str | None = None
         self._dnsmasq_conf: str | None = None
         self._iface: str | None = None
+        self._uplink: str | None = None
         self._ip_forward_before: str | None = None
+        self._nat_rules: list[list[str]] = []
 
     async def start(self) -> dict:
         """Start the AP. Returns status dict. Raises WiFiAPError on failure."""
@@ -247,9 +264,21 @@ class WiFiAPManager:
                     )
         except Exception:
             pass
+        # NAT rules are separate from the address/forwarding cleanup: remove
+        # them even if the process stop above failed.
+        for rule in reversed(self._nat_rules):
+            try:
+                subprocess.run(
+                    self._rule_with(rule, "-D"),
+                    shell=False, timeout=10, capture_output=True,
+                )
+            except Exception:
+                pass
+        self._nat_rules = []
         self._hostapd_conf = None
         self._dnsmasq_conf = None
         self._iface = None
+        self._uplink = None
         self._ip_forward_before = None
         logger.info("WiFi AP stopped")
 
@@ -282,7 +311,8 @@ class WiFiAPManager:
         self._hostapd_conf = str(Path(tempfile.gettempdir()) / "nyx_hostapd.conf")
         Path(self._hostapd_conf).write_text(self._hostapd_config(iface))
 
-        # dnsmasq config: DHCP + DNS pointing to our proxy
+        # dnsmasq config: DHCP and DNS for AP clients. TCP 80/443 is
+        # redirected to the transparent proxy by the NAT rules.
         self._dnsmasq_conf = str(Path(tempfile.gettempdir()) / "nyx_dnsmasq.conf")
         Path(self._dnsmasq_conf).write_text(self._dnsmasq_config(iface))
 
@@ -298,6 +328,27 @@ class WiFiAPManager:
             )
             subprocess.run(["sysctl", "-w", "net.ipv4.ip_forward=1"],
                            shell=False, timeout=10)
+            self._uplink = self._find_uplink_iface()
+            if not self._uplink:
+                raise WiFiAPError(
+                    "No default-route uplink found; AP mode cannot share internet"
+                )
+            self._uplink = validate_iface(self._uplink)
+            if self._uplink == iface:
+                raise WiFiAPError(
+                    "The WiFi interface is also the default-route uplink. "
+                    "Use a separate uplink (Ethernet or a second WiFi adapter)."
+                )
+            if not shutil.which("iptables"):
+                raise WiFiAPError(
+                    "iptables is required for AP NAT. Install iptables and retry."
+                )
+            self._nat_rules = self._nat_commands(iface, self._uplink)
+            for rule in self._nat_rules:
+                subprocess.run(
+                    rule, shell=False, check=True, timeout=10,
+                    capture_output=True,
+                )
             self._proc = subprocess.Popen(
                 ["hostapd", self._hostapd_conf],
                 shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -317,7 +368,7 @@ class WiFiAPManager:
             await asyncio.sleep(0.3)
             if self._dnsmasq_proc.poll() is not None:
                 raise WiFiAPError(
-                    "dnsmasq exited immediately; UDP/67 may be in use"
+                    "dnsmasq exited immediately; UDP/53 or UDP/67 may be in use"
                 )
             self._running = True
             return {
@@ -326,8 +377,9 @@ class WiFiAPManager:
                 "ssid": self.ssid,
                 "gateway": _GATEWAY,
                 "dhcp_range": _DHCP_RANGE,
-                "note": "Target connects to the 'Nyx' SSID — no spoofing. "
-                "Set the proxy to 192.168.42.1:8080 on the target.",
+                "note": f"Target joins '{self.ssid}' — no spoofing. "
+                "HTTP/HTTPS is redirected to the transparent proxy "
+                "automatically.",
             }
         except Exception as e:
             await self.stop()
@@ -343,6 +395,7 @@ class WiFiAPManager:
             "hw_mode=g",
             "channel=6",
             "wmm_enabled=0",
+            "ap_isolate=1",
             "macaddr_acl=1" if self.allowed_macs is not None else "macaddr_acl=0",
         ]
         if self._accept_file:
@@ -404,7 +457,7 @@ class WiFiAPManager:
                 "ssid": self.ssid,
                 "gateway": "192.168.137.1",  # Windows default ICS gateway
                 "dhcp_range": "192.168.137.10-192.168.137.100",
-                "note": "Target connects to the 'Nyx' SSID. Windows Internet "
+                "note": f"Target connects to '{self.ssid}'. Windows Internet "
                 "Connection Sharing (ICS) must be enabled on the WiFi adapter "
                 "(Control Panel > Network > Adapter > Sharing).",
             }
@@ -416,6 +469,49 @@ class WiFiAPManager:
         except Exception as e:
             await self.stop()
             raise WiFiAPError(f"Windows AP start failed: {e}")
+
+    @staticmethod
+    def _rule_with(rule: list[str], action: str) -> list[str]:
+        """Turn an -A rule into the matching -D rule (same match fields)."""
+        return [action if part == "-A" else part for part in rule]
+
+    @staticmethod
+    def _nat_commands(ap_iface: str, uplink: str) -> list[list[str]]:
+        """NAT, forwarding and transparent-redirect rules for the AP subnet."""
+        from core.proxy.engine import TRANSPARENT_PORT
+
+        subnet = "192.168.42.0/24"
+        redirect = str(TRANSPARENT_PORT)
+        return [
+            ["iptables", "-t", "nat", "-A", "POSTROUTING", "-s", subnet,
+             "!", "-o", uplink, "-j", "MASQUERADE"],
+            ["iptables", "-A", "FORWARD", "-i", ap_iface, "-o", uplink,
+             "-j", "ACCEPT"],
+            ["iptables", "-A", "FORWARD", "-i", uplink, "-o", ap_iface,
+             "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED",
+             "-j", "ACCEPT"],
+            ["iptables", "-t", "nat", "-A", "PREROUTING", "-i", ap_iface,
+             "-p", "tcp", "--dport", "80", "-j", "REDIRECT",
+             "--to-port", redirect],
+            ["iptables", "-t", "nat", "-A", "PREROUTING", "-i", ap_iface,
+             "-p", "tcp", "--dport", "443", "-j", "REDIRECT",
+             "--to-port", redirect],
+        ]
+
+    @staticmethod
+    def _find_uplink_iface() -> str | None:
+        """Return the interface that carries the default route."""
+        try:
+            out = check_output_hidden(
+                ["ip", "route", "show", "default"], shell=False, timeout=5
+            ).decode()
+            for line in out.splitlines():
+                fields = line.split()
+                if "dev" in fields:
+                    return fields[fields.index("dev") + 1]
+        except Exception as e:
+            logger.debug("Uplink detection failed: %s", e)
+        return None
 
     @staticmethod
     def _find_wifi_iface_linux() -> str | None:

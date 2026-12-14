@@ -8,6 +8,14 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- **WiFi AP routing and join controls.** The MITM screen now exposes the AP
+  SSID, WPA passphrase and an optional MAC allowlist. Set the SSID/passphrase
+  of a network the target already trusts to let it join automatically, only on
+  an authorized engagement; Nyx does not discover or auto-connect arbitrary
+  nearby devices. On Linux, AP start adds NAT and redirects TCP 80/443 from the
+  AP interface to the transparent proxy, so the target needs no proxy settings.
+  Teardown removes the rules and restores forwarding. Windows still requires a
+  hosted-network driver and ICS, and this machine's driver does not support it.
 - **Format-aware active probes.** The shared `RequestContext`/`inject_param`
   layer now applies CMDi, SQLi, blind SQLi, path traversal, XSS, SSTI, LDAP,
   XPath and related checks to query, form, JSON, XML (text and attributes),

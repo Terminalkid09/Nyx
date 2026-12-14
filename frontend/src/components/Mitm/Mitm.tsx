@@ -131,6 +131,9 @@ export function MitmPage() {
     spoofMethod,
     arpMode,
     enableWifiAp,
+    wifiApSsid,
+    wifiApPassphrase,
+    wifiApAllowedMacs,
     scanning,
     scanAttempted,
     loading,
@@ -147,6 +150,9 @@ export function MitmPage() {
     setSpoofMethod,
     setArpMode,
     setEnableWifiAp,
+    setWifiApSsid,
+    setWifiApPassphrase,
+    setWifiApAllowedMacs,
     setScanning,
     setScanAttempted,
     setLoading,
@@ -230,6 +236,20 @@ export function MitmPage() {
         spoof_method: spoofMethod as 'auto' | 'arp' | 'dhcp',
         arp_mode: arpMode as 'reactive' | 'active',
         enable_wifi_ap: enableWifiAp,
+        ...(enableWifiAp
+          ? {
+              wifi_ap_ssid: wifiApSsid.trim() || 'Nyx',
+              wifi_ap_passphrase: wifiApPassphrase,
+              ...(wifiApAllowedMacs.trim()
+                ? {
+                    wifi_ap_allowed_macs: wifiApAllowedMacs
+                      .split(',')
+                      .map((mac) => mac.trim())
+                      .filter(Boolean),
+                  }
+                : {}),
+            }
+          : {}),
       })
       // MITM traffic is stamped with a dedicated MITM Session (backend).
       // Switch the active session to it so the Proxy tab shows the captured
@@ -923,6 +943,48 @@ export function MitmPage() {
                     ARE the gateway. Zero spoofing, zero detection. Requires
                     driver support.
                   </p>
+                  {enableWifiAp && (
+                    <div className="mt-3 space-y-2 rounded border border-gray-700 bg-gray-950/60 p-2.5">
+                      <label className="block text-[10px] text-gray-400">
+                        AP SSID
+                        <input
+                          className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                          value={wifiApSsid}
+                          maxLength={32}
+                          onChange={(event) => setWifiApSsid(event.target.value)}
+                          placeholder="Nyx"
+                          spellCheck={false}
+                        />
+                      </label>
+                      <label className="block text-[10px] text-gray-400">
+                        WPA passphrase (8-63 characters)
+                        <input
+                          className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                          type="password"
+                          value={wifiApPassphrase}
+                          maxLength={63}
+                          onChange={(event) => setWifiApPassphrase(event.target.value)}
+                          spellCheck={false}
+                        />
+                      </label>
+                      <label className="block text-[10px] text-gray-400">
+                        Allowed MACs (optional, comma-separated)
+                        <input
+                          className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                          value={wifiApAllowedMacs}
+                          onChange={(event) => setWifiApAllowedMacs(event.target.value)}
+                          placeholder="AA:BB:CC:DD:EE:FF, ..."
+                          spellCheck={false}
+                        />
+                      </label>
+                      <p className="text-[10px] text-amber-400/90 leading-relaxed">
+                        Use the SSID and passphrase of a network the target
+                        already trusts to make it join automatically. Use this
+                        only on an authorized engagement. An empty MAC list
+                        lets any device join the AP.
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Decrypt HTTPS (TLS MITM) toggle — live, no proxy restart */}

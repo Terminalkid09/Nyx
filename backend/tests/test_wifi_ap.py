@@ -6,6 +6,8 @@ import pytest
 from modules.wifi_ap import (
     WiFiAPError,
     WiFiAPManager,
+    _hosted_network_supported,
+    is_supported,
     validate_iface,
     validate_passphrase,
     validate_ssid,
@@ -54,6 +56,46 @@ class TestValidation:
     def test_rejects_bad_iface(self, iface):
         with pytest.raises(ValueError):
             validate_iface(iface)
+
+
+class TestAPRange:
+    def test_hostapd_isolates_clients(self):
+        manager = WiFiAPManager(ssid="Nyx", passphrase="nyxmitm2026")
+        assert "ap_isolate=1" in manager._hostapd_config("wlan0")
+
+    def test_nat_rules_share_the_ap_subnet(self):
+        rules = WiFiAPManager._nat_commands("wlan0", "eth0")
+        assert any("MASQUERADE" in rule for rule in rules)
+        assert any("FORWARD" in rule and "wlan0" in rule for rule in rules)
+        assert any("RELATED,ESTABLISHED" in rule for rule in rules)
+        redirects = [
+            rule for rule in rules if "PREROUTING" in rule and "REDIRECT" in rule
+        ]
+        assert len(redirects) == 2
+        assert all(rule[-1] == "8082" for rule in redirects)
+
+    def test_linux_support_requires_iptables(self, monkeypatch):
+        monkeypatch.setattr("modules.wifi_ap.platform.system", lambda: "Linux")
+        monkeypatch.setattr(
+            "modules.wifi_ap.shutil.which",
+            lambda name: None if name == "iptables" else f"/usr/sbin/{name}",
+        )
+        result = is_supported()
+        assert result["supported"] is False
+        assert "iptables" in result["reason"]
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("    Hosted network supported  : Yes\n", True),
+            ("    Hosted network supported  : No\n", False),
+            ("    Rete ospitata supportata  : Sì\n", True),
+            ("    Rete ospitata supportata  : No\n", False),
+            ("", False),
+        ],
+    )
+    def test_hosted_network_detection_is_localized(self, text, expected):
+        assert _hosted_network_supported(text) is expected
 
 
 class TestLifecycle:

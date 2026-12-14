@@ -28,6 +28,12 @@ interface MitmState {
   arpMode: string
   /** Enable rogue WiFi Access Point mode (target connects to us) */
   enableWifiAp: boolean
+  /** SSID advertised by the AP. Use an authorized known SSID for auto-join. */
+  wifiApSsid: string
+  /** WPA passphrase for the AP (8-63 characters). */
+  wifiApPassphrase: string
+  /** Optional comma-separated MAC allowlist for a target-scoped AP. */
+  wifiApAllowedMacs: string
   /** Whether a scan has been attempted at least once */
   scanAttempted: boolean
 
@@ -54,6 +60,9 @@ interface MitmState {
   setSpoofMethod: (v: string) => void
   setArpMode: (v: string) => void
   setEnableWifiAp: (v: boolean) => void
+  setWifiApSsid: (v: string) => void
+  setWifiApPassphrase: (v: string) => void
+  setWifiApAllowedMacs: (v: string) => void
   setScanning: (v: boolean) => void
   setScanAttempted: (v: boolean) => void
   setLoading: (v: boolean) => void
@@ -79,6 +88,9 @@ export const useMitmStore = create<MitmState>()(
       arpMode: 'reactive',
       // WiFi AP mode off by default (needs driver support)
       enableWifiAp: false,
+      wifiApSsid: 'Nyx',
+      wifiApPassphrase: 'nyxmitm2026',
+      wifiApAllowedMacs: '',
       scanAttempted: false,
 
       // Transient defaults
@@ -132,6 +144,9 @@ export const useMitmStore = create<MitmState>()(
       setSpoofMethod: (v) => set({ spoofMethod: v }),
       setArpMode: (v) => set({ arpMode: v }),
       setEnableWifiAp: (v) => set({ enableWifiAp: v }),
+      setWifiApSsid: (v) => set({ wifiApSsid: v }),
+      setWifiApPassphrase: (v) => set({ wifiApPassphrase: v }),
+      setWifiApAllowedMacs: (v) => set({ wifiApAllowedMacs: v }),
       setScanning: (v) => set({ scanning: v }),
       setScanAttempted: (v) => set({ scanAttempted: v }),
       setLoading: (v) => set({ loading: v }),
@@ -153,6 +168,10 @@ export const useMitmStore = create<MitmState>()(
         spoofMethod: s.spoofMethod,
         arpMode: s.arpMode,
         enableWifiAp: s.enableWifiAp,
+        wifiApSsid: s.wifiApSsid,
+        // Never persist the WPA passphrase in localStorage. It is a secret
+        // for the authorized network and resets to the default on reload.
+        wifiApAllowedMacs: s.wifiApAllowedMacs,
         scanAttempted: s.scanAttempted,
       }),
       // Re-hydrate Set from stored array

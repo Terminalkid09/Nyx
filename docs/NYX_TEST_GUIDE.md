@@ -57,9 +57,13 @@ Requirements: PC and target on the same network; admin/root on the Nyx host.
      lowest traffic, recommended for modern phones.
    - **DHCP only** — rogue DHCP lease, no ARP.
    - **WiFi AP** — the target joins Nyx's hotspot manually instead of being
-     spoofed. Nyx does not auto-connect nearby devices. Linux needs
-     hostapd + dnsmasq and root; Windows needs a hosted-network driver and ICS.
-     A live AP start is not covered by the current test report.
+     spoofed. Enter the SSID/passphrase of a network the target already
+     trusts to let it join automatically; use only an authorized engagement.
+     Nyx does not discover or auto-connect arbitrary nearby devices. Linux
+     needs hostapd + dnsmasq + iptables and root; AP start adds NAT and
+     redirects TCP 80/443 to the transparent proxy. Windows needs a
+     hosted-network driver and ICS. A live AP start is not covered by the
+     current test report.
 3. Start interception. The dashboard shows the active target and gateway.
 4. Install the Nyx CA on the target from the CA portal
    (`http://<nyx-ip>:18081/`) to decrypt HTTPS. Without it, HTTPS is tunnelled.
