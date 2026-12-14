@@ -30,6 +30,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/automations/webhooks.py` | no module docstring; see source |
 | `backend/modules/base.py` | no module docstring; see source |
 | `backend/modules/ca_portal.py` | On-demand, LAN-bound CA portal. |
+| `backend/modules/captive_portal.py` | Captive portal hosted on the AP gateway. |
 | `backend/modules/clickbandit/service.py` | no module docstring; see source |
 | `backend/modules/collaborator/embedded.py` | Embedded out-of-band collaborator. |
 | `backend/modules/collaborator/service.py` | Persist out-of-band collaborator interactions. |
