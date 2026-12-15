@@ -55,6 +55,7 @@ async def _seed_job(wordlist_name: str = "tiny") -> tuple[uuid.UUID, uuid.UUID, 
             url="http://127.0.0.1:8099/?q=1", host="127.0.0.1:8099",
             path="/", request_headers={},
         ))
+        await db.flush()
         job = FuzzJob(
             session_id=sid, base_request_id=rid, request_template=TEMPLATE,
             attack_type="sniper", wordlist_name=wordlist_name, positions=[],

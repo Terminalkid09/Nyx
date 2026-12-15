@@ -24,6 +24,7 @@ async def test_out_of_scope_job_is_cancelled_without_requests(monkeypatch):
             url="https://blocked.example/?id=1", host="blocked.example",
             path="/", request_headers={},
         ))
+        await db.flush()
         job = FuzzJob(
             session_id=sid, base_request_id=rid, request_template=TEMPLATE,
             attack_type="sniper", wordlist_name="tiny", positions=[],

@@ -98,7 +98,12 @@ async def delete_session(db: AsyncSession, session_id: uuid.UUID) -> bool:
     if not session:
         return False
     await _delete_fuzz_results_for_session(db, session_id)
+    # fuzz_jobs.base_request_id is NO ACTION: drop the jobs before the
+    # requests they point at, or the FK rejects the delete.
+    await db.execute(delete(FuzzJob).where(FuzzJob.session_id == session_id))
     for table in _session_owned_tables():
+        if table.name == "fuzz_jobs":
+            continue
         await db.execute(delete(table).where(table.c.session_id == session_id))
     await db.execute(delete(Session).where(Session.id == session_id))
     await db.commit()
@@ -106,9 +111,11 @@ async def delete_session(db: AsyncSession, session_id: uuid.UUID) -> bool:
 
 
 SESSION_DATA_MODELS = [
+    # FuzzJob first: its base_request_id is NO ACTION, so deleting Request rows
+    # while a job still points at them would trip the FK.
+    FuzzJob,
     Request,          # cascades InterceptedItem via request_id
     Finding,          # cascades CollaboratorInteraction finding_id (SET NULL)
-    FuzzJob,
     ScanJob,
     ContentDiscoveryJob,
     MatchReplaceRule,
