@@ -152,6 +152,42 @@ async def test_anonymous_leg_strips_identity_headers():
     assert result.samples[-1].label == "anonymous"
 
 
+@pytest.mark.asyncio
+async def test_same_identity_headers_are_inconclusive():
+    """Issue #10: same authentication on both sides is not an IDOR."""
+    transport, _ = _transport(
+        {"session=alice": (200, '{"items": [1, 2, 3]}')}
+    )
+    async with httpx.AsyncClient(transport=transport, follow_redirects=False) as client:
+        result = await run_comparison(
+            request={"method": "GET", "url": "https://target.test/api/me", "headers": {}, "body": None},
+            identity_a=Identity("alice", {"Cookie": "session=alice"}),
+            identity_b=Identity("alice again", {"cookie": " session=alice "}),
+            client=client,
+        )
+
+    assert result.verdict == "inconclusive"
+    assert result.severity is None
+    assert result.confidence == 0.0
+    assert "same_identity_headers" in result.signals
+
+
+@pytest.mark.asyncio
+async def test_route_rejects_identical_identity_headers(client):
+    async with client as c:
+        response = await c.post(
+            "/api/ab-test/run",
+            json={
+                "url": "https://target.test/api/items/1",
+                "session_id": "11111111-1111-1111-1111-111111111111",
+                "identity_a": {"name": "alice", "headers": {"Cookie": "session=alice"}},
+                "identity_b": {"name": "bob", "headers": {"cookie": "session=alice"}},
+            },
+        )
+    assert response.status_code == 422
+    assert "different authentication" in response.json()["detail"]
+
+
 @pytest.fixture
 def client():
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")

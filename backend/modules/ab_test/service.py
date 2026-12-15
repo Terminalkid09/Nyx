@@ -185,6 +185,20 @@ def _anonymous_headers(base: dict[str, str], identities: tuple[Identity, ...]) -
     return {name: value for name, value in (base or {}).items() if name.lower() not in strip}
 
 
+def identity_signature(headers: dict[str, str] | None) -> tuple[tuple[str, str], ...]:
+    """Normalised authentication headers of one identity.
+
+    Header names are case-insensitive and surrounding whitespace is ignored,
+    so ``{"Cookie": "a=1"}`` and ``{"cookie": " a=1 "}`` are the same
+    identity. Two sides with the same signature authenticate as the same
+    principal: a similar reply cannot prove an IDOR (#10).
+    """
+    return tuple(sorted(
+        (str(name).lower(), str(value).strip())
+        for name, value in (headers or {}).items()
+    ))
+
+
 async def _send(
     client: httpx.AsyncClient,
     label: str,
@@ -224,6 +238,7 @@ async def run_comparison(
     from core.roe import pace
 
     base_headers = request.get("headers") or {}
+    same_identity = identity_signature(identity_a.headers) == identity_signature(identity_b.headers)
     owned = client is None
     if owned:
         client = httpx.AsyncClient(verify=False, timeout=15, follow_redirects=False)
@@ -244,4 +259,14 @@ async def run_comparison(
     finally:
         if owned:
             await client.aclose()
-    return classify(first, second, anon_sample)
+    result = classify(first, second, anon_sample)
+    if same_identity:
+        # Same principal on both sides: a similar reply proves nothing about
+        # object-level authorization and must never become an IDOR finding.
+        # The anonymous leg stays valid (it is a different identity).
+        if result.verdict != "unauthenticated_access":
+            result.verdict = "inconclusive"
+            result.severity = None
+            result.confidence = 0.0
+        result.signals.insert(0, "same_identity_headers")
+    return result

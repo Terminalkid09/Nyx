@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from api.deps import ensure_authorized
 from core.authorization import authorize
-from modules.ab_test.service import Identity, run_comparison
+from modules.ab_test.service import Identity, identity_signature, run_comparison
 
 router = APIRouter(prefix="/api/ab-test", tags=["ab-test"])
 
@@ -45,6 +45,12 @@ async def run(body: ABTestRequest) -> dict:
 
     decision = await authorize(session_id, body.url, require_session=True)
     ensure_authorized(*decision)
+
+    if identity_signature(body.identity_a.headers) == identity_signature(body.identity_b.headers):
+        raise HTTPException(
+            422,
+            detail="identity_a and identity_b must use different authentication headers",
+        )
 
     try:
         result = await run_comparison(
