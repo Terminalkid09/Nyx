@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.deps import get_db
 from core.storage.models import Session, TargetScopeRule
 from modules.importer import burp as burp_import
+from modules.importer import zap as zap_import
 from modules.importer.openapi import (
     MAX_DOCUMENT_BYTES,
     OpenAPIImportError,
@@ -39,6 +40,14 @@ class OpenAPIImportRequest(BaseModel):
 class BurpImportRequest(BaseModel):
     # A Burp Suite item export, as XML text.
     document: str = Field(min_length=2, max_length=burp_import.MAX_DOCUMENT_BYTES)
+    filename: str | None = None
+    session_id: uuid.UUID | None = None
+    apply_scope: bool = False
+
+
+class ZapImportRequest(BaseModel):
+    # A ZAP JSON message export (messages[].request/response).
+    document: str = Field(min_length=2, max_length=zap_import.MAX_DOCUMENT_BYTES)
     filename: str | None = None
     session_id: uuid.UUID | None = None
     apply_scope: bool = False
@@ -122,6 +131,31 @@ async def import_burp(
             )
         # ``_apply_scope`` expects URLs because it reuses the OpenAPI server
         # parsing; Burp only records the host, so give it a scheme to split.
+        result["scope"] = await _apply_scope(
+            db, body.session_id, tuple(f"https://{host}" for host in document.hosts)
+        )
+    return result
+
+
+@router.post("/zap")
+async def import_zap(
+    body: ZapImportRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Turn a ZAP JSON message export into the same inventory shape."""
+    try:
+        document = zap_import.parse_document(body.document)
+    except zap_import.ZapImportError as exc:
+        raise HTTPException(400, detail=str(exc))
+
+    result = zap_import.inventory(document, body.filename)
+    if body.apply_scope:
+        if body.session_id is None:
+            raise HTTPException(
+                400, detail="session_id is required when apply_scope is true"
+            )
+        # Same trick as Burp: ZAP records the full URL, but ``_apply_scope``
+        # only needs the host list.
         result["scope"] = await _apply_scope(
             db, body.session_id, tuple(f"https://{host}" for host in document.hosts)
         )

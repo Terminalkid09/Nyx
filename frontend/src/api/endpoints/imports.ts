@@ -68,3 +68,10 @@ export async function importBurp(body: OpenApiImportRequest): Promise<OpenApiInv
   })
   return data
 }
+
+export async function importZap(body: OpenApiImportRequest): Promise<OpenApiInventory> {
+  const { data } = await apiClient.post<OpenApiInventory>('/api/import/zap', body, {
+    timeout: 120000,
+  })
+  return data
+}

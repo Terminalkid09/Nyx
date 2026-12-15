@@ -9,6 +9,7 @@ import {
 import {
   importBurp,
   importOpenApi,
+  importZap,
   type OpenApiInventory,
   type OpenApiWarning,
 } from '../../api/endpoints/imports'
@@ -61,7 +62,7 @@ function WarningRow({ warning }: { warning: OpenApiWarning }) {
   )
 }
 
-type ImportFormat = 'openapi' | 'burp'
+type ImportFormat = 'openapi' | 'burp' | 'zap'
 
 export function Importer() {
   const { activeSessionId } = useSessionStore()
@@ -100,7 +101,9 @@ export function Importer() {
       setError(
         format === 'burp'
           ? 'Paste a Burp XML export or pick a .xml file first.'
-          : 'Paste an OpenAPI document or pick a .json/.yaml file first.',
+          : format === 'zap'
+            ? 'Paste a ZAP JSON message export or pick a .json file first.'
+            : 'Paste an OpenAPI document or pick a .json/.yaml file first.',
       )
       return
     }
@@ -113,7 +116,12 @@ export function Importer() {
         session_id: activeSessionId,
         apply_scope: applyScope,
       }
-      const inventory = format === 'burp' ? await importBurp(payload) : await importOpenApi(payload)
+      const inventory =
+        format === 'burp'
+          ? await importBurp(payload)
+          : format === 'zap'
+            ? await importZap(payload)
+            : await importOpenApi(payload)
       setResult(inventory)
     } catch (e) {
       setResult(null)
@@ -134,8 +142,8 @@ export function Importer() {
           <div>
             <h1 className="text-xl font-bold text-gray-100">Import API</h1>
             <p className="text-xs text-gray-500 mt-0.5">
-              An OpenAPI 2.0/3.x document or a Burp XML item export is parsed locally into an
-              endpoint inventory. No traffic is sent to the target.
+              An OpenAPI 2.0/3.x document, a Burp XML item export or a ZAP JSON message export is
+              parsed locally into an endpoint inventory. No traffic is sent to the target.
             </p>
           </div>
         </div>
@@ -149,7 +157,7 @@ export function Importer() {
 
       <div className="bg-gray-900 border border-gray-800 rounded-lg p-4 space-y-3">
         <div className="flex bg-gray-800 rounded-lg overflow-hidden w-fit">
-          {(['openapi', 'burp'] as const).map((option) => (
+          {(['openapi', 'burp', 'zap'] as const).map((option) => (
             <button
               key={option}
               onClick={() => {
@@ -161,7 +169,7 @@ export function Importer() {
                 format === option ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-gray-200'
               }`}
             >
-              {option === 'openapi' ? 'OpenAPI' : 'Burp XML'}
+              {option === 'openapi' ? 'OpenAPI' : option === 'burp' ? 'Burp XML' : 'ZAP JSON'}
             </button>
           ))}
         </div>
@@ -173,7 +181,7 @@ export function Importer() {
             <input
               key={format}
               type="file"
-              accept={format === 'burp' ? '.xml,.burp' : '.json,.yaml,.yml'}
+              accept={format === 'burp' ? '.xml,.burp' : format === 'zap' ? '.json' : '.json,.yaml,.yml'}
               className="hidden"
               onChange={(e) => pickFile(e.target.files?.[0])}
             />
@@ -192,7 +200,9 @@ export function Importer() {
           placeholder={
             format === 'burp'
               ? '<?xml version="1.0"?>\n<items burpVersion="2024.7.1">\n  <item>\n    <url>https://target.test/api/users</url>\n    ...'
-              : 'openapi: 3.0.3\ninfo:\n  title: Example\n  version: "1.0"\npaths:\n  /users:\n    get:\n      summary: List users'
+              : format === 'zap'
+                ? '{"messages": [{"request": "GET https://target.test/api/users HTTP/1.1\\r\\nHost: target.test\\r\\n\\r\\n", "response": "HTTP/1.1 200 OK\\r\\n\\r\\n{}"}]}'
+                : 'openapi: 3.0.3\ninfo:\n  title: Example\n  version: "1.0"\npaths:\n  /users:\n    get:\n      summary: List users'
           }
           className="w-full h-56 resize-y bg-gray-950 border border-gray-800 rounded px-3 py-2 text-xs font-mono text-gray-300 placeholder:text-gray-700 focus:outline-none focus:border-purple-700"
         />
@@ -238,7 +248,9 @@ export function Importer() {
               <div className="text-[11px] text-gray-500 font-mono mt-0.5">
                 {result.spec.version === 'burp-xml'
                   ? `Burp export${result.item_count ? ` · ${result.item_count} items` : ''}`
-                  : `OpenAPI ${result.spec.version} · API ${result.spec.api_version || '—'}`}
+                  : result.spec.version === 'zap-json'
+                    ? `ZAP export${result.item_count ? ` · ${result.item_count} messages` : ''}`
+                    : `OpenAPI ${result.spec.version} · API ${result.spec.api_version || '—'}`}
                 {result.filename ? ` · ${result.filename}` : ''}
               </div>
             </div>
