@@ -1,5 +1,7 @@
 import logging
 import sys
+from sqlalchemy import MetaData, event
+from sqlalchemy.schema import CreateTable
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from core.config import settings
 from core.storage.models import Base
@@ -25,6 +27,23 @@ engine = create_async_engine(
 )
 # Inject PRAGMA key if SQLCipher is active
 configure_sqlcipher_engine(engine)
+
+
+def _enable_sqlite_foreign_keys(dbapi_conn, _connection_record):
+    """Turn on FK enforcement for every SQLite connection.
+
+    SQLite applies ``PRAGMA foreign_keys`` per connection, not per database.
+    _enable_wal() sets it on whichever pooled connection ran the pragma; new
+    connections defaulted to OFF, so CASCADE / SET NULL only worked or failed
+    depending on which connection the janitor checked out.
+    """
+    cursor = dbapi_conn.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
+
+
+if _is_sqlite:
+    event.listen(engine.sync_engine, "connect", _enable_sqlite_foreign_keys)
 
 AsyncSessionLocal = async_sessionmaker(
     engine,
@@ -96,6 +115,40 @@ _CREATE_INDEX_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
 }
 
 
+async def _ensure_fuzz_jobs_base_request_nullable(conn) -> None:
+    """Rebuild fuzz_jobs when a legacy SQLite database has the column NOT NULL.
+
+    SQLite cannot change a column's nullability in place and frozen builds
+    never run Alembic, so upgraded desktop databases would keep the old NOT
+    NULL constraint. Retention could then not clear a fuzz job's pointer
+    before deleting its base request. Copy the rows into a rebuilt table so
+    no job data is lost.
+    """
+    columns = {
+        row[1]: row[3]
+        for row in await conn.exec_driver_sql("PRAGMA table_info(fuzz_jobs)")
+    }
+    if "base_request_id" not in columns or columns["base_request_id"] == 0:
+        return
+
+    metadata = MetaData()
+    for table in Base.metadata.tables.values():
+        table.to_metadata(metadata)
+    rebuilt = metadata.tables["fuzz_jobs"].to_metadata(
+        metadata, name="fuzz_jobs__new"
+    )
+    await conn.execute(CreateTable(rebuilt))
+    shared = [c.name for c in rebuilt.columns if c.name in columns]
+    column_list = ", ".join(shared)
+    await conn.exec_driver_sql(
+        f"INSERT INTO fuzz_jobs__new ({column_list}) "
+        f"SELECT {column_list} FROM fuzz_jobs"
+    )
+    await conn.exec_driver_sql("DROP TABLE fuzz_jobs")
+    await conn.exec_driver_sql("ALTER TABLE fuzz_jobs__new RENAME TO fuzz_jobs")
+    logger.info("Rebuilt fuzz_jobs with a nullable base_request_id")
+
+
 async def _apply_lightweight_migrations():
     """Add columns that were introduced after existing databases were created."""
     if not _is_sqlite:
@@ -119,6 +172,7 @@ async def _apply_lightweight_migrations():
                         f"CREATE INDEX IF NOT EXISTS {index_name} "
                         f"ON {table} ({columns})"
                     )
+            await _ensure_fuzz_jobs_base_request_nullable(conn)
     except Exception as e:
         logger.warning("Lightweight migration failed: %s", e)
 
