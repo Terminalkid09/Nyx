@@ -45,6 +45,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/http_client.py` | no module docstring; see source |
 | `backend/modules/importer/burp.py` | Import a Burp Suite XML export into an endpoint inventory. |
 | `backend/modules/importer/openapi.py` | OpenAPI 2.0 / 3.x reader: endpoint inventory and contract warnings. |
+| `backend/modules/importer/zap.py` | Import a ZAP JSON message export into an endpoint inventory. |
 | `backend/modules/interceptor/engine.py` | no module docstring; see source |
 | `backend/modules/live_audit/service.py` | no module docstring; see source |
 | `backend/modules/match_replace/engine.py` | no module docstring; see source |
@@ -54,6 +55,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/network/arp_guard.py` | Foreign ARP-spoof detector — alerts when someone else poisons the LAN. |
 | `backend/modules/network/engine.py` | NetworkEngine - high-level orchestration for network capture and analysis. |
 | `backend/modules/network/icmp_detector.py` | ICMP tunnel detector — passive heuristic for data hidden in ICMP. |
+| `backend/modules/network/import_service.py` | Offline PCAP/PCAPNG import. |
 | `backend/modules/network/mitm_feed.py` | MITM-scoped packet capture feed. |
 | `backend/modules/network/mitm_integration.py` | Bridge between the network layer and mitmproxy. |
 | `backend/modules/network/tasks.py` | Background tasks for network module. |

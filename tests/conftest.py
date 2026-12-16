@@ -33,10 +33,15 @@ def _init_test_database():
     import core.audit  # noqa: F401 — registers AuditRecord on Base.metadata
     from core.storage.database import engine
     from core.storage.models import Base
+    from core.storage.traffic import ensure_default_session
 
     async def _create():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        # Services fall back to DEFAULT_SESSION_ID when a task has no session.
+        # With SQLite foreign keys enforced on every connection, the default
+        # session row must exist before those inserts.
+        await ensure_default_session()
 
     asyncio.run(_create())
     yield
