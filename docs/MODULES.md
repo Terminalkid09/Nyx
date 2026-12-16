@@ -452,7 +452,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/network/platform/linux.py` | Linux packet manipulation backend (raw socket injection). |
 | `backend/core/network/platform/windows.py` | Windows packet manipulation backend (WinDivert). |
 | `backend/core/network/protocols/base.py` | Base protocol decoder interface. |
-| `backend/core/network/protocols/quic.py` | QUIC protocol decoder (best-effort). |
+| `backend/core/network/protocols/quic.py` | QUIC protocol decoder with Initial visibility (F-09). |
 | `backend/core/network/protocols/scapy_adapters.py` | Scapy adapter decoders. |
 | `backend/core/network/reassemble.py` | TCP/UDP stream reconstruction - pure Python. |
 | `backend/core/network/stats.py` | Live network statistics for UI. |

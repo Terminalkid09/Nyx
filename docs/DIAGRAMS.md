@@ -93,16 +93,19 @@ boundaries:
    stop so the target recovers in seconds.
 3. **Transparent listener.** SNI/CONNECT, the TLS gate (decrypt only when the CA
    is trusted; pinned and ignored hosts bypass), HTTP/1.1, HTTP/2, WebSocket and
-   the QUIC block. HTTP/3 is not decrypted: dropping UDP/443 forces the browser
-   back to TCP/TLS, which Nyx can intercept.
+   the QUIC block. HTTP/3 payloads are not decrypted: dropping UDP/443 forces
+   the browser back to TCP/TLS, which Nyx can intercept; when QUIC is allowed,
+   passive capture shows Initial metadata (SNI/ALPN/TLS/HTTP/3) — see
+   [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md).
 4. **Capture and control.** `LoggerAddon` marks browser provenance, redacts
    secrets and caps bodies; the EventBus feeds the interceptor (HTTP and
    WebSocket), Match & Replace (persistent bounded trace) and storage.
 
 The bottom strip makes the safety rails explicit: the Network page observes
-packets (including QUIC summaries) without decrypting them, the CA portal is
-exempt from the API token, and pausing capture stops only the manual/browser
-proxy, not transparent MITM target traffic.
+packets without decrypting TLS, and QUIC Initial packets are decrypted only to
+read SNI/ALPN/TLS/HTTP/3 metadata (application data stays encrypted), the CA
+portal is exempt from the API token, and pausing capture stops only the
+manual/browser proxy, not transparent MITM target traffic.
 
 ## 4. Scan pipeline and operator control (supplementary)
 

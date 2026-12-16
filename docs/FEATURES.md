@@ -146,9 +146,9 @@ network path, so it has explicit safety rails and rollback.
 | DNS spoofing | Answers selected names with a controlled address | Used with the CA portal for transparent HTTPS |
 | WiFi AP mode | The target joins Nyx's hotspot. Full guide: [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md). | No spoofing at all; the strongest option when the target can join a network. Linux needs hostapd + dnsmasq + iptables and root; AP start adds NAT and redirects TCP 80/443 from the AP interface to the transparent proxy, so clients need no proxy settings. **Join path:** scan nearby SSIDs and clone one the target already saved (WPA2 with its key, or open for an open network), so the device joins with no manual step; a brand-new SSID always needs one selection by the user, and a device on another Wi-Fi stays there. A **captive portal** on the AP gateway answers the OS probe URLs (Android, Apple, Windows, Firefox), so the sign-in sheet opens the CA page by itself; only the probes and the gateway's own port 80 are local, all other traffic still reaches the proxy. Open clones are Linux-only (Windows hosted network needs a key). Windows needs a hosted-network driver and ICS. Offline tests cover the rules, and a Linux network-namespace CI job exercises the redirect, NAT, QUIC and portal path on a real kernel; a live AP start on WiFi hardware is not in the current test report. |
 | WinDivert / iptables | Redirects TCP 80/443 into mitmproxy | Windows uses WinDivert; Linux uses nftables/iptables |
-| QUIC handling | `drop` (default) or `allow` | `drop` forces the TCP/TLS fallback that can be intercepted; `allow` preserves HTTP/3 and leaves it visible only passively |
+| QUIC handling | `drop` (default) or `allow` | `drop` forces the TCP/TLS fallback that can be intercepted; `allow` preserves HTTP/3. Passive capture decrypts QUIC Initial packets to show SNI/ALPN/TLS versions/HTTP/3 (v1/v2) while application data stays encrypted — see [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md) |
 | CA portal | `http://<nyx-ip>:18081` install/remove pages and QR | Exempt from the API token so the target's browser can reach it |
-| Network page | Npcap/Scapy capture, TCP streams, DNS, QUIC summaries, PCAP export | Passive; it does not decrypt TLS |
+| Network page | Npcap/Scapy capture, TCP streams, DNS, QUIC connections with SNI/ALPN/HTTP/3, PCAP export | Passive; it does not decrypt TLS or QUIC application data |
 | Remote sensor (Nyx Sensor) | Passive capture from another segment with a Go agent: pairing code, scope allowlist, store-and-forward | See [`NYX_SENSOR.md`](NYX_SENSOR.md). Linux live capture (`AF_PACKET`) or PCAP replay; frames reuse the same decoders on `/api/sensors/{id}/*`. No active probes, no TLS decryption; bearer token over HTTP (use a private network/VPN/TLS proxy) |
 
 The Windows app requests administrator rights because firewall, forwarding and
@@ -417,7 +417,8 @@ without bound, not because SQLite cannot handle 1000 rows.
 ## 13. Known limits
 
 - HTTP/3 is not decrypted; QUIC is blocked to force TCP fallback or observed
-  passively (Initial packets expose SNI/ALPN/version metadata).
+  passively (Initial packets expose SNI/ALPN/TLS/version metadata; see
+  [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md)).
 - Nyx Sensor has no active probes and lives on Linux only for live capture;
   PCAP replay works everywhere. Sensor pairing/ingest use a bearer token over
   HTTP without mTLS, and controller-side sensor counters are in memory.

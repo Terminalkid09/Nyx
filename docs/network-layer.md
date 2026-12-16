@@ -62,14 +62,21 @@ allocating attacker-controlled sizes or returning a 500.
 ## Decoded protocols
 
 The offline path reuses the live decoders: DNS, DHCP, ARP, ICMP and QUIC
-(aggregated per DCID). TCP streams are reassembled with out-of-order handling
-and per-stream memory bounds (500 frames). HTTP/TLS are intentionally not
-parsed here — mitmproxy owns those flows and the UI links to the Proxy tab.
+(aggregated per DCID). QUIC Initial packets are decrypted (v1/v2) to expose
+SNI, ALPN, TLS versions and HTTP/3 without touching application data — see
+[`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md). TCP streams are reassembled with
+out-of-order handling and per-stream memory bounds (500 frames). HTTP/TLS are
+intentionally not parsed here — mitmproxy owns those flows and the UI links to
+the Proxy tab.
 
 ## Tests
 
 - `backend/tests/test_network_layer.py` — capture, reassembly, PCAP writers.
 - `backend/tests/test_f08_pcap_import.py` — reader hardening, PCAPNG,
   import service, API and offline semantics.
+- `backend/tests/test_f09_quic_visibility.py` — RFC 9001/9369 Initial vectors,
+  OpenSSL ClientHello split across Initial packets, engine/API metadata.
+- `backend/tests/test_sensor_api.py` / `test_sensor_e2e.py` — Nyx Sensor
+  pairing, scope, forwarding and shared decoder integration.
 - `frontend/src/components/__tests__/Network.test.tsx` — import button,
   raw-body upload and offline banner.

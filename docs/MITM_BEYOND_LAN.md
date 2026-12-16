@@ -160,7 +160,9 @@ out of scope under the no-extra-device constraint.
 
 - **TLS:** without the CA on the target there is no decryption. Android 7+ and
   iOS apps ignore user-installed CAs; mTLS and pinning defeat it entirely;
-  QUIC/HTTP3 needs separate handling.
+  QUIC/HTTP3 application data is not decrypted — only Initial metadata
+  (SNI/ALPN/TLS version/HTTP/3) is visible, see
+  [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md).
 - **Network:** asymmetric routing, NAT, partial SPAN, WireGuard MTU,
   iptables/pf/WinDivert and nftables behaviour differ per environment.
 - **Privileges:** router admin access, `requireAdministrator`/sudo,

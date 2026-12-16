@@ -122,6 +122,12 @@ interface QuicConnection {
   conn_id: string
   dcid: string | null
   version: number | null
+  version_name?: string | null
+  sni?: string | null
+  alpn?: string[]
+  tls_versions?: string[]
+  http3?: boolean
+  initial_decrypted?: boolean
   packet_count: number
   packet_types: Record<string, number>
   first_seen: string | null
@@ -142,9 +148,15 @@ function quicPeer(ft: QuicConnection['five_tuple']): string {
   return ft.dst_ip ? `${ft.dst_ip}:${ft.dst_port ?? '?'}` : '—'
 }
 
-function quicVersion(v: number | null): string {
+function quicVersion(v: number | null, name?: string | null): string {
+  if (name) return name
   if (v === 1) return 'v1'
-  if (v === 2) return 'v2'
+  if (v === 2 || v === 0x6b3343cf) return 'v2'
+  if (v === 0x00000002) return 'v2-draft'
+  if (v === 0xff00001d) return 'draft-29'
+  if (v === 0xff000020) return 'draft-32'
+  if (v === 0xff000021) return 'draft-33'
+  if (v === 0xff000022) return 'draft-34'
   if (v == null) return '—'
   return `0x${v.toString(16)}`
 }
@@ -196,7 +208,7 @@ function frameSummary(f: FrameEntry): string {
         const types = Object.entries(d.packet_types || {})
           .map(([t, n]) => `${t}×${n}`)
           .join(' + ')
-        return `QUIC conn ${String(d.dcid || d.conn_id || '?').slice(0, 8)}… · ${d.packet_count} packets${types ? ` (${types})` : ''}`
+        return `QUIC conn ${String(d.dcid || d.conn_id || '?').slice(0, 8)}… · ${d.packet_count} packets${types ? ` (${types})` : ''}${d.sni ? ` · ${d.sni}` : ''}`
       }
       return `QUIC ${d.header_form}${d.packet_type ? ` ${d.packet_type}` : ''}${d.version ? ` v${d.version}` : ''}`
     case 'tls':
@@ -878,7 +890,7 @@ export function Network() {
                 {showQuic ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 QUIC connections ({quicConns.length})
               </span>
-              <span className="text-[10px] text-gray-600">HTTP/3, aggregated per connection ID — click to {showQuic ? 'hide' : 'expand'}</span>
+              <span className="text-[10px] text-gray-600">Initial metadata (SNI/ALPN) decrypted, payloads stay encrypted — click to {showQuic ? 'hide' : 'expand'}</span>
             </button>
             {showQuic && (
               <div className="max-h-56 overflow-y-auto">
@@ -888,6 +900,8 @@ export function Network() {
                       <th className="px-3 py-1.5 font-medium">Last seen</th>
                       <th className="px-3 py-1.5 font-medium">Peer</th>
                       <th className="px-3 py-1.5 font-medium">Ver</th>
+                      <th className="px-3 py-1.5 font-medium">SNI</th>
+                      <th className="px-3 py-1.5 font-medium">ALPN</th>
                       <th className="px-3 py-1.5 font-medium">Conn ID</th>
                       <th className="px-3 py-1.5 font-medium">Packets</th>
                       <th className="px-3 py-1.5 font-medium">Breakdown</th>
@@ -898,7 +912,22 @@ export function Network() {
                       <tr key={c.conn_id} className="border-b border-gray-800/50 last:border-0 hover:bg-gray-800/30">
                         <td className="px-3 py-1 font-mono text-gray-500">{c.last_seen ? new Date(c.last_seen).toLocaleTimeString() : '—'}</td>
                         <td className="px-3 py-1 font-mono text-gray-300">{quicPeer(c.five_tuple)}</td>
-                        <td className="px-3 py-1 font-mono text-orange-300">{quicVersion(c.version)}</td>
+                        <td className="px-3 py-1 font-mono text-orange-300">{quicVersion(c.version, c.version_name)}</td>
+                        <td className="px-3 py-1 font-mono text-gray-300 max-w-[180px] truncate" title={c.sni || undefined}>{c.sni || '—'}</td>
+                        <td className="px-3 py-1 font-mono text-gray-400">
+                          {c.alpn && c.alpn.length > 0 ? (
+                            <span className="flex items-center gap-1.5">
+                              <span className="truncate max-w-[130px]" title={c.alpn.join(', ')}>{c.alpn.join(', ')}</span>
+                              {c.http3 && (
+                                <span className="px-1 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px]">HTTP/3</span>
+                              )}
+                            </span>
+                          ) : c.http3 ? (
+                            <span className="px-1 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px]">HTTP/3</span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
                         <td className="px-3 py-1 font-mono text-gray-500" title={c.dcid || c.conn_id}>{(c.dcid || c.conn_id).slice(0, 12)}…</td>
                         <td className="px-3 py-1 font-mono text-gray-300">{c.packet_count}</td>
                         <td className="px-3 py-1 font-mono text-gray-500">
@@ -1172,7 +1201,24 @@ export function Network() {
                 </div>
                 <div className="bg-gray-900 rounded p-2">
                   <div className="text-gray-500">QUIC version</div>
-                  <div className="font-mono text-orange-300">{quicVersion(quicDetail.summary?.version ?? null)}</div>
+                  <div className="font-mono text-orange-300">{quicVersion(quicDetail.summary?.version ?? null, quicDetail.summary?.version_name)}</div>
+                </div>
+                <div className="bg-gray-900 rounded p-2">
+                  <div className="text-gray-500">SNI (from Initial)</div>
+                  <div className="font-mono text-gray-200 break-all">{quicDetail.summary?.sni || '—'}</div>
+                </div>
+                <div className="bg-gray-900 rounded p-2">
+                  <div className="text-gray-500">ALPN (from Initial)</div>
+                  <div className="font-mono text-gray-200 break-all">
+                    {quicDetail.summary?.alpn?.length ? quicDetail.summary.alpn.join(', ') : '—'}
+                    {quicDetail.summary?.http3 && (
+                      <span className="ml-1.5 px-1 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px]">HTTP/3</span>
+                    )}
+                  </div>
+                </div>
+                <div className="bg-gray-900 rounded p-2">
+                  <div className="text-gray-500">TLS versions offered</div>
+                  <div className="font-mono text-gray-300">{quicDetail.summary?.tls_versions?.length ? quicDetail.summary.tls_versions.join(', ') : '—'}</div>
                 </div>
                 <div className="bg-gray-900 rounded p-2">
                   <div className="text-gray-500">Datagrams captured</div>
@@ -1219,10 +1265,10 @@ export function Network() {
               )}
 
               <div className="text-gray-600 leading-relaxed">
-                QUIC payloads are encrypted — this modal shows connection metadata only
-                (datagram volume, types, endpoints). Handshake types (initial/handshake)
-                reveal a new connection; a stream of short packets indicates ongoing
-                encrypted transfer.
+                QUIC payloads stay encrypted — only Initial packets are decrypted to show
+                connection metadata (SNI, ALPN, TLS versions, QUIC version). Handshake and
+                1-RTT payloads are not decrypted; a stream of short packets indicates
+                ongoing encrypted transfer.
               </div>
             </div>
           </div>

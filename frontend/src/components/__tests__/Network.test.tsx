@@ -566,6 +566,34 @@ describe('Network — QUIC connections table', () => {
     expect(screen.queryByText('142.250.184.174:443')).toBeNull()
   })
 
+  it('shows SNI, ALPN and HTTP/3 metadata from decrypted Initial packets', async () => {
+    const rich = [
+      {
+        ...QUIC_CONNS[0],
+        version: 0x6b3343cf,
+        version_name: 'v2',
+        sni: 'h3.example.test',
+        alpn: ['h3', 'h3-29'],
+        tls_versions: ['0x0304'],
+        http3: true,
+        initial_decrypted: true,
+      },
+      QUIC_CONNS[1],
+    ]
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url === '/api/network/status') return { data: { ...STATUS_IDLE, running: true, interface: 'Wi-Fi' } }
+      if (url === '/api/network/interfaces') return { data: INTERFACES }
+      if (url === '/api/network/quic') return { data: rich }
+      return { data: [] }
+    })
+
+    render(<Network />)
+    fireEvent.click(await screen.findByRole('button', { name: /QUIC connections \(2\)/ }))
+    expect(await screen.findByText('h3.example.test')).not.toBeNull()
+    expect(screen.getByText('h3, h3-29')).not.toBeNull()
+    expect(screen.getAllByText('HTTP/3').length).toBeGreaterThan(0)
+  })
+
   it('opens the connection detail modal on double-click of a quic frames row', async () => {
     const QUIC_FRAME = {
       frame_type: 'quic',
@@ -575,6 +603,10 @@ describe('Network — QUIC connections table', () => {
         conn_id: 'aabbccdd11223344',
         dcid: 'aabbccdd11223344',
         version: 1,
+        sni: 'h3.example.test',
+        alpn: ['h3'],
+        tls_versions: ['0x0304'],
+        http3: true,
         packet_count: 3,
         packet_types: { initial: 1, short: 2 },
       },
@@ -603,6 +635,13 @@ describe('Network — QUIC connections table', () => {
     expect(screen.getByText(/192.168.1.59:55000 → 142.250.184.174:443 · UDP/)).not.toBeNull()
     expect(screen.getByText('initial: 1')).not.toBeNull()
     expect(screen.getByText('short: 38')).not.toBeNull()
+    // Initial metadata is visible in the modal (SNI/ALPN/TLS versions/HTTP/3).
+    // The live registry row (QUIC_CONNS[0]) has no SNI, so this value comes
+    // from the frame's Initial metadata.
+    expect(screen.getByText('h3.example.test')).not.toBeNull()
+    expect(screen.getByText('h3')).not.toBeNull()
+    expect(screen.getByText('0x0304')).not.toBeNull()
+    expect(screen.getAllByText('HTTP/3').length).toBeGreaterThan(0)
 
     // Close restores the base view.
     fireEvent.click(dialog)
