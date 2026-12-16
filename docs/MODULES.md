@@ -424,6 +424,9 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/queue.py` | Sequential active-scan queue backed by ``scan_jobs``. |
 | `backend/modules/scanner/scan_depth.py` | Scanner depth profiles. |
 | `backend/modules/scanner/source_scan.py` | Bounded, text-only source review for issues a black-box scan cannot see. |
+| `backend/modules/sensor/registry.py` | Sensor enrollment registry and pairing tokens. |
+| `backend/modules/sensor/service.py` | Controller-side ingestion of Nyx Sensor events. |
+| `backend/modules/sensor/wire.py` | Wire helpers for Nyx Sensor packets. |
 | `backend/modules/sequencer/service.py` | no module docstring; see source |
 | `backend/modules/session_handling/engine.py` | no module docstring; see source |
 | `backend/modules/vendor_lookup.py` | MAC OUI → vendor lookup with in-memory cache. |
@@ -524,6 +527,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/api/routes/scan_policies.py` | no module docstring; see source |
 | `backend/api/routes/scanner.py` | no module docstring; see source |
 | `backend/api/routes/search.py` | no module docstring; see source |
+| `backend/api/routes/sensors.py` | REST API routes for Nyx Sensor (F-05). |
 | `backend/api/routes/sequencer.py` | no module docstring; see source |
 | `backend/api/routes/session_handling.py` | no module docstring; see source |
 | `backend/api/routes/session_tokens.py` | Per-window API tokens. |
@@ -705,3 +709,19 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `collaborator/storage/interactions.go` | source file; see architecture/API contract |
 | `collaborator/webhook/notifier.go` | source file; see architecture/API contract |
 | `collaborator/webhook/notifier_test.go` | source file; see architecture/API contract |
+
+## Nyx Sensor (Go)
+
+| Module | Purpose |
+|---|---|
+| `sensor/internal/agent/agent.go` | source file; see architecture/API contract |
+| `sensor/internal/agent/agent_test.go` | source file; see architecture/API contract |
+| `sensor/internal/packet/live_linux.go` | source file; see architecture/API contract |
+| `sensor/internal/packet/live_other.go` | source file; see architecture/API contract |
+| `sensor/internal/packet/packet.go` | source file; see architecture/API contract |
+| `sensor/internal/packet/packet_test.go` | source file; see architecture/API contract |
+| `sensor/internal/packet/pcap.go` | source file; see architecture/API contract |
+| `sensor/internal/scope/scope.go` | source file; see architecture/API contract |
+| `sensor/internal/scope/scope_test.go` | source file; see architecture/API contract |
+| `sensor/internal/wire/wire.go` | source file; see architecture/API contract |
+| `sensor/main.go` | source file; see architecture/API contract |

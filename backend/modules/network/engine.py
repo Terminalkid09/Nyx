@@ -343,6 +343,16 @@ class NetworkEngine:
         if was_running:
             logger.info("NetworkEngine stopped")
 
+    async def ingest_packet(self, pkt: RawPacket) -> None:
+        """Push one externally supplied packet through the normal pipeline.
+
+        Used by the Nyx Sensor controller and offline replay: the packet takes
+        the same path as a sniffed frame (summary, decoders, TCP/UDP flows,
+        stats, buffered lists and callbacks). The engine does not need to be
+        started and owns no sniffer when fed this way.
+        """
+        await self._handle_packet(pkt)
+
     async def run_async(self) -> None:
         """Run the capture loop asynchronously.
 

@@ -1,12 +1,12 @@
 # MITM Beyond the LAN — Four Strategies
 
-> **Status:** technical analysis plus the implemented WiFi AP path. Strategies
-> (a)–(d) are still analysis, not shipped. The AP join and captive portal are
-> implemented; see [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md) for the complete
-> feature, its test evidence and its limits. This document answers four
-> questions: does a strategy need another device, what is free, what can Nyx
-> actually see, and how are scope and the RoE preserved once the target is
-> outside the local segment.
+> **Status:** technical analysis plus two implemented paths: the WiFi AP join
+> and captive portal ([`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md)), and the passive
+> remote sensor agent (strategy (a), [`NYX_SENSOR.md`](NYX_SENSOR.md)). The
+> other strategies (b)–(d) are still analysis, not shipped. This document
+> answers four questions: does a strategy need another device, what is free,
+> what can Nyx actually see, and how are scope and the RoE preserved once the
+> target is outside the local segment.
 
 **Today.** Nyx intercepts traffic on the segment where it runs: local MITM
 (`backend/api/routes/mitm.py`, `backend/core/proxy/engine.py`), ARP/DHCP/NDP
@@ -20,8 +20,10 @@ serves a captive portal on the AP gateway, so a joined device opens the CA
 page without typing an IP. Its Linux traffic path is simulated in CI with
 network namespaces (NAT, DNAT to the loopback proxy, `SO_ORIGINAL_DST`, QUIC
 reject, portal bypass, rollback), but no test has ever started hostapd on a
-real WiFi adapter or associated a real client. Nothing in the shipped product
-extends the interception point beyond the local segment yet.
+real WiFi adapter or associated a real client. Strategy (a), a passive Go
+sensor that captures in another segment and forwards frames to the controller,
+is implemented (pairing, scope filtering, store-and-forward, shared decoders);
+it is capture-only, without active probes or mTLS yet.
 
 **Baseline rule.** Nyx must run somewhere and terminate the traffic. The goal
 is to avoid a *third* device besides Nyx + target + existing router, and to
@@ -45,6 +47,13 @@ be avoided. No strategy is "free and problem-free".
   sensor, no capture outside scope.
 - **Effort:** L. Reuses the Go collaborator. Backlog, not a first step when
   "no extra device" is a requirement.
+- **Status: implemented (passive capture).** The standalone Go agent lives in
+  `sensor/`; the controller routes are `/api/sensors/*`. Scope is enforced on
+  the sensor before queueing and again on the controller before decoding;
+  batches are spooled to disk when the controller is unreachable. See
+  [`NYX_SENSOR.md`](NYX_SENSOR.md). Active probes and mTLS are not implemented
+  yet; traffic uses a per-sensor bearer token over HTTP (private network/VPN
+  or TLS reverse proxy recommended).
 
 ## (b) VPN / TUN overlay with Nyx as the server
 

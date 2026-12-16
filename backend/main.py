@@ -371,6 +371,11 @@ async def lifespan(app: FastAPI):
         await _shutdown_network_api()
     except Exception as _net_err:
         logger.warning("Network engine shutdown error: %s", _net_err)
+    try:
+        from api.routes.sensors import shutdown_sensors
+        await shutdown_sensors()
+    except Exception as _sensor_err:
+        logger.warning("Sensor engine shutdown error: %s", _sensor_err)
     # Release MITM resources (firewall rules + any live spoofers/redirects)
     # only now — they must persist for manual-proxy (Stealth) devices for the
     # whole backend lifetime, not just until "Stop" is pressed.
@@ -666,6 +671,7 @@ from api.routes.custom_scanner import router as custom_scanner_router
 from api.routes.recommendations import router as recommendations_router, init_recommender
 from api.routes.compliance import router as compliance_router
 from api.routes.network import router as network_router
+from api.routes.sensors import router as sensors_router
 from core.recommender.engine import RecommendationEngine
 
 _env_frontend = os.environ.get("NYX_FRONTEND_DIST")
@@ -727,6 +733,7 @@ app.include_router(custom_scanner_router)
 app.include_router(recommendations_router)
 app.include_router(compliance_router)
 app.include_router(network_router)
+app.include_router(sensors_router)
 
 from api.routes.backup import router as backup_router
 from api.routes.session_tokens import router as session_tokens_router

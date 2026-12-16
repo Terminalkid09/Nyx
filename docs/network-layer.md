@@ -1,12 +1,15 @@
-# Network layer — live capture and offline PCAP import
+# Network layer — live capture, PCAP import and sensors
 
-The network layer has two inputs that share one decode pipeline:
+The network layer has three inputs that share one decode pipeline:
 
 - **live capture** — scapy `AsyncSniffer` on an interface (see `core/network/capture.py`);
-- **offline import** — a `.pcap`/`.pcapng` file replayed through the same engine.
+- **offline import** — a `.pcap`/`.pcapng` file replayed through the same engine;
+- **remote sensor** (F-05) — raw frames forwarded by a paired Go agent (see
+  [`NYX_SENSOR.md`](NYX_SENSOR.md) and `/api/sensors/*`).
 
-Both produce the same `/api/network/packets`, `/frames`, `/streams` and `/quic`
-payloads, so the UI does not need two code paths.
+All produce the same `/api/network/packets`, `/frames`, `/streams` and `/quic`
+payloads (sensor data lives under `/api/sensors/{id}/packets|frames|quic`), so
+the UI and decoders do not need separate code paths.
 
 ## Offline import (F-08)
 

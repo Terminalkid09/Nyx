@@ -175,6 +175,10 @@ def validate_session_token(token: str) -> bool:
 _TOKEN_EXEMPT_PATHS = {
     "/api/ca-certificate", "/api/ca-qr",
     "/api/ca-uninstall", "/api/ca-uninstall-qr",
+    # Sensor endpoints authenticate themselves: pairing uses a one-time code,
+    # ingest requires the paired sensor token. A remote sensor cannot hold the
+    # operator API key/session token.
+    "/api/sensors/pair", "/api/sensors/ingest",
 }
 
 
@@ -282,6 +286,8 @@ async def verify_api_key(request: Request, call_next):
         "/api/ca-certificate", "/api/ca-qr",
         "/api/ca-uninstall", "/api/ca-uninstall-qr",
         "/api/mitm/portal", "/api/mitm/portal/checkin",
+        # Self-authenticated by pairing code or X-Sensor-Token.
+        "/api/sensors/pair", "/api/sensors/ingest",
     }
     if path in safe_paths or path.startswith("/api/mitm/portal"):
         return await call_next(request)

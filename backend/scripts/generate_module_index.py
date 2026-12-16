@@ -78,6 +78,7 @@ def main() -> None:
     lines += _section("Frontend source", "frontend/src", (".ts", ".tsx"), False)
     lines += _section("Desktop shell", "desktop", (".js",), False)
     lines += _section("Go collaborator", "collaborator", (".go",), False)
+    lines += _section("Nyx Sensor (Go)", "sensor", (".go",), False)
     OUT.write_text("\n".join(lines), encoding="utf-8")
 
 

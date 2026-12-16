@@ -149,6 +149,7 @@ network path, so it has explicit safety rails and rollback.
 | QUIC handling | `drop` (default) or `allow` | `drop` forces the TCP/TLS fallback that can be intercepted; `allow` preserves HTTP/3 and leaves it visible only passively |
 | CA portal | `http://<nyx-ip>:18081` install/remove pages and QR | Exempt from the API token so the target's browser can reach it |
 | Network page | Npcap/Scapy capture, TCP streams, DNS, QUIC summaries, PCAP export | Passive; it does not decrypt TLS |
+| Remote sensor (Nyx Sensor) | Passive capture from another segment with a Go agent: pairing code, scope allowlist, store-and-forward | See [`NYX_SENSOR.md`](NYX_SENSOR.md). Linux live capture (`AF_PACKET`) or PCAP replay; frames reuse the same decoders on `/api/sensors/{id}/*`. No active probes, no TLS decryption; bearer token over HTTP (use a private network/VPN/TLS proxy) |
 
 The Windows app requests administrator rights because firewall, forwarding and
 WinDivert operations need them. Stopping MITM restores firewall rules, IP
@@ -416,7 +417,10 @@ without bound, not because SQLite cannot handle 1000 rows.
 ## 13. Known limits
 
 - HTTP/3 is not decrypted; QUIC is blocked to force TCP fallback or observed
-  passively.
+  passively (Initial packets expose SNI/ALPN/version metadata).
+- Nyx Sensor has no active probes and lives on Linux only for live capture;
+  PCAP replay works everywhere. Sensor pairing/ingest use a bearer token over
+  HTTP without mTLS, and controller-side sensor counters are in memory.
 - WiFi AP mode is implemented for Linux and Windows but has no live-hardware
   verification in the current test report. Linux AP Range enforces a MAC/DHCP
   allowlist; Windows cannot. It does not auto-connect nearby devices: the

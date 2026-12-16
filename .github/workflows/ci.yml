@@ -176,6 +176,38 @@ jobs:
           go test ./...
           go vet ./...
 
+  sensor:
+    name: Nyx Sensor (Go + Python E2E)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: sensor/go.mod
+
+      - name: Test and vet the sensor agent
+        working-directory: sensor
+        run: |
+          test -z "$(gofmt -l .)"
+          go test ./...
+          go vet ./...
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Build the agent and run the real end-to-end test
+        run: |
+          (cd sensor && go build -o "$RUNNER_TEMP/nyx-sensor" .)
+          PYTHONPATH=backend NYX_SKIP_OS_CLEANUP=1 NYX_SENSOR_BIN="$RUNNER_TEMP/nyx-sensor" \
+            python -m pytest backend/tests/test_sensor_e2e.py -q --tb=short
+
   backend-deps-windows:
     name: Backend Dependencies (Windows fresh install)
     runs-on: windows-latest
