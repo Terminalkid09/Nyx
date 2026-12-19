@@ -80,6 +80,26 @@ async def test_real_engine_and_sniffer_stop_keeps_snapshot_and_export(tmp_path):
                 f"live loopback capture unavailable on {interface!r}: {exc}"
             )
 
+        # AsyncSniffer starts its worker in a thread; on Linux without
+        # CAP_NET_RAW/libpcap the raw-socket open fails inside that thread
+        # while start() itself returns normally. Detect that failure before
+        # sending traffic so the regular suite skips with a clear reason while
+        # the dedicated CI job (NYX_REQUIRE_LIVE_CAPTURE=1) still fails loudly.
+        await asyncio.sleep(0.2)
+        sniffer = getattr(engine.capture, "_sniffer", None)
+        thread = getattr(sniffer, "thread", None)
+        start_error = getattr(sniffer, "exception", None)
+        if start_error is None and thread is not None and not thread.is_alive():
+            start_error = RuntimeError("sniffer thread exited during startup")
+        if start_error is not None:
+            if os.environ.get("NYX_REQUIRE_LIVE_CAPTURE") == "1":
+                raise AssertionError(
+                    f"live loopback capture failed on {interface!r}: {start_error}"
+                )
+            pytest.skip(
+                f"live loopback capture unavailable on {interface!r}: {start_error}"
+            )
+
         net_module._network_engine = engine
         task = asyncio.create_task(engine.run_async())
         net_module._capture_task = task

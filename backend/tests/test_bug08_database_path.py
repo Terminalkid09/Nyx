@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.engine import make_url
 
 from core import config as config_module
 from core.config import Settings
@@ -50,17 +51,18 @@ def test_relative_sqlite_path_is_absolute_and_cwd_independent(tmp_path, monkeypa
     monkeypatch.chdir(tmp_path)
 
     # A relative URL is canonicalized to an absolute path under NYX_HOME,
-    # never against the process CWD.
+    # never against the process CWD. Compare the parsed path: SQLAlchemy 2.1
+    # renders the Windows drive colon as C%3A, older versions keep C:.
     one = _settings(DATABASE_URL="sqlite+aiosqlite:///nyx.db", NYX_HOME=str(home))
     expected = (home / "nyx.db").resolve()
-    expected_url = f"sqlite+aiosqlite:///{expected.as_posix()}"
     assert one.sqlite_path == expected
-    assert one.DATABASE_URL == expected_url
+    assert Path(make_url(one.DATABASE_URL).database) == expected
 
     monkeypatch.chdir(BACKEND_DIR)
     two = _settings(DATABASE_URL="sqlite+aiosqlite:///nyx.db", NYX_HOME=str(home))
     assert one.sqlite_path == two.sqlite_path == expected
-    assert one.DATABASE_URL == two.DATABASE_URL == expected_url
+    assert one.DATABASE_URL == two.DATABASE_URL
+    assert Path(make_url(two.DATABASE_URL).database) == expected
 
 
 def test_absolute_sqlite_path_is_preserved(tmp_path):
