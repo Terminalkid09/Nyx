@@ -78,6 +78,28 @@ class _StubNetworkEngine:
         return []
 
 
+@pytest.fixture(autouse=True)
+def _clean_network_route_state():
+    """Reset every route-owned engine global around each test.
+
+    Tests without ``stub_engine`` (empty-list/404 checks) must never inherit a
+    stopped snapshot, an imported engine or a task left by an earlier test.
+    """
+    import api.routes.network as net_module
+
+    def _reset():
+        net_module._network_engine = None
+        net_module._capture_task = None
+        net_module._last_engine = None
+        net_module._last_meta = None
+        net_module._import_engine = None
+        net_module._import_meta = None
+
+    _reset()
+    yield
+    _reset()
+
+
 @pytest.fixture
 def stub_engine(monkeypatch):
     """Patch NetworkEngine at its source module (the route imports it lazily
@@ -91,10 +113,17 @@ def stub_engine(monkeypatch):
     monkeypatch.setattr(net_module, "_capture_task", None)
     monkeypatch.setattr(net_module, "_last_engine", None)
     monkeypatch.setattr(net_module, "_last_meta", None)
+    monkeypatch.setattr(net_module, "_import_engine", None)
+    monkeypatch.setattr(net_module, "_import_meta", None)
     _StubNetworkEngine.instances = []
     yield _StubNetworkEngine
     # Ensure a stopped state for whatever runs next (order-independence).
     net_module._network_engine = None
+    net_module._capture_task = None
+    net_module._last_engine = None
+    net_module._last_meta = None
+    net_module._import_engine = None
+    net_module._import_meta = None
 
 
 @pytest.fixture
@@ -197,7 +226,9 @@ class TestCaptureStopAPI:
         data = resp.json()
         assert data["packets_captured"] == 0
 
-    def test_start_then_stop_returns_packet_count(self, client, auth_headers):
+    def test_start_then_stop_returns_packet_count(
+        self, client, auth_headers, stub_engine
+    ):
         """Stop after start returns the number of captured packets."""
         client.post("/api/network/capture/start",
                    json={"interface": "Wi-Fi"}, headers=auth_headers)
@@ -207,7 +238,9 @@ class TestCaptureStopAPI:
         assert "packets_captured" in data
         assert isinstance(data["packets_captured"], int)
 
-    def test_stop_then_status_shows_not_running(self, client, auth_headers):
+    def test_stop_then_status_shows_not_running(
+        self, client, auth_headers, stub_engine
+    ):
         """After stopping, status shows running=False."""
         client.post("/api/network/capture/start",
                    json={"interface": "Wi-Fi"}, headers=auth_headers)

@@ -55,13 +55,17 @@ def _reset_network_routes():
     """The routes keep the live/import engines in module globals."""
     import api.routes.network as net
 
-    net._network_engine = None
-    net._import_engine = None
-    net._import_meta = None
+    def _reset():
+        net._network_engine = None
+        net._capture_task = None
+        net._last_engine = None
+        net._last_meta = None
+        net._import_engine = None
+        net._import_meta = None
+
+    _reset()
     yield
-    net._network_engine = None
-    net._import_engine = None
-    net._import_meta = None
+    _reset()
 
 
 # ── capture fixtures ───────────────────────────────────────────────────────
