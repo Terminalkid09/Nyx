@@ -38,3 +38,40 @@ class FindingListResponse(BaseModel):
     total: int
     page: int
     per_page: int
+
+
+class EvidenceRequestSnapshot(BaseModel):
+    method: str | None
+    url: str | None
+    http_version: str | None = None
+    headers: dict[str, str]
+    body: str | None = None
+    body_truncated: bool = False
+
+
+class EvidenceResponseSnapshot(BaseModel):
+    status: int | None = None
+    reason: str | None = None
+    headers: dict[str, str]
+    body: str | None = None
+    body_truncated: bool = False
+    content_type: str | None = None
+    size_bytes: int | None = None
+    time_ms: int | None = None
+
+
+class EvidenceRepeater(BaseModel):
+    method: str
+    url: str
+    headers: dict[str, str]
+    body: str | None = None
+
+
+class FindingEvidenceResponse(BaseModel):
+    finding_id: uuid.UUID
+    request_id: uuid.UUID | None = None
+    evidence: str | None = None
+    request: EvidenceRequestSnapshot | None = None
+    response: EvidenceResponseSnapshot | None = None
+    curl: str | None = None
+    repeater: EvidenceRepeater | None = None

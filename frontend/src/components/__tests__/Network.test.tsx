@@ -195,6 +195,37 @@ describe('Network — BPF protocol checkboxes + advanced mode', () => {
       pcap_path: null,
     })
   })
+
+  it('blocks Start when Advanced BPF is cleared and never posts an empty filter', async () => {
+    render(<Network />)
+    await waitFor(() => screen.getByRole('combobox'))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced BPF' }))
+    const raw = (await screen.findByPlaceholderText(/raw BPF/)) as HTMLInputElement
+    expect(raw.value).toBe('tcp or udp or icmp or arp')
+
+    // Whitespace-only must be treated as empty, not sent as a capture-all filter.
+    fireEvent.change(raw, { target: { value: '   ' } })
+    await waitFor(() =>
+      expect(screen.getByText(/Advanced BPF is empty — Start is disabled/)).not.toBeNull(),
+    )
+    const button = screen.getByText('Start Capture').closest('button') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toContain('Advanced BPF cannot be empty')
+    fireEvent.click(button)
+    expect(apiClient.post).not.toHaveBeenCalled()
+
+    // Typing a real expression re-enables Start and sends exactly that BPF.
+    fireEvent.change(raw, { target: { value: 'udp port 5353' } })
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith('/api/network/capture/start', {
+        interface: 'auto',
+        bpf_filter: 'udp port 5353',
+        pcap_path: null,
+      }),
+    )
+  })
 })
 
 describe('Network — packet detail (double-click, Wireshark-style)', () => {
@@ -727,5 +758,64 @@ describe('Network — offline PCAP import (F-08)', () => {
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith('/api/network/import'))
     await waitFor(() => expect(screen.queryByText(/Offline import:/)).toBeNull())
     expect(screen.getByText(/Capture stopped/)).not.toBeNull()
+  })
+})
+
+describe('Network — stopped capture snapshot (issue #6)', () => {
+  beforeEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows the last-capture metadata and enables Export after Stop', async () => {
+    const STOPPED = {
+      ...STATUS_IDLE,
+      mode: 'stopped',
+      interface: 'Wi-Fi',
+      bpf_filter: 'udp port 5353',
+      packets_buffered: 3,
+      frames_buffered: 2,
+      last_capture: {
+        stopped_at: '2026-08-30T12:00:00Z',
+        packets: 3,
+        frames: 2,
+        interface: 'Wi-Fi',
+        bpf_filter: 'udp port 5353',
+        pcap_path: null,
+      },
+    }
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url === '/api/network/status') return { data: STOPPED }
+      if (url === '/api/network/interfaces') return { data: INTERFACES }
+      if (url === '/api/network/packets') {
+        return {
+          data: [
+            {
+              seq: 1,
+              timestamp: '2026-08-30T11:59:59',
+              length: 74,
+              proto: 'udp',
+              src: '127.0.0.1',
+              dst: '127.0.0.1',
+              sport: 50000,
+              dport: 5353,
+            },
+          ],
+        }
+      }
+      return { data: [] }
+    })
+
+    render(<Network />)
+
+    await waitFor(() =>
+      expect(screen.getByText(/It stays readable and exportable until/)).not.toBeNull(),
+    )
+    expect(screen.getAllByText(/3 packets/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('127.0.0.1').length).toBeGreaterThan(0)
+
+    const exportLink = screen.getByText('Export .pcap').closest('a') as HTMLAnchorElement
+    expect(exportLink.getAttribute('href')).toBe('/api/network/export')
+    expect(exportLink.className).not.toContain('pointer-events-none')
   })
 })

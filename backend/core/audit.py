@@ -173,11 +173,10 @@ def flush_audit_sync() -> int:
         return 0
 
     try:
-        # Extract the sqlite file path from the DATABASE_URL
-        # (e.g. "sqlite+aiosqlite:///nyx.db" → "nyx.db")
-        db_url = settings.DATABASE_URL
-        path = db_url.split("///", 1)[-1] if "///" in db_url else "nyx.db"
-        conn = sqlite3.connect(path, timeout=5)
+        db_path = settings.sqlite_path
+        if db_path is None:
+            return 0
+        conn = sqlite3.connect(str(db_path), timeout=5)
         try:
             now = datetime.now(timezone.utc).isoformat()
             for entry in drained:

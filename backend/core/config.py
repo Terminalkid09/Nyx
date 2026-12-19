@@ -2,8 +2,9 @@ import logging
 import os
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
+from sqlalchemy.engine import make_url
 
 from core.secrets_store import secret_key as _stored_secret_key
 
@@ -20,26 +21,60 @@ _PLACEHOLDER_SECRETS = {
 }
 
 
-def _default_database_url() -> str:
-    """Anchor the SQLite file to a stable directory (BUG-08).
+def _default_data_dir() -> Path:
+    return (Path(__file__).resolve().parent.parent / "data").resolve()
 
-    The old default was ``sqlite+aiosqlite:///nyx.db``, resolved against the
-    process CWD: starting Nyx from the repo root and from ``backend/`` produced
-    two different databases with two different histories. Prefer NYX_HOME (the
-    packaged app sets it), then keep using an existing file from either old
-    location so no user data is orphaned, then fall back to the project root.
+
+def resolve_database_url(raw_url: str, nyx_home: str = "") -> str:
+    """Return an absolute SQLite URL, independent of the process CWD (BUG-08).
+
+    The canonical directory is ``NYX_HOME`` when set, otherwise
+    ``backend/data`` next to the application. A relative SQLite path is *not*
+    resolved against the current working directory: starting Nyx from another
+    directory (or from a test with a planted ``nyx.db``) must not open a
+    different database.
+
+    Non-SQLite URLs (PostgreSQL, memory databases, ...) pass through unchanged.
+    Relative ``NYX_HOME`` is rejected because it would reintroduce CWD
+    dependence; an absolute SQLite path is kept as given.
+    """
+    url = make_url(raw_url)
+    if url.get_backend_name() != "sqlite" or not url.database:
+        return raw_url
+    if url.database == ":memory:":
+        return raw_url
+
+    configured_home = (nyx_home or os.environ.get("NYX_HOME") or "").strip()
+    if configured_home:
+        base = Path(configured_home).expanduser()
+        if not base.is_absolute():
+            raise ValueError(
+                f"NYX_HOME must be an absolute path, got {configured_home!r}"
+            )
+        base.mkdir(parents=True, exist_ok=True)
+        base = base.resolve()
+    else:
+        base = _default_data_dir()
+
+    db_path = Path(url.database).expanduser()
+    if not db_path.is_absolute():
+        db_path = (base / db_path).resolve()
+        url = url.set(database=db_path.as_posix())
+        return url.render_as_string(hide_password=False)
+    return raw_url
+
+
+def _default_database_url() -> str:
+    """Return the canonical default SQLite URL (BUG-08).
+
+    Kept as a small helper for callers/tests that check the environment
+    fallback; ``Settings`` resolves relative URLs through
+    ``resolve_database_url`` so a database in the process CWD is never opened.
     """
     home = os.environ.get("NYX_HOME")
     if home:
         return f"sqlite+aiosqlite:///{(Path(home) / 'nyx.db').as_posix()}"
-    for candidate in (
-        Path.cwd() / "nyx.db",
-        _PROJECT_ROOT / "backend" / "nyx.db",
-        _PROJECT_ROOT / "nyx.db",
-    ):
-        if candidate.exists():
-            return f"sqlite+aiosqlite:///{candidate.as_posix()}"
-    return f"sqlite+aiosqlite:///{(_PROJECT_ROOT / 'nyx.db').as_posix()}"
+    return f"sqlite+aiosqlite:///{(_default_data_dir() / 'nyx.db').as_posix()}"
 
 
 def _load_secret_key() -> str:
@@ -47,7 +82,8 @@ def _load_secret_key() -> str:
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str = _default_database_url()
+    DATABASE_URL: str = "sqlite+aiosqlite:///nyx.db"
+    NYX_HOME: str = ""
     PROXY_HOST: str = "127.0.0.1"
     PROXY_PORT: int = 8080
     API_HOST: str = "127.0.0.1"
@@ -163,6 +199,11 @@ class Settings(BaseSettings):
 
     model_config = {"env_file": str(Path(__file__).resolve().parent.parent.parent / ".env"), "extra": "ignore"}
 
+    @model_validator(mode="after")
+    def _canonicalize_database_url(self):
+        self.DATABASE_URL = resolve_database_url(self.DATABASE_URL, self.NYX_HOME)
+        return self
+
     @field_validator("SECRET_KEY")
     @classmethod
     def _reject_placeholder_secret(cls, value: str) -> str:
@@ -180,6 +221,19 @@ class Settings(BaseSettings):
         if not self.SECRET_KEY:
             self.SECRET_KEY = _load_secret_key()
         return self.SECRET_KEY
+
+    @property
+    def sqlite_path(self) -> Path | None:
+        """Filesystem path of the canonical SQLite database, or None."""
+        try:
+            url = make_url(self.DATABASE_URL)
+        except Exception:
+            return None
+        if url.get_backend_name() != "sqlite":
+            return None
+        if not url.database or url.database == ":memory:":
+            return None
+        return Path(url.database)
 
     @property
     def proxy_ignore_hosts(self) -> list[str]:

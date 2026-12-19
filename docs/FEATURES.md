@@ -272,6 +272,8 @@ compares against the original response.
 | Source-assisted | `POST /api/source-scan` analyzes caller-supplied source text for weak hash/crypto and weak-random/trust-boundary patterns. It reads only the text in the request; the backend never opens a path from the payload. The OWASP adapter uses it for the hash/crypto cases whose digest/ciphertext is written to a file that is not served over HTTP. |
 | Non-query inputs | Checks declare `supported_locations`; the scanner passes the selected form/JSON/cookie/header parameter to checks that can mutate it, instead of silently running them with an empty query list. |
 | Retest/triage | Retest with a stored outcome, severity override, false-positive dismissal with evidence kept. |
+| Evidence & replay | `GET /api/findings/{id}/evidence` returns bounded request/response snapshots (64 KiB cap), a replay command and Repeater payload. Credential headers are `[REDACTED]` in snapshots, curl and Repeater data; `Host` and `Content-Length` are omitted from curl. Replay commands require the tester's own credentials. |
+| GraphQL depth/alias | `active_graphql_depth` probes common GraphQL paths with alias-bombing and deep-query payloads and reports endpoints that answer 200 with data and no errors. |
 | Recommendations | When a finding is created, the recommender suggests the next action (fuzz, exploit, scan) with **why**, confidence and known limits. The card stays short; the click prefills the target tool (URL, parameter, finding and request id) so the operator does not retype context. |
 
 ### Scope of "all checks tested"
@@ -393,6 +395,7 @@ without bound, not because SQLite cannot handle 1000 rows.
 - REST API under `/api/`, OpenAPI schema at `/openapi.json`, health at
   `/health` and `/healthz`, version at `/api/version`, metrics at `/metrics`.
 - Import: OpenAPI 2.0/3.x and Burp XML.
+- WebSocket replay: `POST /api/ws/replay` sends up to 50 bounded text frames to a ws(s) target and returns replies/errors. The target is checked against session scope before connecting; out-of-scope targets return 403.
 - Export: JSON, HTML, Markdown, HAR, PCAP/PCAPNG.
 - Proxy configuration for mitmproxy/httpx/Playwright is centralized, so tools
   that respect the environment use the same upstream proxy.

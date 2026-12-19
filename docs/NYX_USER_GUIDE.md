@@ -241,8 +241,24 @@ Runs automatically on proxied traffic:
    - SQL Injection (SQLi)
    - Cross-Site Scripting (XSS)
    - SSRF, Open Redirect, LFI, IDOR, SSTI, XXE
+   - GraphQL depth/alias bombing (`active_graphql_depth`)
 4. Click **Run Scan**
 5. Results appear below with title, description, and evidence
+
+### Finding Evidence and Replay
+
+`GET /api/findings/{finding_id}/evidence` returns the finding's captured
+request/response snapshots, a `curl` replay command and a Repeater payload.
+Bodies are capped at 64 KiB and marked `body_truncated` when shortened.
+
+Sensitive headers (`Authorization`, `Proxy-Authorization`, `Cookie`,
+`Set-Cookie`, `X-API-Key`, `X-Auth-Token`, `X-Access-Token`,
+`X-Session-Token`, `X-CSRF-Token`, `X-XSRF-Token`) are replaced with
+`[REDACTED]` in every snapshot and replay command. `Host` and
+`Content-Length` are omitted from `curl` because curl computes them.
+Credentials are never copied into evidence: replay commands need your own
+valid token in place of `[REDACTED]`. A finding without a linked capture still
+returns its textual evidence with null snapshots.
 
 ### Scan Stealth
 
@@ -282,6 +298,14 @@ Replay and modify HTTP requests:
 4. Click **Send**
 5. View the response (status, headers, body)
 6. Browse request history
+
+### WebSocket Replay
+
+In **WebSocket Viewer**, select a captured frame and use the **Replay / fuzz
+frames** panel. The URL is prefilled from the owning proxied request, and you
+can send one frame per line. The target is checked against session scope
+before any connection opens; out-of-scope targets return 403. Requests are
+limited to 50 frames, 64 KiB per frame and 512 KiB in total.
 
 ---
 

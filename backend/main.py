@@ -635,6 +635,7 @@ from api.routes.comparer import router as comparer_router
 from api.routes.search import router as search_router
 from api.routes.auth_testing import router as auth_testing_router
 from api.routes.websocket_intercept import router as websocket_intercept_router
+from api.routes.ws_replay import router as ws_replay_router
 from api.routes.attack_path import router as attack_path_router
 from api.routes.roe import router as roe_router
 from api.routes.verifier import router as verifier_router
@@ -702,6 +703,7 @@ app.include_router(comparer_router)
 app.include_router(search_router)
 app.include_router(auth_testing_router)
 app.include_router(websocket_intercept_router)
+app.include_router(ws_replay_router)
 app.include_router(attack_path_router)
 app.include_router(roe_router)
 app.include_router(verifier_router)

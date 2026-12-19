@@ -87,6 +87,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/scanner/active/checks/active_git_exposed.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_grafana_check.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_graphql_batch.py` | no module docstring; see source |
+| `backend/modules/scanner/active/checks/active_graphql_depth.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_graphql_introspection.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_graphql_mutation.py` | no module docstring; see source |
 | `backend/modules/scanner/active/checks/active_h2c_smuggling.py` | no module docstring; see source |
@@ -432,6 +433,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/modules/vendor_lookup.py` | MAC OUI → vendor lookup with in-memory cache. |
 | `backend/modules/wifi_ap.py` | WiFi Access Point / hotspot mode — the ultimate MITM bypass. |
 | `backend/modules/wordlists/catalog.py` | Shared wordlist catalog. |
+| `backend/modules/ws_replay.py` | Replay and fuzz captured WebSocket frames. |
 
 ## Backend core
 
@@ -474,7 +476,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/storage/crud/sessions.py` | no module docstring; see source |
 | `backend/core/storage/database.py` | no module docstring; see source |
 | `backend/core/storage/encrypted.py` | Optional SQLCipher encrypted database support. |
-| `backend/core/storage/evidence.py` | Build reproducible evidence for a finding. |
+| `backend/core/storage/evidence.py` | Reproducible evidence for findings. |
 | `backend/core/storage/finding_events.py` | Durably store scanner results and announce them to the UI/automations. |
 | `backend/core/storage/models.py` | no module docstring; see source |
 | `backend/core/storage/traffic.py` | Persist proxy events as durable request history. |
@@ -542,6 +544,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/api/routes/websocket_intercept.py` | no module docstring; see source |
 | `backend/api/routes/wordlists.py` | Shared wordlist catalog API for Fuzzer, Discovery and Scanner. |
 | `backend/api/routes/workbench.py` | Unified workbench API: history, capabilities, replay and HAR/site-map export. |
+| `backend/api/routes/ws_replay.py` | no module docstring; see source |
 | `backend/api/schemas/_time.py` | Shared datetime serialization for API schemas. |
 | `backend/api/schemas/findings.py` | no module docstring; see source |
 | `backend/api/schemas/requests.py` | no module docstring; see source |

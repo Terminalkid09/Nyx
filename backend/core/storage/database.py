@@ -1,5 +1,7 @@
 import logging
+import os
 import sys
+from pathlib import Path
 from sqlalchemy import MetaData, event
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
@@ -18,12 +20,25 @@ if is_sqlcipher_available():
     logger.info("SQLCipher driver detected — database will be encrypted at rest")
 
 _is_sqlite = _db_url.startswith("sqlite")
+if _is_sqlite and settings.sqlite_path is not None:
+    try:
+        settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("Could not create SQLite data directory: %s", exc)
 _connect_args = {"check_same_thread": False} if _is_sqlite else {}
+if _is_sqlite:
+    _engine_kwargs = {}
+elif os.environ.get("NYX_DB_NULL_POOL") == "1":
+    # Short-lived CLI/tests: don't keep asyncpg connections open at exit.
+    from sqlalchemy.pool import NullPool
+    _engine_kwargs = {"poolclass": NullPool}
+else:
+    _engine_kwargs = {"pool_size": 20, "max_overflow": 10}
 engine = create_async_engine(
     _db_url,
     echo=settings.DEBUG,
     connect_args=_connect_args,
-    **( {} if _is_sqlite else {"pool_size": 20, "max_overflow": 10} ),
+    **_engine_kwargs,
 )
 # Inject PRAGMA key if SQLCipher is active
 configure_sqlcipher_engine(engine)
@@ -50,6 +65,51 @@ AsyncSessionLocal = async_sessionmaker(
     class_=AsyncSession,
     expire_on_commit=False,
 )
+
+
+# Pre-BUG-08 layouts where an existing desktop database may live. Only a file
+# named nyx.db next to the backend is adopted; a file in the process CWD is
+# never read (that was the bug: launching from a random directory created or
+# opened a second database there).
+def _legacy_sqlite_path() -> Path | None:
+    db_path = settings.sqlite_path
+    if db_path is None:
+        return None
+    if db_path.name != "nyx.db":
+        return None
+    candidate = Path(__file__).resolve().parents[2] / "nyx.db"
+    if candidate.resolve() == db_path.resolve():
+        return None
+    return candidate
+
+
+def adopt_legacy_sqlite_database() -> bool:
+    """Move a legacy backend/nyx.db to the canonical path on first boot."""
+    if not _is_sqlite or is_sqlcipher_available():
+        return False
+    canonical = settings.sqlite_path
+    legacy = _legacy_sqlite_path()
+    if canonical is None or legacy is None:
+        return False
+    if canonical.exists() or not legacy.is_file():
+        return False
+
+    canonical.parent.mkdir(parents=True, exist_ok=True)
+    import shutil
+    shutil.copy2(legacy, canonical)
+    # Copy any WAL/SHM sidecars with the same prefix, otherwise committed
+    # transactions in the WAL would be lost when the old files are retired.
+    for suffix in ("-wal", "-shm"):
+        src = legacy.with_name(legacy.name + suffix)
+        if src.exists():
+            shutil.copy2(src, canonical.with_name(canonical.name + suffix))
+    # Retire the legacy file rather than deleting it: no user data is destroyed.
+    for suffix in ("", "-wal", "-shm"):
+        src = legacy.with_name(legacy.name + suffix)
+        if src.exists():
+            os.chmod(src, 0o600)
+    logger.info("Adopted legacy SQLite database %s -> %s", legacy, canonical)
+    return True
 
 
 async def _enable_wal():
@@ -207,6 +267,9 @@ async def _needs_alembic_baseline() -> bool:
 
 
 async def run_alembic_migration():
+    # Adopt the pre-BUG-08 backend/nyx.db once, before the engine opens the
+    # canonical file. Never read a database from the process CWD.
+    adopt_legacy_sqlite_database()
     await _enable_wal()
     if _is_sqlite and not is_sqlcipher_available():
         logger.warning(

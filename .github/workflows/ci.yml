@@ -77,6 +77,66 @@ jobs:
         env:
           PYTHONPATH: backend
 
+  backend-postgres:
+    name: Backend PostgreSQL Retention (#5)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nyx
+          POSTGRES_PASSWORD: nyx
+          POSTGRES_DB: nyx_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nyx -d nyx_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Run real PostgreSQL retention tests
+        env:
+          PYTHONPATH: backend
+          TEST_POSTGRES_URL: postgresql+asyncpg://nyx:nyx@localhost:5432/nyx_test
+        run: python -m pytest backend/tests/test_postgres_retention.py -q --tb=short
+
+  backend-live-capture:
+    name: Backend Live Capture (#6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Install libpcap
+        run: sudo apt-get update && sudo apt-get install -y libpcap-dev
+
+      # Real AsyncSniffer on loopback needs CAP_NET_RAW/libpcap. Run as root
+      # and fail instead of skipping so a missing capture capability is visible.
+      - name: Run real NetworkEngine + AsyncSniffer capture test
+        env:
+          PYTHONPATH: backend
+          NYX_REQUIRE_LIVE_CAPTURE: '1'
+          NYX_SKIP_OS_CLEANUP: '1'
+        run: sudo -E env "PATH=$PATH" PYTHONPATH=backend NYX_REQUIRE_LIVE_CAPTURE=1 NYX_SKIP_OS_CLEANUP=1 python -m pytest backend/tests/test_network_live_capture.py -q --tb=short
+
   backend-tests-windows:
     name: Backend DB and API smoke (Windows)
     runs-on: windows-latest
@@ -100,7 +160,7 @@ jobs:
         # One physical line: the default Windows shell is PowerShell, where
         # a trailing backslash is not a continuation and pytest would collect
         # from the drive root.
-        run: python -m pytest backend/tests/test_db_baseline.py backend/tests/test_migrations.py backend/tests/test_evidence.py backend/tests/test_ab_test.py -q --tb=short
+        run: python -m pytest backend/tests/test_db_baseline.py backend/tests/test_migrations.py backend/tests/test_evidence.py backend/tests/test_ab_test.py backend/tests/test_bug08_database_path.py backend/tests/test_alembic_percent_path.py backend/tests/test_fuzz_job_migration.py backend/tests/test_finding_evidence_api.py -q --tb=short
 
   backend-syntax:
     name: Backend Syntax Check
@@ -131,6 +191,9 @@ jobs:
             backend/core/audit.py \
             backend/core/storage/encrypted.py \
             backend/api/routes/compliance.py \
+            backend/modules/scanner/active/checks/active_graphql_depth.py \
+            backend/modules/ws_replay.py \
+            backend/api/routes/ws_replay.py \
             -q
 
   ap-netns-simulation:
