@@ -89,6 +89,26 @@ are reassembled with out-of-order handling and per-stream memory bounds (500
 frames). HTTP/TLS are intentionally not parsed here — mitmproxy owns those flows
 and the UI links to the Proxy tab.
 
+## Network UI controls and visual filter
+
+The Network page keeps the default capture expression unchanged
+(`tcp or udp or icmp or arp`). Six opt-in LAN protocol toggles are off by
+default and append their own BPF token when enabled: IPv6/ICMPv6 (`icmp6`),
+DNS (UDP/TCP 53, UDP 5353, UDP 5355), DHCP/DHCPv6 (UDP 67/68/546/547), SMB
+(TCP 139/445), STP (802.3 LLC BPDU) and IGMP. The **LAN protocols** preset
+enables all ten toggles in one click; the composed expression is still sent
+as `bpf_filter` on Start Capture, and Advanced BPF remains available for raw
+expressions.
+
+The loaded Packets and Decoded frames lists have a client-side visual filter:
+protocol chips (`all`, `tcp`, `udp`, `icmp`, `arp`, `icmpv6`, `dns`, `dhcp`,
+`smb`, `stp`, `igmp`, `quic`) plus a free-text field. Streams are filtered by
+IP and port text. Filtering operates entirely on data already loaded from the
+backend: it makes no additional API calls, and cleared/empty filters restore
+the original lists and counts. DNS frames display their `service` label
+(`mDNS`, `LLMNR`) and the frame summaries cover ICMPv6, DHCPv6, STP, IGMP,
+SMB and QUIC frames.
+
 ## Tests
 
 - `backend/tests/test_network_layer.py` — capture, reassembly, PCAP writers.
@@ -103,4 +123,6 @@ and the UI links to the Proxy tab.
 - `backend/tests/test_sensor_api.py` / `test_sensor_e2e.py` — Nyx Sensor
   pairing, scope, forwarding and shared decoder integration.
 - `frontend/src/components/__tests__/Network.test.tsx` — import button,
-  raw-body upload and offline banner.
+  raw-body upload, offline banner, passive LAN protocol toggles, the LAN
+  protocols preset, opt-in BPF composition and the client-side visual filter
+  (no extra API calls).

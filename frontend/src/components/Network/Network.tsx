@@ -61,14 +61,90 @@ interface PacketSummary {
   timestamp: string
   length: number
   proto: string
+  service?: string
   src?: string
   dst?: string
   sport?: number
   dport?: number
   icmp_type?: number
+  igmp_type?: number
   eth_src?: string
   eth_dst?: string
 }
+
+type CaptureProtocol = 'tcp' | 'udp' | 'icmp' | 'arp' | 'ipv6' | 'dns' | 'dhcp' | 'smb' | 'stp' | 'igmp'
+type FilterProtocol = 'all' | 'tcp' | 'udp' | 'icmp' | 'arp' | 'icmpv6' | 'dns' | 'dhcp' | 'smb' | 'stp' | 'igmp' | 'quic'
+
+const CAPTURE_PROTOCOLS: CaptureProtocol[] = [
+  'tcp', 'udp', 'icmp', 'arp', 'ipv6', 'dns', 'dhcp', 'smb', 'stp', 'igmp',
+]
+
+const CAPTURE_LABELS: Record<CaptureProtocol, string> = {
+  tcp: 'TCP',
+  udp: 'UDP',
+  icmp: 'ICMP',
+  arp: 'ARP',
+  ipv6: 'IPv6/ICMPv6',
+  dns: 'DNS',
+  dhcp: 'DHCP/DHCPv6',
+  smb: 'SMB',
+  stp: 'STP',
+  igmp: 'IGMP',
+}
+
+const CAPTURE_BPF: Record<CaptureProtocol, string> = {
+  tcp: 'tcp',
+  udp: 'udp',
+  icmp: 'icmp',
+  arp: 'arp',
+  ipv6: 'icmp6',
+  dns: 'udp port 53 or tcp port 53 or udp port 5353 or udp port 5355',
+  dhcp: 'udp port 67 or udp port 68 or udp port 546 or udp port 547',
+  smb: 'tcp port 139 or tcp port 445',
+  stp: 'ether[12:2] <= 1500 and ether[14] = 0x42 and ether[15] = 0x42 and ether[16] = 0x03',
+  igmp: 'igmp',
+}
+
+const CAPTURE_TITLES: Record<CaptureProtocol, string> = {
+  tcp: 'Capture TCP packets',
+  udp: 'Capture UDP packets',
+  icmp: 'Capture ICMP packets',
+  arp: 'Capture ARP packets',
+  ipv6: 'Capture ICMPv6 packets (IPv6 TCP/UDP are already covered by TCP/UDP)',
+  dns: 'Capture DNS (53), mDNS (5353) and LLMNR (5355)',
+  dhcp: 'Capture DHCP (67/68) and DHCPv6 (546/547)',
+  smb: 'Capture SMB (TCP 139/445)',
+  stp: 'Capture STP BPDUs (802.3 LLC)',
+  igmp: 'Capture IGMP packets',
+}
+
+const DEFAULT_CAPTURE_PROTOCOLS: Record<CaptureProtocol, boolean> = {
+  tcp: true,
+  udp: true,
+  icmp: true,
+  arp: true,
+  ipv6: false,
+  dns: false,
+  dhcp: false,
+  smb: false,
+  stp: false,
+  igmp: false,
+}
+
+const FILTER_PROTOCOLS: { key: FilterProtocol; label: string }[] = [
+  { key: 'all', label: 'all' },
+  { key: 'tcp', label: 'tcp' },
+  { key: 'udp', label: 'udp' },
+  { key: 'icmp', label: 'icmp' },
+  { key: 'arp', label: 'arp' },
+  { key: 'icmpv6', label: 'icmpv6' },
+  { key: 'dns', label: 'dns' },
+  { key: 'dhcp', label: 'dhcp' },
+  { key: 'smb', label: 'smb' },
+  { key: 'stp', label: 'stp' },
+  { key: 'igmp', label: 'igmp' },
+  { key: 'quic', label: 'quic' },
+]
 
 interface PacketDetailLayer {
   name: string
@@ -195,14 +271,33 @@ function singleHostBpf(bpf: string): string | null {
 function frameSummary(f: FrameEntry): string {
   const d = f.data || {}
   switch (f.frame_type) {
-    case 'dns':
-      return d.questions?.[0]?.name || d.answers?.[0]?.name || `DNS ${d.is_query ? 'query' : 'response'}`
+    case 'dns': {
+      const label = d.service === 'mdns' ? 'mDNS' : d.service === 'llmnr' ? 'LLMNR' : 'DNS'
+      const name = d.questions?.[0]?.name || d.answers?.[0]?.name
+      return name ? (label === 'DNS' ? name : `${label} ${name}`) : `${label} ${d.is_query ? 'query' : 'response'}`
+    }
     case 'dhcp':
       return `DHCP ${d.is_request ? 'request' : 'reply'}${d.message_type ? ` (type ${d.message_type})` : ''}`
+    case 'dhcpv6':
+      return `DHCPv6 ${d.msg_type_name || d.msg_type} tx=${d.transaction_id || '—'}${d.client_duid ? ` client ${String(d.client_duid).slice(0, 12)}…` : ''}${d.server_duid ? ` server ${String(d.server_duid).slice(0, 12)}…` : ''}`
     case 'arp':
       return `${d.psrc} → ${d.pdst} (${d.is_request ? 'who-has' : 'reply'})`
     case 'icmp':
       return `ICMP type ${d.type} code ${d.code}${d.seq != null ? ` seq=${d.seq}` : ''}`
+    case 'icmpv6':
+      return `ICMPv6 ${d.type_name || `type ${d.type}`}${d.code != null ? ` code ${d.code}` : ''}${d.target ? ` target ${d.target}` : ''}${d.prefix ? ` prefix ${d.prefix}/${d.prefix_length ?? ''}` : ''}`
+    case 'stp':
+      return `STP ${d.bpdu_type_name || d.bpdu_type} root ${d.root_bridge_id || '—'} bridge ${d.bridge_id || '—'}${d.path_cost != null ? ` cost ${d.path_cost}` : ''}${d.flags?.topology_change ? ' TC' : ''}`
+    case 'igmp':
+      if (d.type_name === 'membership_report_v3') {
+        return `IGMPv3 report ${d.groups?.length ? d.groups.join(', ') : 'no groups'} (${d.records?.length ?? 0} records)`
+      }
+      return `IGMPv${d.version ?? '?'} ${d.type_name || d.type}${d.group ? ` ${d.group}` : ''}`
+    case 'smb':
+      if (d.aggregated) {
+        return `SMB ${String(d.conn_id || '?')} · ${d.message_count ?? 0} msgs${d.dialect && d.dialect !== 'unknown' ? ` · ${d.dialect}` : ''}${d.username ? ` · ${d.username}` : ''}${d.shares?.length ? ` · ${d.shares.join(', ')}` : ''}`
+      }
+      return `SMB ${d.protocol || ''} ${d.command || ''}${d.status ? ` ${d.status}` : ''}`.trim()
     case 'quic':
       if (d.aggregated) {
         const types = Object.entries(d.packet_types || {})
@@ -222,6 +317,60 @@ function frameSummary(f: FrameEntry): string {
   }
 }
 
+function packetMatchesFilter(p: PacketSummary, proto: FilterProtocol, query: string): boolean {
+  if (proto !== 'all') {
+    const tags = new Set<string>()
+    if (p.proto) tags.add(p.proto.toLowerCase())
+    if (p.service) tags.add(p.service.toLowerCase())
+    const matched = proto === 'dns'
+      ? ['dns', 'mdns', 'llmnr'].some((tag) => tags.has(tag))
+      : proto === 'dhcp'
+        ? ['dhcp', 'dhcpv6'].some((tag) => tags.has(tag))
+        : tags.has(proto)
+    if (!matched) return false
+  }
+  if (!query) return true
+  const haystack = [
+    p.proto, p.service, p.src, p.dst, p.sport, p.dport,
+    p.icmp_type, p.igmp_type, p.eth_src, p.eth_dst,
+  ].filter((value) => value != null).join(' ').toLowerCase()
+  return haystack.includes(query)
+}
+
+function frameMatchesFilter(f: FrameEntry, proto: FilterProtocol, query: string): boolean {
+  if (proto !== 'all') {
+    const ft = f.frame_type
+    const matched = proto === 'dns'
+      ? ft === 'dns'
+      : proto === 'dhcp'
+        ? ft === 'dhcp' || ft === 'dhcpv6'
+        : proto === 'tcp'
+          ? ft === 'tcp_frame' || ft === 'smb' || f.five_tuple?.protocol === 6
+          : proto === 'udp'
+            ? ft === 'udp_packet' || ft === 'quic' || f.five_tuple?.protocol === 17
+            : proto === 'arp'
+              ? ft === 'arp' || ft === 'arp_spoof_alert'
+              : ft === proto
+    if (!matched) return false
+  }
+  if (!query) return true
+  const haystack = [
+    f.frame_type, f.timestamp, f.five_tuple?.src_ip, f.five_tuple?.dst_ip,
+    f.five_tuple?.src_port, f.five_tuple?.dst_port, JSON.stringify(f.data ?? {}),
+  ].filter((value) => value != null).join(' ').toLowerCase()
+  return haystack.includes(query)
+}
+
+function streamMatchesFilter(s: StreamSummary, query: string): boolean {
+  if (!query) return true
+  const ft = s.five_tuple
+  const haystack = [
+    ft.src_ip, ft.dst_ip, ft.src_port, ft.dst_port,
+    `${ft.src_ip}:${ft.src_port}`, `${ft.dst_ip}:${ft.dst_port}`,
+  ].join(' ').toLowerCase()
+  return haystack.includes(query)
+}
+
 export function Network() {
   const [status, setStatus] = useState<NetStatus | null>(null)
   const [packets, setPackets] = useState<PacketSummary[]>([])
@@ -237,12 +386,15 @@ export function Network() {
   const [iface, setIface] = useState('auto')
   const [ifaces, setIfaces] = useState<CaptureInterface[]>([])
   const [ifaceListFailed, setIfaceListFailed] = useState(false)
-  // Protocol checkboxes compose the BPF filter (all-on = the backend's
-  // default "tcp or udp or arp or icmp"); the Advanced toggle swaps them
-  // for a raw BPF expression for power users.
-  const [protocols, setProtocols] = useState<Record<'tcp' | 'udp' | 'icmp' | 'arp', boolean>>({
-    tcp: true, udp: true, icmp: true, arp: true,
+  // Protocol checkboxes compose the BPF filter; the six LAN protocols are
+  // opt-in and off by default so the default expression stays
+  // "tcp or udp or icmp or arp". The Advanced toggle swaps them for a raw
+  // BPF expression for power users. The LAN protocols preset enables all.
+  const [protocols, setProtocols] = useState<Record<CaptureProtocol, boolean>>({
+    ...DEFAULT_CAPTURE_PROTOCOLS,
   })
+  const [filterProto, setFilterProto] = useState<FilterProtocol>('all')
+  const [filterText, setFilterText] = useState('')
   const [advancedBpf, setAdvancedBpf] = useState(false)
   const [rawBpf, setRawBpf] = useState('')
   const [pcapPath, setPcapPath] = useState('')
@@ -270,11 +422,10 @@ export function Network() {
   const [stopping, setStopping] = useState(false)
   const navigate = useNavigate()
 
-  const composedBpf = (
-    (['tcp', 'udp', 'icmp', 'arp'] as const)
-      .filter((p) => protocols[p])
-      .join(' or ')
-  )
+  const composedBpf = CAPTURE_PROTOCOLS
+    .filter((p) => protocols[p])
+    .map((p) => CAPTURE_BPF[p])
+    .join(' or ')
 
   // Visibility warnings: (1) the capture is bound to a VPN/virtual adapter,
   // (2) the active filter excludes everything but one host. While running,
@@ -399,8 +550,13 @@ export function Network() {
     }
   }
 
-  const toggleProto = (p: 'tcp' | 'udp' | 'icmp' | 'arp') =>
+  const toggleProto = (p: CaptureProtocol) =>
     setProtocols((prev) => ({ ...prev, [p]: !prev[p] }))
+
+  const selectLanProtocols = () =>
+    setProtocols(Object.fromEntries(
+      CAPTURE_PROTOCOLS.map((p) => [p, true]),
+    ) as Record<CaptureProtocol, boolean>)
 
   const toggleAdvanced = () =>
     setAdvancedBpf((prev) => {
@@ -505,6 +661,11 @@ export function Network() {
 
   const running = status?.running ?? false
   const stats = status?.stats
+  const visualQuery = filterText.trim().toLowerCase()
+  const hasVisualFilter = filterProto !== 'all' || visualQuery.length > 0
+  const filteredPackets = packets.filter((p) => packetMatchesFilter(p, filterProto, visualQuery))
+  const filteredFrames = frames.filter((f) => frameMatchesFilter(f, filterProto, visualQuery))
+  const filteredStreams = streams.filter((s) => streamMatchesFilter(s, visualQuery))
 
   return (
     <div className="flex flex-col h-full">
@@ -645,11 +806,11 @@ export function Network() {
             {/* BPF filter: protocol checkboxes compose the expression; the
                 Advanced toggle swaps in a raw BPF input for power users. */}
             <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-1.5">
-                {(['tcp', 'udp', 'icmp', 'arp'] as const).map((p) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {CAPTURE_PROTOCOLS.map((p) => (
                   <label
                     key={p}
-                    title={`Capture ${p.toUpperCase()} packets`}
+                    title={CAPTURE_TITLES[p]}
                     className={`flex items-center gap-1 px-1.5 py-1 rounded border text-[10px] select-none cursor-pointer disabled:opacity-50 ${
                       protocols[p]
                         ? 'bg-blue-600/20 border-blue-700/40 text-blue-200'
@@ -661,12 +822,21 @@ export function Network() {
                       checked={protocols[p]}
                       disabled={running}
                       onChange={() => toggleProto(p)}
-                      aria-label={p.toUpperCase()}
+                      aria-label={CAPTURE_LABELS[p]}
                       className="accent-blue-500"
                     />
-                    {p.toUpperCase()}
+                    {CAPTURE_LABELS[p]}
                   </label>
                 ))}
+                <button
+                  type="button"
+                  onClick={selectLanProtocols}
+                  disabled={running}
+                  title="Enable TCP, UDP, ICMP, ARP, IPv6/ICMPv6, DNS, DHCP/DHCPv6, SMB, STP and IGMP"
+                  className="px-1.5 py-1 rounded border border-gray-700 bg-gray-800/60 hover:bg-gray-700 text-[10px] text-gray-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  LAN protocols
+                </button>
                 <label className="flex items-center gap-1 px-1.5 py-1 text-[10px] text-gray-400 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -798,16 +968,59 @@ export function Network() {
           </div>
         )}
 
+        {/* Visual client-side filter: protocol chips + text over already loaded
+            packets/frames, and IP/port text over streams. No backend calls. */}
+        <div className="bg-gray-900 border border-gray-800 rounded p-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] uppercase tracking-wide text-gray-500 mr-1">Visual filter</span>
+            {FILTER_PROTOCOLS.map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilterProto(key)}
+                aria-pressed={filterProto === key}
+                className={`px-2 py-0.5 rounded border text-[10px] font-mono transition-colors ${
+                  filterProto === key
+                    ? 'bg-blue-600/20 border-blue-700/40 text-blue-200'
+                    : 'bg-gray-950 border-gray-800 text-gray-500 hover:text-gray-300'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder="Filter packets and frames by text; streams by IP or port"
+              aria-label="Visual filter text"
+              className="bg-gray-950 border border-gray-800 rounded px-2 py-1.5 text-xs text-gray-200 flex-1 min-w-[240px]"
+            />
+            {hasVisualFilter && (
+              <button
+                type="button"
+                onClick={() => { setFilterProto('all'); setFilterText('') }}
+                className="px-2 py-1 text-[10px] rounded bg-gray-800 hover:bg-gray-700 text-gray-300"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Packet list */}
         <div className="bg-gray-900 border border-gray-800 rounded overflow-hidden">
           <div className="px-3 py-2 border-b border-gray-800 text-xs font-medium text-gray-400 flex items-center justify-between">
-            <span className="flex items-center gap-1.5"><Radio size={12} /> Packets ({packets.length})</span>
+            <span className="flex items-center gap-1.5"><Radio size={12} /> Packets ({hasVisualFilter ? `${filteredPackets.length}/${packets.length}` : packets.length})</span>
             {packets.length > 0 && <span className="text-[10px] text-gray-600">double-click a packet for details</span>}
             {!running && packets.length === 0 && <span className="text-[10px] text-gray-600">start a capture to see packets</span>}
           </div>
           <div className="max-h-56 overflow-y-auto">
             {packets.length === 0 ? (
               <div className="p-4 text-xs text-gray-500 text-center">No packets captured yet.</div>
+            ) : filteredPackets.length === 0 ? (
+              <div className="p-4 text-xs text-gray-500 text-center">No packets match the filter.</div>
             ) : (
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-gray-900 text-gray-500">
@@ -821,7 +1034,7 @@ export function Network() {
                   </tr>
                 </thead>
                 <tbody>
-                  {packets.slice().reverse().map((p, i) => (
+                  {filteredPackets.slice().reverse().map((p, i) => (
                     <tr
                       key={i}
                       className="border-b border-gray-800/50 last:border-0 hover:bg-gray-800/30 cursor-pointer"
@@ -849,15 +1062,17 @@ export function Network() {
         {/* Decoded frames */}
         <div className="bg-gray-900 border border-gray-800 rounded overflow-hidden">
           <div className="px-3 py-2 border-b border-gray-800 text-xs font-medium text-gray-400">
-            Decoded frames ({frames.length})
+            Decoded frames ({hasVisualFilter ? `${filteredFrames.length}/${frames.length}` : frames.length})
           </div>
           <div className="max-h-56 overflow-y-auto">
             {frames.length === 0 ? (
-              <div className="p-4 text-xs text-gray-500 text-center">No protocol frames yet (DNS/DHCP/ARP/ICMP/QUIC).</div>
+              <div className="p-4 text-xs text-gray-500 text-center">No protocol frames yet (DNS/DHCP/DHCPv6/ARP/ICMP/ICMPv6/STP/IGMP/SMB/QUIC).</div>
+            ) : filteredFrames.length === 0 ? (
+              <div className="p-4 text-xs text-gray-500 text-center">No frames match the filter.</div>
             ) : (
               <table className="w-full text-xs">
                 <tbody>
-                  {frames.slice().reverse().map((f, i) => (
+                  {filteredFrames.slice().reverse().map((f, i) => (
                     <tr
                       key={i}
                       className={`border-b border-gray-800/50 last:border-0 hover:bg-gray-800/30 ${f.frame_type === 'quic' ? 'cursor-pointer' : ''}`}
@@ -945,11 +1160,13 @@ export function Network() {
         {/* Streams */}
         <div className="bg-gray-900 border border-gray-800 rounded overflow-hidden">
           <div className="px-3 py-2 border-b border-gray-800 text-xs font-medium text-gray-400">
-            Streams ({streams.length})
+            Streams ({visualQuery ? `${filteredStreams.length}/${streams.length}` : streams.length})
           </div>
           <div className="max-h-72 overflow-y-auto">
             {streams.length === 0 ? (
               <div className="p-4 text-xs text-gray-500 text-center">No streams yet.</div>
+            ) : filteredStreams.length === 0 ? (
+              <div className="p-4 text-xs text-gray-500 text-center">No streams match the filter.</div>
             ) : (
               <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-gray-900 text-gray-500">
@@ -963,7 +1180,7 @@ export function Network() {
                   </tr>
                 </thead>
                 <tbody>
-                  {streams.map((s) => (
+                  {filteredStreams.map((s) => (
                     <tr
                       key={s.stream_id}
                       className="border-b border-gray-800/50 last:border-0 hover:bg-gray-800/30 cursor-pointer"
@@ -1301,6 +1518,9 @@ function protoColor(proto: string): string {
     case 'udp': return 'text-emerald-300'
     case 'icmp': return 'text-amber-300'
     case 'arp': return 'text-pink-300'
+    case 'icmpv6': return 'text-yellow-300'
+    case 'igmp': return 'text-fuchsia-300'
+    case 'stp': return 'text-violet-300'
     default: return 'text-gray-400'
   }
 }
@@ -1309,8 +1529,13 @@ function frameColor(frameType: string): string {
   switch (frameType) {
     case 'dns': return 'text-emerald-300'
     case 'dhcp': return 'text-cyan-300'
+    case 'dhcpv6': return 'text-sky-300'
     case 'arp': return 'text-pink-300'
     case 'icmp': return 'text-amber-300'
+    case 'icmpv6': return 'text-yellow-300'
+    case 'stp': return 'text-violet-300'
+    case 'igmp': return 'text-fuchsia-300'
+    case 'smb': return 'text-teal-300'
     case 'quic': return 'text-orange-300'
     case 'tls': return 'text-purple-300'
     default: return 'text-gray-400'

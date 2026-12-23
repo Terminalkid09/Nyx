@@ -40,6 +40,13 @@ All notable, user-visible changes to Nyx. Format follows
   DHCPv6 on UDP 546/547 exposes only message type/name, hex transaction ID and
   hex client/server DUIDs (capped at 130 bytes), never leases, IA options or
   payloads.
+- **Passive LAN capture toggles and visual filter.** The Network page adds six
+  opt-in toggles (IPv6/ICMPv6, DNS, DHCP/DHCPv6, SMB, STP, IGMP), all off by
+  default so the default filter stays `tcp or udp or icmp or arp`. A **LAN
+  protocols** preset enables all ten toggles, and a client-side visual filter
+  (protocol chips plus free text for already-loaded packets/frames; IP/port
+  text for streams) makes no extra backend calls. Frame summaries cover the
+  new ICMPv6, DHCPv6, STP, IGMP and SMB metadata and DNS service labels.
 - **WiFi AP routing and join controls.** The MITM screen exposes the AP SSID,
   WPA passphrase, an open-network option and an optional MAC allowlist, plus a
   **Scan nearby** list fed by `GET /api/mitm/wifi/networks` (`iw` on Linux,
