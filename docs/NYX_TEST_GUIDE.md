@@ -185,12 +185,29 @@ not altered.
 
 1. Open **Network** and choose the interface (the default-route interface is
    marked).
-2. Start capture. Generate traffic (`ping`, DNS, HTTP).
-3. Confirm the packet list, detail dissection, protocol frames (ARP, ICMP, DNS,
-   TLS, HTTP), TCP/UDP streams and PCAP export.
-4. Stop capture. Captures need Npcap on Windows and root on Linux/macOS.
-5. Packet rewriting (UDP policy, QUIC blocking) requires the elevated
+2. Keep the default filter (`tcp or udp or icmp or arp`) for ordinary capture.
+   Enable the opt-in toggles **IPv6/ICMPv6** (`ip6 or icmp6`), **DNS**,
+   **DHCP/DHCPv6**, **SMB**, **STP**, **IGMP**, or click **LAN protocols** to
+   enable all ten toggles. Start capture and generate traffic (`ping`/`ping6`,
+   DNS/mDNS/LLMNR, DHCP/DHCPv6, HTTP, SMB, STP/IGMP on a bridged LAN).
+3. Confirm the packet list and detail dissection show source/destination; IPv6
+   packets also expose `next_header` and `hop_limit`. Confirm decoded frames
+   for ARP, ICMP, **ICMPv6/NDP/RA**, DNS/mDNS/LLMNR, DHCP/DHCPv6, STP, IGMP,
+   SMB (connection metadata only, no file content) and QUIC Initial metadata.
+   Confirm TCP/UDP streams and PCAP export still work.
+4. Use the **Visual filter** bar: protocol chips plus text filter the loaded
+   Packets and Decoded frames; the text field filters Streams by IP/port. It
+   makes no extra backend calls, and **Clear filters** restores the lists.
+5. Stop capture. Captures need Npcap on Windows and root on Linux/macOS.
+6. **Passive Network does not parse HTTP/TLS:** mitmproxy owns HTTP/1.1,
+   HTTP/2, WebSocket and TLS interception, so those flows appear in **Proxy**
+   and **MITM**, not as Network protocol frames. Network decoding also never
+   decrypts TLS or QUIC application data; only QUIC Initial metadata is read.
+7. Packet rewriting (UDP policy, QUIC blocking) requires the elevated
    transparent transport and is exercised from **MITM**.
+8. STP is L2-only and may not appear on Wi-Fi adapters or interfaces that are
+   not bridged; IGMP, NDP and DHCPv6 likewise need the capture interface to see
+   that segment's link-local traffic.
 
 ---
 

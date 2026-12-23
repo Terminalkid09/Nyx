@@ -148,7 +148,7 @@ network path, so it has explicit safety rails and rollback.
 | WinDivert / iptables | Redirects TCP 80/443 into mitmproxy | Windows uses WinDivert; Linux uses nftables/iptables |
 | QUIC handling | `drop` (default) or `allow` | `drop` forces the TCP/TLS fallback that can be intercepted; `allow` preserves HTTP/3. Passive capture decrypts QUIC Initial packets to show SNI/ALPN/TLS versions/HTTP/3 (v1/v2) while application data stays encrypted — see [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md) |
 | CA portal | `http://<nyx-ip>:18081` install/remove pages and QR | Exempt from the API token so the target's browser can reach it |
-| Network page | Npcap/Scapy capture, TCP streams, DNS, QUIC connections with SNI/ALPN/HTTP/3, PCAP export | Passive; it does not decrypt TLS or QUIC application data |
+| Network page | Npcap/Scapy capture, TCP/UDP streams, IPv4/IPv6 LAN metadata (ARP, ICMP, ICMPv6/NDP/RA, DNS/mDNS/LLMNR, DHCP/DHCPv6, SMB, STP, IGMP, QUIC connections with SNI/ALPN/HTTP/3), opt-in protocol toggles + **LAN protocols** preset, client-side visual filter, PCAP export | Passive; it does not parse HTTP/TLS (mitmproxy owns those flows) or decrypt TLS/QUIC application data. STP BPDUs are L2-only and may be missing on Wi-Fi/non-bridged interfaces |
 | Remote sensor (Nyx Sensor) | Passive capture from another segment with a Go agent: pairing code, scope allowlist, store-and-forward | See [`NYX_SENSOR.md`](NYX_SENSOR.md). Linux live capture (`AF_PACKET`) or PCAP replay; frames reuse the same decoders on `/api/sensors/{id}/*`. No active probes, no TLS decryption; bearer token over HTTP (use a private network/VPN/TLS proxy) |
 
 The Windows app requests administrator rights because firewall, forwarding and
@@ -422,6 +422,12 @@ without bound, not because SQLite cannot handle 1000 rows.
 - HTTP/3 is not decrypted; QUIC is blocked to force TCP fallback or observed
   passively (Initial packets expose SNI/ALPN/TLS/version metadata; see
   [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md)).
+- Passive Network parsing covers IPv6/ICMPv6/NDP/RA, DNS/mDNS/LLMNR,
+  DHCP/DHCPv6, SMB metadata, STP and IGMP; HTTP/TLS remain mitmproxy-owned.
+  STP is L2-only and may not be visible on Wi-Fi adapters or interfaces that
+  are not bridged; IGMP, NDP and DHCPv6 also require visibility of that LAN
+  segment. Expanded protocols are opt-in and the default filter stays
+  `tcp or udp or arp or icmp`.
 - Nyx Sensor has no active probes and lives on Linux only for live capture;
   PCAP replay works everywhere. Sensor pairing/ingest use a bearer token over
   HTTP without mTLS, and controller-side sensor counters are in memory.

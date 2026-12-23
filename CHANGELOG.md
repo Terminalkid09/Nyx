@@ -18,10 +18,11 @@ All notable, user-visible changes to Nyx. Format follows
 - **Expanded passive capture coverage: ICMPv6 and NDP/RA.** The Network page's
   passive pipeline decodes ICMPv6 echo/error messages and NDP/Router
   Advertisement metadata (target, prefix, flags, router lifetime, MTU and
-  option types). Packet summaries keep the transport protocol and add a
-  `service` label for DNS, mDNS, LLMNR, DHCP, DHCPv6, QUIC and SMB ports; the
-  default capture filter stays `tcp or udp or arp or icmp` and new protocols
-  are opt-in.
+  option types). IPv6 packet summaries include `next_header` and `hop_limit`;
+  raw IPv6 datagrams without a decoded transport use `proto` `ipv6`. Packet
+  summaries keep the transport protocol and add a `service` label for DNS,
+  mDNS, LLMNR, DHCP, DHCPv6, QUIC and SMB ports; the default capture filter
+  stays `tcp or udp or arp or icmp` and new protocols are opt-in.
 - **SMB passive metadata.** SMB1/SMB2 traffic on TCP 139/445 is decoded from
   NetBIOS-framed messages and aggregated per TCP connection: dialect,
   command/status counts, message/byte counts, username/domain and share names
@@ -41,9 +42,10 @@ All notable, user-visible changes to Nyx. Format follows
   hex client/server DUIDs (capped at 130 bytes), never leases, IA options or
   payloads.
 - **Passive LAN capture toggles and visual filter.** The Network page adds six
-  opt-in toggles (IPv6/ICMPv6, DNS, DHCP/DHCPv6, SMB, STP, IGMP), all off by
-  default so the default filter stays `tcp or udp or icmp or arp`. A **LAN
-  protocols** preset enables all ten toggles, and a client-side visual filter
+  opt-in toggles (IPv6/ICMPv6 with `ip6 or icmp6`, DNS, DHCP/DHCPv6, SMB, STP,
+  IGMP), all off by default so the default filter stays
+  `tcp or udp or icmp or arp`. A **LAN protocols** preset enables all ten
+  toggles, and a client-side visual filter
   (protocol chips plus free text for already-loaded packets/frames; IP/port
   text for streams) makes no extra backend calls. Frame summaries cover the
   new ICMPv6, DHCPv6, STP, IGMP and SMB metadata and DNS service labels.

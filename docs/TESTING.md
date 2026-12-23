@@ -97,6 +97,18 @@ probe redirects, the CA download, the escaped SSID and the busy-port fallback.
   hash/crypto); lab: 10 TP / 0 FN / 0 FP / 3 TN over 13 cases. See
   [BENCHMARKS.md](BENCHMARKS.md) for the interpretation and limits.
 
+### Expanded passive capture verification (23 December 2026)
+
+- Local isolated backend full suite (Python 3.14.5, Scapy 2.7.0):
+  **1,918 passed, 71 skipped**; focused passive-coverage suite: **47 passed**
+  with Scapy 2.7.0 and 2.8.0 (Scapy 2.8 is installed by CI).
+- Frontend: **85 passed** across 18 files; `tsc --noEmit`, ESLint (0 errors)
+  and production build pass. Network UI file: **30 passed**.
+- New decoders are covered by Scapy-crafted packet/flow tests, engine/API
+  tests and React tests. Real STP/IGMP/SMB/DHCPv6/ICMPv6 traffic and
+  libpcap/Npcap compilation of the new BPF expressions were not exercised live;
+  see the Issue #7 traceability matrix in [network-layer.md](network-layer.md).
+
 ## Commands
 
 ```bash
