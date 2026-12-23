@@ -7,6 +7,7 @@ view links to mitmproxy flows instead of parsing them (mitm_integration.py).
 Each adapter is ~20-40 lines, not a 150-line parser.
 """
 import logging
+from ipaddress import IPv4Address
 from typing import Iterator, Optional
 
 from core.network.capture import RawPacket
@@ -467,11 +468,336 @@ class ICMPv6Decoder(ProtocolDecoder):
             return []
 
 
+_IGMP_TYPE_NAMES = {
+    0x11: "membership_query",
+    0x12: "membership_report_v1",
+    0x16: "membership_report_v2",
+    0x17: "leave_group",
+    0x22: "membership_report_v3",
+    0x30: "multicast_router_advertisement",
+    0x31: "multicast_router_solicitation",
+    0x32: "multicast_router_termination",
+}
+
+_IGMP_RECORD_TYPES = {
+    1: "mode_is_include",
+    2: "mode_is_exclude",
+    3: "change_to_include_mode",
+    4: "change_to_exclude_mode",
+    5: "allow_new_sources",
+    6: "block_old_sources",
+}
+
+_MAX_IGMP_SOURCES = 64
+_MAX_IGMP_RECORDS = 128
+
+
+_STP_TCN_HEADER = b"\x00\x00\x00\x80"
+
+
+def _stp_raw(pkt: RawPacket):
+    try:
+        raw = pkt.raw_bytes
+        if len(raw) < 21:
+            return None
+        if raw[:6] != b"\x01\x80\xc2\x00\x00\x00" or raw[14:17] != b"\x42\x42\x03":
+            return None
+        return raw
+    except Exception:
+        return None
+
+
+def get_stp_layer(pkt: RawPacket):
+    """Return the STP configuration BPDU layer for an 802.3 LLC frame."""
+    raw = _stp_raw(pkt)
+    if raw is None:
+        return None
+    try:
+        from scapy.all import Ether
+        from scapy.layers.l2 import LLC, STP
+        l2 = Ether(raw)
+        if l2.getlayer(LLC) is None:
+            return None
+        return l2.getlayer(STP)
+    except Exception:
+        return None
+
+
+def is_stp_packet(pkt: RawPacket) -> bool:
+    """True for STP configuration, TCN, or other BPDUs on 802.3 LLC."""
+    raw = _stp_raw(pkt)
+    if raw is None:
+        return False
+    if len(raw) >= 21 and raw[17:21] == _STP_TCN_HEADER:
+        return True
+    return get_stp_layer(pkt) is not None
+
+
+def _stp_seconds(value) -> float:
+    return round(float(value), 3)
+
+
+def _bridge_id(priority, mac) -> str:
+    return f"{int(priority):04x}.{str(mac).replace(':', '').lower()}"
+
+
+def _decode_stp_data(stp) -> dict:
+    flags = int(stp.bpduflags)
+    bpdu_type = int(stp.bpdutype)
+    port_id = int(stp.portid)
+    type_names = {
+        0x00: "configuration",
+        0x80: "topology_change_notification",
+    }
+    header = {
+        "protocol_id": int(stp.proto),
+        "version": int(stp.version),
+        "bpdu_type": bpdu_type,
+        "bpdu_type_name": type_names.get(bpdu_type, f"0x{bpdu_type:02x}"),
+    }
+    if bpdu_type == 0x80:
+        return header
+    return {
+        **header,
+        "flags": {
+            "topology_change": bool(flags & 0x01),
+            "topology_change_ack": bool(flags & 0x80),
+        },
+        "root_priority": int(stp.rootid),
+        "root_mac": str(stp.rootmac),
+        "root_bridge_id": _bridge_id(stp.rootid, stp.rootmac),
+        "path_cost": int(stp.pathcost),
+        "bridge_priority": int(stp.bridgeid),
+        "bridge_mac": str(stp.bridgemac),
+        "bridge_id": _bridge_id(stp.bridgeid, stp.bridgemac),
+        "port_id": port_id,
+        "port_priority": (port_id >> 8) & 0xFF,
+        "port_number": port_id & 0xFF,
+        "message_age": _stp_seconds(stp.age),
+        "max_age": _stp_seconds(stp.maxage),
+        "hello_time": _stp_seconds(stp.hellotime),
+        "forward_delay": _stp_seconds(stp.fwddelay),
+    }
+
+
+class STPDecoder(ProtocolDecoder):
+    """STP configuration and TCN BPDUs via scapy — packet-level."""
+
+    name = "stp"
+    ports = set()
+
+    def can_decode(self, stream) -> bool:
+        return False
+
+    def decode(self, stream):
+        return iter(())
+
+    def can_decode_packet(self, pkt: RawPacket) -> bool:
+        return is_stp_packet(pkt)
+
+    def decode_packet(self, pkt: RawPacket) -> list[ProtocolFrame]:
+        try:
+            stp = get_stp_layer(pkt)
+            if stp is not None:
+                data = _decode_stp_data(stp)
+            else:
+                raw = _stp_raw(pkt)
+                if raw is None or raw[17:21] != _STP_TCN_HEADER:
+                    return []
+                data = {
+                    "protocol_id": 0,
+                    "version": 0,
+                    "bpdu_type": 0x80,
+                    "bpdu_type_name": "topology_change_notification",
+                }
+            return [ProtocolFrame(
+                frame_type="stp",
+                timestamp=pkt.timestamp,
+                data=data,
+                raw_ref=pkt.raw_bytes,
+            )]
+        except Exception:
+            return []
+
+
+def get_igmp_layer(ip):
+    """Return the IGMP layer carried by an IPv4 packet, if any."""
+    if ip is None or ip.__class__.__name__ != "IP":
+        return None
+    try:
+        if int(getattr(ip, "proto", -1)) != 2:
+            return None
+        from scapy.all import IP as ScapyIP
+        from scapy.contrib import igmp as _igmp
+        from scapy.contrib import igmpv3 as _igmpv3
+        layer = getattr(ip, "payload", None)
+        while layer is not None and layer.__class__.__name__ != "NoPayload":
+            if layer.__class__.__name__.startswith("IGMP"):
+                return layer
+            layer = getattr(layer, "payload", None)
+        reparsed = ScapyIP(bytes(ip))
+        layer = getattr(reparsed, "payload", None)
+        while layer is not None and layer.__class__.__name__ != "NoPayload":
+            if layer.__class__.__name__.startswith("IGMP"):
+                return layer
+            layer = getattr(layer, "payload", None)
+    except Exception:
+        return None
+    return None
+
+
+def _ipv4_bytes(raw: bytes, offset: int) -> str:
+    return str(IPv4Address(raw[offset:offset + 4]))
+
+
+def _igmp_version(top, igmp_type: int, raw: bytes):
+    if top.__class__.__name__ == "IGMPv3" or igmp_type in (0x22, 0x30, 0x31, 0x32):
+        return 3
+    if igmp_type == 0x12:
+        return 1
+    if igmp_type in (0x16, 0x17):
+        return 2
+    if igmp_type == 0x11:
+        if len(raw) >= 12:
+            return 3
+        return 1 if int(getattr(top, "mrcode", 0)) == 0 else 2
+    return None
+
+
+def _decode_igmp_v3_query(raw: bytes, data: dict) -> None:
+    if len(raw) < 12:
+        return
+    flags = raw[8]
+    numsrc = int.from_bytes(raw[10:12], "big")
+    available = max(0, min(numsrc, (len(raw) - 12) // 4))
+    limit = min(available, _MAX_IGMP_SOURCES)
+    data["group"] = _ipv4_bytes(raw, 4)
+    data["suppress"] = bool(flags & 0x08)
+    data["querier_robustness"] = flags & 0x07
+    data["querier_query_interval"] = raw[9]
+    data["source_count"] = numsrc
+    if limit:
+        data["sources"] = [
+            _ipv4_bytes(raw, 12 + 4 * index) for index in range(limit)
+        ]
+    if numsrc > _MAX_IGMP_SOURCES or available < numsrc:
+        data["sources_truncated"] = True
+
+
+def _decode_igmp_v3_records(raw: bytes):
+    records = []
+    groups = []
+    if len(raw) < 8:
+        return records, groups, False
+    numgrp = int.from_bytes(raw[6:8], "big")
+    offset = 8
+    truncated = numgrp > _MAX_IGMP_RECORDS
+    for _ in range(min(numgrp, _MAX_IGMP_RECORDS)):
+        if offset + 8 > len(raw):
+            truncated = True
+            break
+        record_type = raw[offset]
+        aux_words = raw[offset + 1]
+        numsrc = int.from_bytes(raw[offset + 2:offset + 4], "big")
+        group = _ipv4_bytes(raw, offset + 4)
+        src_offset = offset + 8
+        available = max(0, min(numsrc, (len(raw) - src_offset) // 4))
+        limit = min(available, _MAX_IGMP_SOURCES)
+        entry = {
+            "record_type": record_type,
+            "record_type_name": _IGMP_RECORD_TYPES.get(
+                record_type, f"type_{record_type}"
+            ),
+            "group": group,
+            "source_count": numsrc,
+        }
+        if limit:
+            entry["sources"] = [
+                _ipv4_bytes(raw, src_offset + 4 * index) for index in range(limit)
+            ]
+        if numsrc > _MAX_IGMP_SOURCES or available < numsrc:
+            entry["sources_truncated"] = True
+        records.append(entry)
+        groups.append(group)
+        offset = src_offset + numsrc * 4 + aux_words * 4
+    return records, groups, truncated
+
+
+def _decode_igmp_data(top) -> dict:
+    igmp_type = int(top.type)
+    raw = bytes(top)
+    data = {
+        "type": igmp_type,
+        "type_name": _IGMP_TYPE_NAMES.get(igmp_type, f"type_{igmp_type}"),
+        "version": _igmp_version(top, igmp_type, raw),
+    }
+    if igmp_type == 0x11:
+        data["group"] = str(getattr(top, "gaddr", "0.0.0.0"))
+        data["max_response_code"] = int(getattr(top, "mrcode", 0))
+        if data["version"] == 3:
+            _decode_igmp_v3_query(raw, data)
+    elif igmp_type in (0x12, 0x16, 0x17):
+        group = str(getattr(top, "gaddr", "0.0.0.0"))
+        if group != "0.0.0.0":
+            data["group"] = group
+    elif igmp_type == 0x22:
+        records, groups, truncated = _decode_igmp_v3_records(raw)
+        data["records"] = records
+        data["groups"] = groups
+        if truncated:
+            data["records_truncated"] = True
+    return data
+
+
+class IGMPDecoder(ProtocolDecoder):
+    """IGMP v1/v2/v3 via scapy — packet-level."""
+
+    name = "igmp"
+    ports = set()
+
+    def can_decode(self, stream) -> bool:
+        return False
+
+    def decode(self, stream):
+        return iter(())
+
+    @staticmethod
+    def _packet_layer(pkt: RawPacket):
+        try:
+            from core.network.reassemble import _ip_layer
+            ip = _ip_layer(pkt.raw_bytes)
+            return get_igmp_layer(ip)
+        except Exception:
+            return None
+
+    def can_decode_packet(self, pkt: RawPacket) -> bool:
+        return self._packet_layer(pkt) is not None
+
+    def decode_packet(self, pkt: RawPacket) -> list[ProtocolFrame]:
+        igmp = self._packet_layer(pkt)
+        if igmp is None:
+            return []
+        try:
+            return [ProtocolFrame(
+                frame_type="igmp",
+                timestamp=pkt.timestamp,
+                data=_decode_igmp_data(igmp),
+                raw_ref=pkt.raw_bytes,
+            )]
+        except Exception:
+            return []
+
+
 __all__ = [
     "DNSDecoder",
     "DHCPDecoder",
     "ARPDecoder",
     "ICMPDecoder",
     "ICMPv6Decoder",
+    "STPDecoder",
+    "IGMPDecoder",
     "get_icmpv6_layer",
+    "get_stp_layer",
+    "is_stp_packet",
+    "get_igmp_layer",
 ]

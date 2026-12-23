@@ -28,7 +28,11 @@ from core.network.reassemble import TCPReassembler, UDPFlowTracker, TCPStream
 from core.network.protocols import load_all_decoders, ProtocolDecoder, ProtocolFrame
 from core.network.protocols.quic import QUICDecoder
 from core.network.protocols.smb import SMBDecoder
-from core.network.protocols.scapy_adapters import get_icmpv6_layer
+from core.network.protocols.scapy_adapters import (
+    get_icmpv6_layer,
+    get_igmp_layer,
+    is_stp_packet,
+)
 from core.network.protocols.base import FiveTuple
 from core.network.pcap import PCAPWriter
 from core.network.stats import StatsCollector
@@ -754,6 +758,12 @@ class NetworkEngine:
             from core.network.reassemble import _ip_layer
             eth = Ether(pkt.raw_bytes)
 
+            if is_stp_packet(pkt):
+                base["proto"] = "stp"
+                base["eth_src"] = eth.src
+                base["eth_dst"] = eth.dst
+                return base
+
             if ARP in eth:
                 base["proto"] = "arp"
                 base["eth_src"] = eth.src
@@ -781,6 +791,7 @@ class NetworkEngine:
             udp = ip.getlayer(UDP)
             icmp = ip.getlayer(ICMP)
             icmpv6 = get_icmpv6_layer(ip)
+            igmp = get_igmp_layer(ip)
             service = None
             if tcp is not None:
                 base["proto"] = "tcp"
@@ -798,6 +809,9 @@ class NetworkEngine:
             elif icmpv6 is not None:
                 base["proto"] = "icmpv6"
                 base["icmp_type"] = int(icmpv6.type)
+            elif igmp is not None:
+                base["proto"] = "igmp"
+                base["igmp_type"] = int(igmp.type)
             else:
                 base["proto"] = "ip"
             if service is not None:

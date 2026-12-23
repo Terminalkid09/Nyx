@@ -61,12 +61,18 @@ allocating attacker-controlled sizes or returning a 500.
 
 ## Decoded protocols
 
-The offline path reuses the live decoders: DNS, DHCP, ARP, ICMP, ICMPv6,
-SMB and QUIC (aggregated per DCID). ICMPv6 is decoded at packet level with NDP and
+The offline path reuses the live decoders: DNS, DHCP, ARP, ICMP, ICMPv6, STP,
+IGMP, SMB and QUIC (aggregated per DCID). ICMPv6 is decoded at packet level with NDP and
 Router Advertisement metadata (type, code, type name, target, prefix, flags,
 router lifetime, MTU and option types). Packet summaries keep the transport in
 `proto` and add `service` (`dns`, `mdns`, `llmnr`, `dhcp`, `dhcpv6`, `quic`,
-`smb`) when the ports identify a known service. SMB over TCP 139/445 is
+`smb`) when the ports identify a known service; L2/non-port protocols use
+`proto` `stp` and `igmp`. STP configuration and topology-change BPDUs on 802.3
+LLC (DSAP/SSAP 0x42, control 3) expose root/bridge IDs, priorities, path cost,
+port, timers and topology-change flags. IGMP v1/v2/v3 queries, reports and
+leaves expose version, groups, v3 querier fields and group records; source
+lists are capped at 64 addresses with the full count preserved and no payload
+is stored. SMB over TCP 139/445 is
 decoded metadata-only from NetBIOS-framed SMB1/SMB2 messages: dialect,
 command/status counts, message/byte counts, username/domain and share names
 are aggregated into one live row and `GET /api/network/smb` (sensor parity:
@@ -86,8 +92,8 @@ and the UI links to the Proxy tab.
 - `backend/tests/test_f09_quic_visibility.py` — RFC 9001/9369 Initial vectors,
   OpenSSL ClientHello split across Initial packets, engine/API metadata.
 - `backend/tests/test_network_protocol_coverage.py` — expanded passive
-  coverage: ICMPv6/NDP/RA, SMB1/SMB2 aggregation and the shared packet-summary
-  service labels.
+  coverage: ICMPv6/NDP/RA, STP BPDUs, IGMP v1/v2/v3, SMB1/SMB2 aggregation and
+  the shared packet-summary service labels.
 - `backend/tests/test_sensor_api.py` / `test_sensor_e2e.py` — Nyx Sensor
   pairing, scope, forwarding and shared decoder integration.
 - `frontend/src/components/__tests__/Network.test.tsx` — import button,

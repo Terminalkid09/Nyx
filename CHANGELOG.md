@@ -28,6 +28,12 @@ All notable, user-visible changes to Nyx. Format follows
   (payloads are never stored). New `GET /api/network/smb`,
   `GET /api/sensors/{id}/smb` and the `smb_connections` status counter mirror
   the QUIC connection model.
+- **STP and IGMP passive metadata.** STP configuration and topology-change
+  BPDUs on 802.3 LLC expose root/bridge IDs, priorities, path cost, port,
+  timers and topology-change flags. IGMP v1/v2/v3 queries, reports and leaves
+  expose version, groups, v3 querier fields and group records with bounded
+  source lists (64 addresses, full count preserved) and no payloads. Packet
+  summaries label them as `proto` `stp` and `igmp`.
 - **WiFi AP routing and join controls.** The MITM screen exposes the AP SSID,
   WPA passphrase, an open-network option and an optional MAC allowlist, plus a
   **Scan nearby** list fed by `GET /api/mitm/wifi/networks` (`iw` on Linux,

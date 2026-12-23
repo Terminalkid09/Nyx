@@ -7,6 +7,8 @@ from core.network.protocols.scapy_adapters import (
     ARPDecoder,
     ICMPDecoder,
     ICMPv6Decoder,
+    STPDecoder,
+    IGMPDecoder,
 )
 from core.network.protocols.quic import QUICDecoder
 from core.network.protocols.smb import SMBDecoder
@@ -17,6 +19,8 @@ _DECODERS: list[type[ProtocolDecoder]] = [
     ARPDecoder,
     ICMPDecoder,
     ICMPv6Decoder,
+    STPDecoder,
+    IGMPDecoder,
     QUICDecoder,
     SMBDecoder,
 ]
@@ -42,6 +46,8 @@ __all__ = [
     "ARPDecoder",
     "ICMPDecoder",
     "ICMPv6Decoder",
+    "STPDecoder",
+    "IGMPDecoder",
     "QUICDecoder",
     "SMBDecoder",
     "load_all_decoders",

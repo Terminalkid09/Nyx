@@ -6,7 +6,11 @@ from fastapi.testclient import TestClient
 
 from core.network.capture import RawPacket
 from core.network.protocols.base import FiveTuple, TCPStream
-from core.network.protocols.scapy_adapters import ICMPv6Decoder
+from core.network.protocols.scapy_adapters import (
+    ICMPv6Decoder,
+    STPDecoder,
+    IGMPDecoder,
+)
 from core.network.protocols.smb import SMBDecoder
 from core.network.reassemble import TCPFrame
 from modules.network.engine import NetworkEngine
@@ -230,6 +234,342 @@ class TestIPv6PacketSummaryAndEngine:
         summary = NetworkEngine._summarize(raw)
         assert summary["proto"] == "udp"
         assert summary["service"] == "dns"
+
+
+def _stp_frame(
+    bpdu_type: int = 0,
+    flags: int = 0,
+    root_id: int = 0x8000,
+    root_mac: str = "00:11:22:33:44:55",
+    path_cost: int = 4,
+    bridge_id: int = 0x8000,
+    bridge_mac: str = "00:11:22:33:44:99",
+    port_id: int = 0x8001,
+):
+    from scapy.all import Dot3, LLC, STP
+
+    return (
+        Dot3(src="00:11:22:33:44:55", dst="01:80:c2:00:00:00")
+        / LLC(dsap=0x42, ssap=0x42, ctrl=3)
+        / STP(
+            proto=0,
+            version=0,
+            bpdutype=bpdu_type,
+            bpduflags=flags,
+            rootid=root_id,
+            rootmac=root_mac,
+            pathcost=path_cost,
+            bridgeid=bridge_id,
+            bridgemac=bridge_mac,
+            portid=port_id,
+            age=1,
+            maxage=20,
+            hellotime=2,
+            fwddelay=15,
+        )
+    )
+
+
+class TestSTPDecoder:
+    def test_configuration_bpdu_decodes_bridge_priorities_costs_and_timers(self):
+        raw = _raw(_stp_frame(flags=0x01))
+        decoder = STPDecoder()
+        assert decoder.can_decode_packet(raw) is True
+        assert decoder.can_decode(raw) is False
+        assert list(decoder.decode(raw)) == []
+
+        frames = decoder.decode_packet(raw)
+        assert len(frames) == 1
+        frame = frames[0]
+        assert frame.frame_type == "stp"
+        assert frame.data == {
+            "protocol_id": 0,
+            "version": 0,
+            "bpdu_type": 0,
+            "bpdu_type_name": "configuration",
+            "flags": {
+                "topology_change": True,
+                "topology_change_ack": False,
+            },
+            "root_priority": 32768,
+            "root_mac": "00:11:22:33:44:55",
+            "root_bridge_id": "8000.001122334455",
+            "path_cost": 4,
+            "bridge_priority": 32768,
+            "bridge_mac": "00:11:22:33:44:99",
+            "bridge_id": "8000.001122334499",
+            "port_id": 32769,
+            "port_priority": 128,
+            "port_number": 1,
+            "message_age": 1.0,
+            "max_age": 20.0,
+            "hello_time": 2.0,
+            "forward_delay": 15.0,
+        }
+
+    def test_topology_change_notification_bpdu_is_4_bytes(self):
+        from scapy.all import Dot3, LLC, Raw
+
+        packet = (
+            Dot3(src="00:11:22:33:44:55", dst="01:80:c2:00:00:00")
+            / LLC(dsap=0x42, ssap=0x42, ctrl=3)
+            / Raw(b"\x00\x00\x00\x80")
+        )
+        raw = _raw(packet)
+        decoder = STPDecoder()
+        assert decoder.can_decode_packet(raw) is True
+        frames = decoder.decode_packet(raw)
+        assert len(frames) == 1
+        assert frames[0].data == {
+            "protocol_id": 0,
+            "version": 0,
+            "bpdu_type": 128,
+            "bpdu_type_name": "topology_change_notification",
+        }
+
+    def test_tcn_flag_bpdu_built_by_scapy_keeps_header_only(self):
+        raw = _raw(_stp_frame(bpdu_type=0x80, flags=0x01))
+        frames = STPDecoder().decode_packet(raw)
+        assert len(frames) == 1
+        assert frames[0].data["bpdu_type_name"] == "topology_change_notification"
+        assert "root_bridge_id" not in frames[0].data
+        assert "flags" not in frames[0].data
+
+    def test_rejects_non_stp_llc_and_malformed_frames(self):
+        from scapy.all import Dot3, Ether, IP, LLC, Raw, UDP
+
+        decoder = STPDecoder()
+        other_llc = _raw(
+            Dot3(src="00:11:22:33:44:55", dst="01:80:c2:00:00:00")
+            / LLC(dsap=0xAA, ssap=0xAA, ctrl=3)
+            / Raw(b"\x00" * 32)
+        )
+        assert decoder.can_decode_packet(other_llc) is False
+        assert decoder.decode_packet(other_llc) == []
+
+        ip_packet = _raw(
+            Ether() / IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=50000, dport=53)
+        )
+        assert decoder.can_decode_packet(ip_packet) is False
+
+        malformed_stp = _raw(
+            Dot3(src="00:11:22:33:44:55", dst="01:80:c2:00:00:00")
+            / LLC(dsap=0x42, ssap=0x42, ctrl=3)
+            / Raw(b"\x00\x00")
+        )
+        assert decoder.can_decode_packet(malformed_stp) is False
+        assert decoder.decode_packet(malformed_stp) == []
+
+    def test_engine_emits_stp_frame_and_summary(self):
+        engine = NetworkEngine(interface="eth0")
+        asyncio.run(engine._handle_packet(_raw(_stp_frame())))
+
+        summary = engine.recent_packets[-1]
+        assert summary["proto"] == "stp"
+        assert summary["eth_src"] == "00:11:22:33:44:55"
+        assert summary["eth_dst"] == "01:80:c2:00:00:00"
+        frames = [f for f in engine.recent_frames if f["frame_type"] == "stp"]
+        assert len(frames) == 1
+        assert frames[0]["data"]["root_bridge_id"] == "8000.001122334455"
+
+
+def _igmp_ip_packet(layer, dst: str = "224.0.0.1"):
+    from scapy.all import Ether, IP
+
+    return Ether() / IP(src="10.0.0.5", dst=dst, proto=2) / layer
+
+
+def _igmp_query_v3(gaddr: str = "239.1.2.5", sources=None):
+    from scapy.contrib.igmpv3 import IGMPv3, IGMPv3mq
+
+    sources = sources or ["10.0.0.5"]
+    return IGMPv3(type=0x11, mrcode=10) / IGMPv3mq(
+        gaddr=gaddr, resv=0, s=0, qrv=2, qqic=10,
+        numsrc=len(sources), srcaddrs=sources,
+    )
+
+
+def _igmp_report_v3(records):
+    from scapy.contrib.igmpv3 import IGMPv3, IGMPv3mr
+
+    return IGMPv3(type=0x22, mrcode=0) / IGMPv3mr(records=records)
+
+
+class TestIGMPDecoder:
+    def test_v1_and_v2_queries(self):
+        from scapy.contrib.igmp import IGMP
+
+        decoder = IGMPDecoder()
+        raw = _raw(_igmp_ip_packet(
+            IGMP(type=0x11, mrcode=0, gaddr="0.0.0.0")
+        ))
+        assert decoder.can_decode_packet(raw) is True
+        assert decoder.can_decode(raw) is False
+        assert list(decoder.decode(raw)) == []
+        v1 = decoder.decode_packet(raw)[0]
+        assert v1.frame_type == "igmp"
+        assert v1.data == {
+            "type": 17,
+            "type_name": "membership_query",
+            "version": 1,
+            "group": "0.0.0.0",
+            "max_response_code": 0,
+        }
+
+        v2 = decoder.decode_packet(_raw(_igmp_ip_packet(
+            IGMP(type=0x11, mrcode=100, gaddr="239.1.2.3")
+        )))[0].data
+        assert v2 == {
+            "type": 17,
+            "type_name": "membership_query",
+            "version": 2,
+            "group": "239.1.2.3",
+            "max_response_code": 100,
+        }
+
+    def test_v1_report_v2_report_and_leave(self):
+        from scapy.contrib.igmp import IGMP
+
+        decoder = IGMPDecoder()
+        v1_report = decoder.decode_packet(_raw(_igmp_ip_packet(
+            IGMP(type=0x12, gaddr="239.1.2.4"), dst="239.1.2.4"
+        )))[0].data
+        assert v1_report["version"] == 1
+        assert v1_report["type_name"] == "membership_report_v1"
+        assert v1_report["group"] == "239.1.2.4"
+
+        v2_report = decoder.decode_packet(_raw(_igmp_ip_packet(
+            IGMP(type=0x16, gaddr="239.1.2.4"), dst="239.1.2.4"
+        )))[0].data
+        assert v2_report["version"] == 2
+        assert v2_report["type_name"] == "membership_report_v2"
+        assert v2_report["group"] == "239.1.2.4"
+
+        leave = decoder.decode_packet(_raw(_igmp_ip_packet(
+            IGMP(type=0x17, gaddr="239.1.2.4"), dst="224.0.0.2"
+        )))[0].data
+        assert leave == {
+            "type": 23,
+            "type_name": "leave_group",
+            "version": 2,
+            "group": "239.1.2.4",
+        }
+
+    def test_v3_query_extracts_querier_params_and_sources(self):
+        raw = _raw(_igmp_ip_packet(_igmp_query_v3()))
+        frames = IGMPDecoder().decode_packet(raw)
+        assert len(frames) == 1
+        data = frames[0].data
+        assert data == {
+            "type": 17,
+            "type_name": "membership_query",
+            "version": 3,
+            "group": "239.1.2.5",
+            "max_response_code": 10,
+            "suppress": False,
+            "querier_robustness": 2,
+            "querier_query_interval": 10,
+            "source_count": 1,
+            "sources": ["10.0.0.5"],
+        }
+
+    def test_v3_report_extracts_group_records(self):
+        from scapy.contrib.igmpv3 import IGMPv3gr
+
+        layer = _igmp_report_v3([
+            IGMPv3gr(
+                rtype=1, auxdlen=0, numsrc=1,
+                maddr="239.1.2.4", srcaddrs=["10.0.0.5"],
+            ),
+            IGMPv3gr(
+                rtype=4, auxdlen=0, numsrc=0,
+                maddr="239.9.9.9", srcaddrs=[],
+            ),
+        ])
+        raw = _raw(_igmp_ip_packet(layer, dst="224.0.0.22"))
+        data = IGMPDecoder().decode_packet(raw)[0].data
+        assert data == {
+            "type": 34,
+            "type_name": "membership_report_v3",
+            "version": 3,
+            "records": [
+                {
+                    "record_type": 1,
+                    "record_type_name": "mode_is_include",
+                    "group": "239.1.2.4",
+                    "source_count": 1,
+                    "sources": ["10.0.0.5"],
+                },
+                {
+                    "record_type": 4,
+                    "record_type_name": "change_to_exclude_mode",
+                    "group": "239.9.9.9",
+                    "source_count": 0,
+                },
+            ],
+            "groups": ["239.1.2.4", "239.9.9.9"],
+        }
+
+    def test_v3_sources_are_capped_with_count_preserved(self):
+        from scapy.contrib.igmpv3 import IGMPv3gr
+
+        sources = [f"10.0.0.{i}" for i in range(1, 81)]
+        layer = _igmp_report_v3([
+            IGMPv3gr(rtype=1, auxdlen=0, numsrc=len(sources), maddr="239.1.2.4", srcaddrs=sources),
+        ])
+        data = IGMPDecoder().decode_packet(_raw(_igmp_ip_packet(layer, dst="224.0.0.22")))[0].data
+        record = data["records"][0]
+        assert record["source_count"] == 80
+        assert len(record["sources"]) == 64
+        assert record["sources_truncated"] is True
+
+    def test_unknown_type_and_non_igmp_rejection(self):
+        from scapy.all import Ether, ICMP, IP, IPv6, TCP, UDP
+        from scapy.contrib.igmp import IGMP
+
+        decoder = IGMPDecoder()
+        unknown = decoder.decode_packet(_raw(_igmp_ip_packet(
+            IGMP(type=0x99, mrcode=5, gaddr="239.1.1.1")
+        )))[0].data
+        assert unknown == {"type": 153, "type_name": "type_153", "version": None}
+
+        tcp = _raw(Ether() / IP(src="10.0.0.1", dst="10.0.0.2") / TCP(sport=50000, dport=80))
+        udp = _raw(Ether() / IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=50000, dport=53))
+        icmp = _raw(Ether() / IP(src="10.0.0.1", dst="10.0.0.2") / ICMP())
+        ipv6 = _raw(Ether() / IPv6(src="2001:db8::1", dst="ff02::1"))
+        for pkt in (tcp, udp, icmp, ipv6):
+            assert decoder.can_decode_packet(pkt) is False
+            assert decoder.decode_packet(pkt) == []
+
+        malformed = _raw(
+            Ether() / IP(src="10.0.0.5", dst="224.0.0.1", proto=2) / b"\x11\x00"
+        )
+        assert decoder.can_decode_packet(malformed) is False
+        assert decoder.decode_packet(malformed) == []
+
+    def test_engine_emits_igmp_frame_and_summary(self):
+        from scapy.contrib.igmp import IGMP
+
+        engine = NetworkEngine(interface="eth0")
+        asyncio.run(engine._handle_packet(_raw(_igmp_ip_packet(
+            IGMP(type=0x16, gaddr="239.1.2.4"), dst="239.1.2.4"
+        ))))
+        summary = engine.recent_packets[-1]
+        assert summary["proto"] == "igmp"
+        assert summary["igmp_type"] == 0x16
+        assert summary["src"] == "10.0.0.5"
+        assert summary["dst"] == "239.1.2.4"
+        frames = [f for f in engine.recent_frames if f["frame_type"] == "igmp"]
+        assert len(frames) == 1
+        assert frames[0]["data"]["type_name"] == "membership_report_v2"
+
+        asyncio.run(engine._handle_packet(_raw(_igmp_ip_packet(
+            _igmp_report_v3([]), dst="224.0.0.22"
+        ))))
+        assert any(
+            f["frame_type"] == "igmp" and f["data"]["type_name"] == "membership_report_v3"
+            for f in engine.recent_frames
+        )
 
 
 class TestNetworkProtocolCoverageAPI:
