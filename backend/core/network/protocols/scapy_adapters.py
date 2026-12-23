@@ -620,6 +620,15 @@ class STPDecoder(ProtocolDecoder):
             return []
 
 
+def _find_igmp_layer(packet):
+    layer = getattr(packet, "payload", None)
+    while layer is not None and layer.__class__.__name__ != "NoPayload":
+        if layer.__class__.__name__.startswith("IGMP"):
+            return layer
+        layer = getattr(layer, "payload", None)
+    return None
+
+
 def get_igmp_layer(ip):
     """Return the IGMP layer carried by an IPv4 packet, if any."""
     if ip is None or ip.__class__.__name__ != "IP":
@@ -628,22 +637,24 @@ def get_igmp_layer(ip):
         if int(getattr(ip, "proto", -1)) != 2:
             return None
         from scapy.all import IP as ScapyIP
-        from scapy.contrib import igmp as _igmp
-        from scapy.contrib import igmpv3 as _igmpv3
-        layer = getattr(ip, "payload", None)
-        while layer is not None and layer.__class__.__name__ != "NoPayload":
-            if layer.__class__.__name__.startswith("IGMP"):
-                return layer
-            layer = getattr(layer, "payload", None)
-        reparsed = ScapyIP(bytes(ip))
-        layer = getattr(reparsed, "payload", None)
-        while layer is not None and layer.__class__.__name__ != "NoPayload":
-            if layer.__class__.__name__.startswith("IGMP"):
-                return layer
-            layer = getattr(layer, "payload", None)
+        try:
+            from scapy.layers import igmp as _igmp  # Scapy >= 2.8
+        except ImportError:
+            from scapy.contrib import igmp as _igmp
+            from scapy.contrib import igmpv3 as _igmpv3
+        layer = _find_igmp_layer(ip)
+        if layer is not None:
+            return layer
+        layer = _find_igmp_layer(ScapyIP(bytes(ip)))
+        if layer is not None:
+            return layer
+        # Scapy 2.7 binds IP proto 2 on ttl=1; real IGMP always uses ttl=1,
+        # but tolerate captures that show a different TTL.
+        copy = ip.copy()
+        copy.ttl = 1
+        return _find_igmp_layer(ScapyIP(bytes(copy)))
     except Exception:
         return None
-    return None
 
 
 def _ipv4_bytes(raw: bytes, offset: int) -> str:
@@ -672,6 +683,7 @@ def _decode_igmp_v3_query(raw: bytes, data: dict) -> None:
     available = max(0, min(numsrc, (len(raw) - 12) // 4))
     limit = min(available, _MAX_IGMP_SOURCES)
     data["group"] = _ipv4_bytes(raw, 4)
+    data["max_response_code"] = raw[1]
     data["suppress"] = bool(flags & 0x08)
     data["querier_robustness"] = flags & 0x07
     data["querier_query_interval"] = raw[9]

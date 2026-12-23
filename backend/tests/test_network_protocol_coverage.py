@@ -376,28 +376,85 @@ class TestSTPDecoder:
 def _igmp_ip_packet(layer, dst: str = "224.0.0.1"):
     from scapy.all import Ether, IP
 
-    return Ether() / IP(src="10.0.0.5", dst=dst, proto=2) / layer
+    return Ether() / IP(src="10.0.0.5", dst=dst, proto=2, ttl=1) / layer
 
 
-def _igmp_query_v3(gaddr: str = "239.1.2.5", sources=None):
-    from scapy.contrib.igmpv3 import IGMPv3, IGMPv3mq
+def _igmp_checksum(message: bytes) -> bytes:
+    from scapy.utils import checksum
 
-    sources = sources or ["10.0.0.5"]
-    return IGMPv3(type=0x11, mrcode=10) / IGMPv3mq(
-        gaddr=gaddr, resv=0, s=0, qrv=2, qqic=10,
-        numsrc=len(sources), srcaddrs=sources,
+    raw = bytearray(message)
+    raw[2:4] = b"\x00\x00"
+    raw[2:4] = checksum(bytes(raw)).to_bytes(2, "big")
+    return bytes(raw)
+
+
+def _ipv4_packed(address: str) -> bytes:
+    from ipaddress import IPv4Address
+
+    return IPv4Address(address).packed
+
+
+def _igmp_v3_query_bytes(
+    gaddr: str = "239.1.2.5",
+    sources=None,
+    max_response_code: int = 10,
+    qrv: int = 2,
+    qqic: int = 10,
+    suppress: bool = False,
+) -> bytes:
+    sources = list(sources or ["10.0.0.5"])
+    flags = (0x08 if suppress else 0) | (qrv & 0x07)
+    body = (
+        bytes([0x11, max_response_code & 0xFF, 0, 0])
+        + _ipv4_packed(gaddr)
+        + bytes([flags, qqic & 0xFF])
+        + len(sources).to_bytes(2, "big")
+        + b"".join(_ipv4_packed(src) for src in sources)
+    )
+    return _igmp_checksum(body)
+
+
+def _igmp_v3_record(rtype: int, group: str, sources=()) -> bytes:
+    sources = list(sources)
+    return (
+        bytes([rtype, 0])
+        + len(sources).to_bytes(2, "big")
+        + _ipv4_packed(group)
+        + b"".join(_ipv4_packed(src) for src in sources)
     )
 
 
-def _igmp_report_v3(records):
-    from scapy.contrib.igmpv3 import IGMPv3, IGMPv3mr
+def _igmp_v3_report_bytes(records) -> bytes:
+    records = list(records)
+    header = bytes([0x22, 0, 0, 0, 0, 0]) + len(records).to_bytes(2, "big")
+    return _igmp_checksum(header + b"".join(records))
 
-    return IGMPv3(type=0x22, mrcode=0) / IGMPv3mr(records=records)
+
+def _igmp_raw_packet(payload: bytes, dst: str = "224.0.0.1"):
+    from scapy.all import Ether, IP, Raw
+
+    return Ether() / IP(src="10.0.0.5", dst=dst, proto=2, ttl=1) / Raw(payload)
+
+
+def _igmp_query_v3(gaddr: str = "239.1.2.5", sources=None):
+    return _igmp_v3_query_bytes(gaddr=gaddr, sources=sources)
+
+
+def _igmp_report_v3(records):
+    return _igmp_v3_report_bytes(records)
+
+
+def _igmp_layer():
+    try:
+        from scapy.layers import igmp as module
+    except ImportError:
+        from scapy.contrib import igmp as module
+    return module
 
 
 class TestIGMPDecoder:
     def test_v1_and_v2_queries(self):
-        from scapy.contrib.igmp import IGMP
+        IGMP = _igmp_layer().IGMP
 
         decoder = IGMPDecoder()
         raw = _raw(_igmp_ip_packet(
@@ -428,7 +485,7 @@ class TestIGMPDecoder:
         }
 
     def test_v1_report_v2_report_and_leave(self):
-        from scapy.contrib.igmp import IGMP
+        IGMP = _igmp_layer().IGMP
 
         decoder = IGMPDecoder()
         v1_report = decoder.decode_packet(_raw(_igmp_ip_packet(
@@ -456,7 +513,7 @@ class TestIGMPDecoder:
         }
 
     def test_v3_query_extracts_querier_params_and_sources(self):
-        raw = _raw(_igmp_ip_packet(_igmp_query_v3()))
+        raw = _raw(_igmp_raw_packet(_igmp_query_v3()))
         frames = IGMPDecoder().decode_packet(raw)
         assert len(frames) == 1
         data = frames[0].data
@@ -474,19 +531,11 @@ class TestIGMPDecoder:
         }
 
     def test_v3_report_extracts_group_records(self):
-        from scapy.contrib.igmpv3 import IGMPv3gr
-
-        layer = _igmp_report_v3([
-            IGMPv3gr(
-                rtype=1, auxdlen=0, numsrc=1,
-                maddr="239.1.2.4", srcaddrs=["10.0.0.5"],
-            ),
-            IGMPv3gr(
-                rtype=4, auxdlen=0, numsrc=0,
-                maddr="239.9.9.9", srcaddrs=[],
-            ),
+        payload = _igmp_report_v3([
+            _igmp_v3_record(1, "239.1.2.4", ["10.0.0.5"]),
+            _igmp_v3_record(4, "239.9.9.9"),
         ])
-        raw = _raw(_igmp_ip_packet(layer, dst="224.0.0.22"))
+        raw = _raw(_igmp_raw_packet(payload, dst="224.0.0.22"))
         data = IGMPDecoder().decode_packet(raw)[0].data
         assert data == {
             "type": 34,
@@ -511,21 +560,21 @@ class TestIGMPDecoder:
         }
 
     def test_v3_sources_are_capped_with_count_preserved(self):
-        from scapy.contrib.igmpv3 import IGMPv3gr
-
-        sources = [f"10.0.0.{i}" for i in range(1, 81)]
-        layer = _igmp_report_v3([
-            IGMPv3gr(rtype=1, auxdlen=0, numsrc=len(sources), maddr="239.1.2.4", srcaddrs=sources),
+        sources = [f"10.0.0.{i}" for i in range(1, 131)]
+        payload = _igmp_report_v3([
+            _igmp_v3_record(1, "239.1.2.4", sources),
         ])
-        data = IGMPDecoder().decode_packet(_raw(_igmp_ip_packet(layer, dst="224.0.0.22")))[0].data
+        data = IGMPDecoder().decode_packet(
+            _raw(_igmp_raw_packet(payload, dst="224.0.0.22"))
+        )[0].data
         record = data["records"][0]
-        assert record["source_count"] == 80
+        assert record["source_count"] == 130
         assert len(record["sources"]) == 64
         assert record["sources_truncated"] is True
 
     def test_unknown_type_and_non_igmp_rejection(self):
         from scapy.all import Ether, ICMP, IP, IPv6, TCP, UDP
-        from scapy.contrib.igmp import IGMP
+        IGMP = _igmp_layer().IGMP
 
         decoder = IGMPDecoder()
         unknown = decoder.decode_packet(_raw(_igmp_ip_packet(
@@ -548,7 +597,7 @@ class TestIGMPDecoder:
         assert decoder.decode_packet(malformed) == []
 
     def test_engine_emits_igmp_frame_and_summary(self):
-        from scapy.contrib.igmp import IGMP
+        IGMP = _igmp_layer().IGMP
 
         engine = NetworkEngine(interface="eth0")
         asyncio.run(engine._handle_packet(_raw(_igmp_ip_packet(
@@ -563,7 +612,7 @@ class TestIGMPDecoder:
         assert len(frames) == 1
         assert frames[0]["data"]["type_name"] == "membership_report_v2"
 
-        asyncio.run(engine._handle_packet(_raw(_igmp_ip_packet(
+        asyncio.run(engine._handle_packet(_raw(_igmp_raw_packet(
             _igmp_report_v3([]), dst="224.0.0.22"
         ))))
         assert any(
