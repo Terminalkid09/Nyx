@@ -5,14 +5,16 @@ from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 
 from core.network.capture import RawPacket
-from core.network.protocols.base import FiveTuple, TCPStream
+from core.network.protocols.base import FiveTuple, TCPStream, UDPFlow
 from core.network.protocols.scapy_adapters import (
+    DNSDecoder,
+    DHCPv6Decoder,
     ICMPv6Decoder,
     STPDecoder,
     IGMPDecoder,
 )
 from core.network.protocols.smb import SMBDecoder
-from core.network.reassemble import TCPFrame
+from core.network.reassemble import TCPFrame, UDPPacket
 from modules.network.engine import NetworkEngine
 
 
@@ -619,6 +621,288 @@ class TestIGMPDecoder:
             f["frame_type"] == "igmp" and f["data"]["type_name"] == "membership_report_v3"
             for f in engine.recent_frames
         )
+
+
+def _dns_query_payload(name: str = "example.com") -> bytes:
+    import struct
+
+    header = struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0)
+    qname = b"".join(
+        bytes([len(label)]) + label.encode()
+        for label in name.split(".")
+    ) + b"\x00"
+    return header + qname + struct.pack(">HH", 1, 1)
+
+
+def _dns_udp_flow(sport: int, dport: int, payload: bytes, dst: str = "8.8.8.8") -> UDPFlow:
+    flow = UDPFlow(five_tuple=FiveTuple("10.0.0.5", dst, sport, dport, 17))
+    flow.packets.append(UDPPacket(
+        payload=payload,
+        timestamp=datetime(2026, 1, 2, 3, 4, 5),
+        length=len(payload),
+    ))
+    return flow
+
+
+class TestDNSServiceLabels:
+    def test_ports_cover_lan_services(self):
+        assert DNSDecoder().ports == {53, 5353, 5355}
+
+    def test_udp_frames_include_service_label(self):
+        payload = _dns_query_payload()
+        cases = [
+            (53000, 53, "dns"),
+            (5353, 5353, "mdns"),
+            (5353, 53000, "mdns"),
+            (53000, 5355, "llmnr"),
+            (5355, 53000, "llmnr"),
+        ]
+        for sport, dport, service in cases:
+            flow = _dns_udp_flow(sport, dport, payload)
+            decoder = DNSDecoder()
+            assert decoder.can_decode(flow) is True
+            frames = list(decoder.decode(flow))
+            assert len(frames) == 1
+            assert frames[0].frame_type == "dns"
+            assert frames[0].data["service"] == service
+            assert frames[0].data["questions"][0]["name"] == "example.com"
+
+    def test_dns_over_tcp_is_port_53_only(self):
+        inner = _dns_query_payload("ab")
+        framed = len(inner).to_bytes(2, "big") + inner
+        frame = TCPFrame(
+            seq_start=1000,
+            seq_end=1000 + len(framed),
+            payload=framed,
+            flags=0x18,
+            timestamp=datetime(2026, 1, 2, 3, 4, 5),
+            is_client=True,
+        )
+        for port in (5353, 5355):
+            stream = TCPStream(
+                five_tuple=FiveTuple("10.0.0.5", "10.0.0.9", 50000, port, 6),
+                frames=[frame],
+            )
+            decoder = DNSDecoder()
+            assert decoder.can_decode(stream) is False
+            assert list(decoder.decode(stream)) == []
+
+        tcp53 = TCPStream(
+            five_tuple=FiveTuple("10.0.0.5", "10.0.0.9", 50000, 53, 6),
+            frames=[frame],
+        )
+        frames = list(DNSDecoder().decode(tcp53))
+        assert len(frames) == 1
+        assert frames[0].data["service"] == "dns"
+
+    def test_malformed_payloads_on_lan_ports_rejected(self):
+        for port in (5353, 5355):
+            flow = _dns_udp_flow(53000, port, b"\x00" * 40)
+            decoder = DNSDecoder()
+            assert decoder.can_decode(flow) is False
+            assert list(decoder.decode(flow)) == []
+
+    def test_engine_decodes_mdns_and_llmnr_frames(self):
+        from scapy.all import Ether, IP, UDP
+
+        engine = NetworkEngine(interface="eth0")
+        payload = _dns_query_payload("printer.local")
+        cases = [
+            (5353, "224.0.0.251", "mdns"),
+            (5355, "224.0.0.252", "llmnr"),
+        ]
+        for port, dst, _ in cases:
+            pkt = (
+                Ether()
+                / IP(src="10.0.0.5", dst=dst)
+                / UDP(sport=53000, dport=port)
+                / payload
+            )
+            asyncio.run(engine._handle_packet(_raw(pkt)))
+
+        frames = [f for f in engine.recent_frames if f["frame_type"] == "dns"]
+        assert [f["data"]["service"] for f in frames] == ["mdns", "llmnr"]
+        summaries = [
+            p for p in engine.recent_packets
+            if p.get("service") in ("mdns", "llmnr")
+        ]
+        assert [p["service"] for p in summaries] == ["mdns", "llmnr"]
+        assert all(p["proto"] == "udp" for p in summaries)
+
+
+def _dhcpv6_options_bytes(*options) -> bytes:
+    return b"".join(
+        code.to_bytes(2, "big") + len(value).to_bytes(2, "big") + value
+        for code, value in options
+    )
+
+
+def _dhcpv6_message(msg_type: int, txid: int = 0x123456, options: bytes = b"") -> bytes:
+    return bytes([msg_type]) + int(txid).to_bytes(3, "big") + options
+
+
+def _dhcpv6_relay(inner: bytes, hop_count: int = 0) -> bytes:
+    header = bytes([12, hop_count]) + b"\x00" * 32
+    options = _dhcpv6_options_bytes((9, inner))
+    return header + options
+
+
+def _dhcpv6_flow(payload: bytes, sport: int = 546, dport: int = 547) -> UDPFlow:
+    flow = UDPFlow(five_tuple=FiveTuple("fe80::1", "ff02::1:2", sport, dport, 17))
+    flow.packets.append(UDPPacket(
+        payload=payload,
+        timestamp=datetime(2026, 1, 2, 3, 4, 5),
+        length=len(payload),
+    ))
+    return flow
+
+
+class TestDHCPv6Decoder:
+    def test_solicit_extracts_header_duid_and_ignores_ia_payload(self):
+        client_duid = bytes.fromhex("00030001aabbccddeeff")
+        ia_na = bytes.fromhex("00030001000000010000009600000000")
+        payload = _dhcpv6_message(
+            1, 0x123456,
+            _dhcpv6_options_bytes((1, client_duid), (3, ia_na)),
+        )
+        flow = _dhcpv6_flow(payload)
+        decoder = DHCPv6Decoder()
+        assert decoder.name == "dhcpv6"
+        assert decoder.ports == {546, 547}
+        assert decoder.can_decode(flow) is True
+        frames = list(decoder.decode(flow))
+        assert len(frames) == 1
+        frame = frames[0]
+        assert frame.frame_type == "dhcpv6"
+        assert frame.data == {
+            "msg_type": 1,
+            "msg_type_name": "solicit",
+            "transaction_id": "123456",
+            "client_duid": "00030001aabbccddeeff",
+            "server_duid": None,
+        }
+        assert "options" not in frame.data
+        assert "ia_na" not in frame.data
+        assert frame.raw_ref == payload
+
+    def test_advertise_and_reply_return_both_duids(self):
+        client_duid = bytes.fromhex("0001000112345678001122334455")
+        server_duid = bytes.fromhex("0002000000090c0102030405")
+        options = _dhcpv6_options_bytes((1, client_duid), (2, server_duid))
+        for msg_type, name, txid in [
+            (2, "advertise", 0xABCDEF),
+            (7, "reply", 0x000001),
+        ]:
+            payload = _dhcpv6_message(msg_type, txid, options)
+            frame = list(DHCPv6Decoder().decode(_dhcpv6_flow(payload, 547, 546)))[0]
+            assert frame.data == {
+                "msg_type": msg_type,
+                "msg_type_name": name,
+                "transaction_id": f"{txid:06x}",
+                "client_duid": client_duid.hex(),
+                "server_duid": server_duid.hex(),
+            }
+
+    def test_known_message_type_names(self):
+        expected = {
+            1: "solicit",
+            2: "advertise",
+            3: "request",
+            4: "confirm",
+            5: "renew",
+            6: "rebind",
+            7: "reply",
+            8: "release",
+            9: "decline",
+            10: "reconfigure",
+            11: "information_request",
+        }
+        for msg_type, name in expected.items():
+            frame = list(DHCPv6Decoder().decode(_dhcpv6_flow(
+                _dhcpv6_message(msg_type)
+            )))[0]
+            assert frame.data["msg_type"] == msg_type
+            assert frame.data["msg_type_name"] == name
+
+    def test_relay_forward_extracts_inner_client_metadata(self):
+        client_duid = bytes.fromhex("00030001aabbccddeeff")
+        inner = _dhcpv6_message(
+            1, 0x654321, _dhcpv6_options_bytes((1, client_duid))
+        )
+        payload = _dhcpv6_relay(inner)
+        frame = list(DHCPv6Decoder().decode(_dhcpv6_flow(payload)))[0]
+        assert frame.data == {
+            "msg_type": 12,
+            "msg_type_name": "relay_forward",
+            "transaction_id": "654321",
+            "client_duid": client_duid.hex(),
+            "server_duid": None,
+        }
+
+    def test_duid_is_capped_and_malformed_or_non_udp_rejected(self):
+        oversized = b"\x00" * 131
+        frame = list(DHCPv6Decoder().decode(_dhcpv6_flow(_dhcpv6_message(
+            1, 0x000002, _dhcpv6_options_bytes((1, oversized))
+        ))))[0]
+        assert frame.data["client_duid"] is None
+
+        decoder = DHCPv6Decoder()
+        for payload in [
+            b"",
+            b"\x01\x00\x00",
+            bytes([99]) + b"\x00\x00\x00",
+            _dhcpv6_message(99),
+            _dhcpv6_relay(_dhcpv6_message(1))[:20],
+        ]:
+            flow = _dhcpv6_flow(payload)
+            assert decoder.can_decode(flow) is False
+            assert list(decoder.decode(flow)) == []
+
+        stream = TCPStream(five_tuple=FiveTuple("fe80::1", "ff02::1:2", 50000, 547, 6))
+        assert decoder.can_decode(stream) is False
+        assert list(decoder.decode(stream)) == []
+
+    def test_truncated_option_does_not_crash(self):
+        payload = _dhcpv6_message(
+            1, 0x000003,
+            (1).to_bytes(2, "big") + (100).to_bytes(2, "big") + b"\x00\x03",
+        )
+        frames = list(DHCPv6Decoder().decode(_dhcpv6_flow(payload)))
+        assert len(frames) == 1
+        assert frames[0].data["client_duid"] is None
+        assert frames[0].data["transaction_id"] == "000003"
+
+    def test_engine_decodes_dhcpv6_ipv6_packet(self):
+        from scapy.all import Ether, IPv6, UDP
+
+        client_duid = bytes.fromhex("00030001aabbccddeeff")
+        payload = _dhcpv6_message(
+            1, 0x123456, _dhcpv6_options_bytes((1, client_duid))
+        )
+        pkt = (
+            Ether()
+            / IPv6(src="fe80::1", dst="ff02::1:2")
+            / UDP(sport=546, dport=547)
+            / payload
+        )
+        engine = NetworkEngine(interface="eth0")
+        asyncio.run(engine._handle_packet(_raw(pkt)))
+
+        summary = engine.recent_packets[-1]
+        assert summary["proto"] == "udp"
+        assert summary["service"] == "dhcpv6"
+        assert summary["sport"] == 546
+        assert summary["dport"] == 547
+        frames = [f for f in engine.recent_frames if f["frame_type"] == "dhcpv6"]
+        assert len(frames) == 1
+        assert frames[0]["data"] == {
+            "msg_type": 1,
+            "msg_type_name": "solicit",
+            "transaction_id": "123456",
+            "client_duid": "00030001aabbccddeeff",
+            "server_duid": None,
+        }
+        assert "options" not in frames[0]["data"]
 
 
 class TestNetworkProtocolCoverageAPI:

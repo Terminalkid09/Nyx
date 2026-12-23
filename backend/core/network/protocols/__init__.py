@@ -4,6 +4,7 @@ from core.network.protocols.base import ProtocolDecoder, ProtocolFrame, FiveTupl
 from core.network.protocols.scapy_adapters import (
     DNSDecoder,
     DHCPDecoder,
+    DHCPv6Decoder,
     ARPDecoder,
     ICMPDecoder,
     ICMPv6Decoder,
@@ -16,6 +17,7 @@ from core.network.protocols.smb import SMBDecoder
 _DECODERS: list[type[ProtocolDecoder]] = [
     DNSDecoder,
     DHCPDecoder,
+    DHCPv6Decoder,
     ARPDecoder,
     ICMPDecoder,
     ICMPv6Decoder,
@@ -43,6 +45,7 @@ __all__ = [
     "FiveTuple",
     "DNSDecoder",
     "DHCPDecoder",
+    "DHCPv6Decoder",
     "ARPDecoder",
     "ICMPDecoder",
     "ICMPv6Decoder",

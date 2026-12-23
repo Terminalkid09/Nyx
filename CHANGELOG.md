@@ -34,6 +34,12 @@ All notable, user-visible changes to Nyx. Format follows
   expose version, groups, v3 querier fields and group records with bounded
   source lists (64 addresses, full count preserved) and no payloads. Packet
   summaries label them as `proto` `stp` and `igmp`.
+- **DNS service labels and DHCPv6 passive metadata.** DNS decoding now runs on
+  UDP 5353 (mDNS) and UDP 5355 (LLMNR) besides port 53, and DNS frames include
+  a `service` field (`dns`, `mdns`, `llmnr`); DNS over TCP stays on port 53.
+  DHCPv6 on UDP 546/547 exposes only message type/name, hex transaction ID and
+  hex client/server DUIDs (capped at 130 bytes), never leases, IA options or
+  payloads.
 - **WiFi AP routing and join controls.** The MITM screen exposes the AP SSID,
   WPA passphrase, an open-network option and an optional MAC allowlist, plus a
   **Scan nearby** list fed by `GET /api/mitm/wifi/networks` (`iw` on Linux,

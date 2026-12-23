@@ -48,12 +48,24 @@ def _as_list(value):
 
 
 class DNSDecoder(ProtocolDecoder):
-    """DNS via scapy — UDP datagrams (port 53) and DNS-over-TCP streams."""
+    """DNS via scapy — UDP 53/5353/5355 and DNS-over-TCP on port 53."""
 
     name = "dns"
-    ports = {53}
+    ports = {53, 5353, 5355}
+
+    @staticmethod
+    def _service(stream: TCPStream | UDPFlow) -> str:
+        five = stream.five_tuple
+        ports = (five.src_port, five.dst_port)
+        if 5353 in ports:
+            return "mdns"
+        if 5355 in ports:
+            return "llmnr"
+        return "dns"
 
     def can_decode(self, stream: TCPStream | UDPFlow) -> bool:
+        if isinstance(stream, TCPStream) and self._service(stream) != "dns":
+            return False
         return self._first_dns(stream) is not None
 
     def _parse(self, payload: bytes) -> Optional["object"]:
@@ -121,6 +133,9 @@ class DNSDecoder(ProtocolDecoder):
         byte stream and ignores ``start`` — DNS-over-TCP streams are rare and
         short.
         """
+        service = self._service(stream)
+        if isinstance(stream, TCPStream) and service != "dns":
+            return
         if isinstance(stream, UDPFlow):
             local = max(0, start - stream.trimmed)
             payloads = ((p.payload, p.timestamp) for p in stream.packets[local:])
@@ -163,6 +178,7 @@ class DNSDecoder(ProtocolDecoder):
                     "answers": answers,
                     "qdcount": dns.qdcount,
                     "ancount": dns.ancount,
+                    "service": service,
                 },
                 raw_ref=payload,
                 five_tuple=stream.five_tuple,
@@ -234,6 +250,112 @@ class DHCPDecoder(ProtocolDecoder):
                     "message_type": msg_type,
                     "options": opts,
                 },
+                raw_ref=pkt.payload,
+                five_tuple=stream.five_tuple,
+            )
+
+
+_DHCPV6_MSG_TYPE_NAMES = {
+    1: "solicit",
+    2: "advertise",
+    3: "request",
+    4: "confirm",
+    5: "renew",
+    6: "rebind",
+    7: "reply",
+    8: "release",
+    9: "decline",
+    10: "reconfigure",
+    11: "information_request",
+    12: "relay_forward",
+    13: "relay_reply",
+}
+
+_MAX_DUID_BYTES = 130
+_MAX_DHCPV6_RELAY_DEPTH = 2
+
+
+def _dhcpv6_options(payload: bytes, offset: int, wanted: set[int]) -> dict[int, bytes]:
+    found: dict[int, bytes] = {}
+    pos = offset
+    while pos + 4 <= len(payload):
+        code = int.from_bytes(payload[pos:pos + 2], "big")
+        length = int.from_bytes(payload[pos + 2:pos + 4], "big")
+        pos += 4
+        if length > len(payload) - pos:
+            break
+        if code in wanted and code not in found:
+            found[code] = payload[pos:pos + length]
+        pos += length
+    return found
+
+
+def _dhcpv6_duid_hex(value: Optional[bytes]) -> Optional[str]:
+    if not value or len(value) > _MAX_DUID_BYTES:
+        return None
+    return value.hex()
+
+
+def _parse_dhcpv6_metadata(payload: bytes, depth: int = 0) -> Optional[dict]:
+    if not payload or len(payload) < 4:
+        return None
+    msg_type = payload[0]
+    msg_type_name = _DHCPV6_MSG_TYPE_NAMES.get(msg_type)
+    if msg_type_name is None:
+        return None
+    transaction_id = None
+    client_duid = None
+    server_duid = None
+    if msg_type in (12, 13):
+        if len(payload) < 34:
+            return None
+        options = _dhcpv6_options(payload, 34, {1, 2, 9})
+        client_duid = _dhcpv6_duid_hex(options.get(1))
+        server_duid = _dhcpv6_duid_hex(options.get(2))
+        relay_message = options.get(9)
+        if relay_message is not None and depth < _MAX_DHCPV6_RELAY_DEPTH:
+            inner = _parse_dhcpv6_metadata(relay_message, depth + 1)
+            if inner is not None:
+                transaction_id = inner["transaction_id"]
+                client_duid = client_duid or inner["client_duid"]
+                server_duid = server_duid or inner["server_duid"]
+    else:
+        transaction_id = payload[1:4].hex()
+        options = _dhcpv6_options(payload, 4, {1, 2})
+        client_duid = _dhcpv6_duid_hex(options.get(1))
+        server_duid = _dhcpv6_duid_hex(options.get(2))
+    return {
+        "msg_type": msg_type,
+        "msg_type_name": msg_type_name,
+        "transaction_id": transaction_id,
+        "client_duid": client_duid,
+        "server_duid": server_duid,
+    }
+
+
+class DHCPv6Decoder(ProtocolDecoder):
+    """DHCPv6 via a bounded metadata parser — UDP ports 546/547."""
+
+    name = "dhcpv6"
+    ports = {546, 547}
+
+    def can_decode(self, stream: TCPStream | UDPFlow) -> bool:
+        if not isinstance(stream, UDPFlow) or not stream.packets:
+            return False
+        return _parse_dhcpv6_metadata(stream.packets[0].payload) is not None
+
+    def decode(self, stream: TCPStream | UDPFlow, start: int = 0) -> Iterator[ProtocolFrame]:
+        if not isinstance(stream, UDPFlow):
+            return
+        local = max(0, start - stream.trimmed)
+        for pkt in stream.packets[local:]:
+            data = _parse_dhcpv6_metadata(pkt.payload)
+            if data is None:
+                continue
+            yield ProtocolFrame(
+                frame_type="dhcpv6",
+                timestamp=pkt.timestamp,
+                data=data,
                 raw_ref=pkt.payload,
                 five_tuple=stream.five_tuple,
             )
@@ -803,6 +925,7 @@ class IGMPDecoder(ProtocolDecoder):
 __all__ = [
     "DNSDecoder",
     "DHCPDecoder",
+    "DHCPv6Decoder",
     "ARPDecoder",
     "ICMPDecoder",
     "ICMPv6Decoder",
