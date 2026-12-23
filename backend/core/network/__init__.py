@@ -22,6 +22,7 @@ from core.network.protocols import (
     ICMPDecoder,
     ICMPv6Decoder,
     QUICDecoder,
+    SMBDecoder,
     load_all_decoders,
     register_decoder,
 )
@@ -57,6 +58,7 @@ __all__ = [
     "ICMPDecoder",
     "ICMPv6Decoder",
     "QUICDecoder",
+    "SMBDecoder",
     "load_all_decoders",
     "register_decoder",
     "PCAPWriter",

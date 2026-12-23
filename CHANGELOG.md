@@ -22,6 +22,12 @@ All notable, user-visible changes to Nyx. Format follows
   `service` label for DNS, mDNS, LLMNR, DHCP, DHCPv6, QUIC and SMB ports; the
   default capture filter stays `tcp or udp or arp or icmp` and new protocols
   are opt-in.
+- **SMB passive metadata.** SMB1/SMB2 traffic on TCP 139/445 is decoded from
+  NetBIOS-framed messages and aggregated per TCP connection: dialect,
+  command/status counts, message/byte counts, username/domain and share names
+  (payloads are never stored). New `GET /api/network/smb`,
+  `GET /api/sensors/{id}/smb` and the `smb_connections` status counter mirror
+  the QUIC connection model.
 - **WiFi AP routing and join controls.** The MITM screen exposes the AP SSID,
   WPA passphrase, an open-network option and an optional MAC allowlist, plus a
   **Scan nearby** list fed by `GET /api/mitm/wifi/networks` (`iw` on Linux,

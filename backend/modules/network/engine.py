@@ -27,6 +27,7 @@ from core.network.manipulate import PacketManipulator
 from core.network.reassemble import TCPReassembler, UDPFlowTracker, TCPStream
 from core.network.protocols import load_all_decoders, ProtocolDecoder, ProtocolFrame
 from core.network.protocols.quic import QUICDecoder
+from core.network.protocols.smb import SMBDecoder
 from core.network.protocols.scapy_adapters import get_icmpv6_layer
 from core.network.protocols.base import FiveTuple
 from core.network.pcap import PCAPWriter
@@ -206,6 +207,9 @@ class NetworkEngine:
         # QUIC connection summaries are one row per DCID seen — they need the
         # same bound as the stream tables, or they grow for the whole capture.
         self.max_quic_connections = 500
+        self.smb_connections: Dict[str, dict] = {}
+        self._smb_frame_rows: Dict[str, dict] = {}
+        self.max_smb_connections = 500
         self._last_sweep = datetime.now()
 
     @staticmethod
@@ -514,45 +518,62 @@ class NetworkEngine:
                     self._decode_checkpoints.pop(self._ft_key(v.five_tuple), None)
                     del table[k]
 
-        # 3) QUIC summaries + their in-place frame rows.
+        # 3) Aggregated connection summaries + their in-place frame rows.
         self._evict_quic(now)
+        self._evict_smb(now)
 
-    def _evict_quic(self, now: datetime) -> None:
-        """Bound the QUIC connection tables (idle timeout + hard cap).
+    @staticmethod
+    def _connection_seen(row: dict) -> Optional[datetime]:
+        raw = row.get("last_seen") or row.get("first_seen")
+        if not raw:
+            return None
+        try:
+            seen = datetime.fromisoformat(raw)
+        except (TypeError, ValueError):
+            return None
+        return seen.replace(tzinfo=None) if seen.tzinfo else seen
 
-        ``quic_connections`` and ``_quic_frame_rows`` used to grow for the
-        whole capture: one entry per DCID ever seen. ``recent_frames`` is
-        already bounded, so dropping a key only means a connection that
-        reappears later gets a fresh row.
-        """
-        def _seen(row: dict) -> Optional[datetime]:
-            raw = row.get("last_seen") or row.get("first_seen")
-            if not raw:
-                return None
-            try:
-                seen = datetime.fromisoformat(raw)
-            except (TypeError, ValueError):
-                return None
-            # Rows carry flow timestamps; compare naive-to-naive.
-            return seen.replace(tzinfo=None) if seen.tzinfo else seen
-
+    def _evict_connection_table(
+        self,
+        connections: Dict[str, dict],
+        rows: Dict[str, dict],
+        max_count: int,
+        now: datetime,
+    ) -> None:
         idle = timedelta(seconds=self.stream_idle_timeout)
         dead = [
-            conn_id for conn_id, row in self.quic_connections.items()
-            if (seen := _seen(row)) is not None and now - seen > idle
+            conn_id for conn_id, row in connections.items()
+            if (seen := self._connection_seen(row)) is not None
+            and now - seen > idle
         ]
-        overflow = (
-            len(self.quic_connections) - len(dead) - self.max_quic_connections
-        )
+        overflow = len(connections) - len(dead) - max_count
         if overflow > 0:
             oldest = sorted(
-                (cid for cid in self.quic_connections if cid not in dead),
-                key=lambda cid: _seen(self.quic_connections[cid]) or datetime.min,
+                (cid for cid in connections if cid not in dead),
+                key=lambda cid: self._connection_seen(connections[cid]) or datetime.min,
             )[:overflow]
             dead.extend(oldest)
         for conn_id in dead:
-            self.quic_connections.pop(conn_id, None)
-            self._quic_frame_rows.pop(conn_id, None)
+            connections.pop(conn_id, None)
+            rows.pop(conn_id, None)
+
+    def _evict_quic(self, now: datetime) -> None:
+        """Bound the QUIC connection tables (idle timeout + hard cap)."""
+        self._evict_connection_table(
+            self.quic_connections,
+            self._quic_frame_rows,
+            self.max_quic_connections,
+            now,
+        )
+
+    def _evict_smb(self, now: datetime) -> None:
+        """Bound the SMB connection tables (idle timeout + hard cap)."""
+        self._evict_connection_table(
+            self.smb_connections,
+            self._smb_frame_rows,
+            self.max_smb_connections,
+            now,
+        )
 
     async def _handle_stream(self, stream: TCPStream) -> None:
         # TLS SNI label — metadata only, full TLS/HTTP parsing is mitmproxy's.
@@ -574,6 +595,9 @@ class NetworkEngine:
                     continue
             except Exception as e:
                 logger.debug("Decoder can_decode error (%s): %s", decoder.name, e)
+                continue
+            if isinstance(decoder, SMBDecoder):
+                await self._handle_smb_stream(stream, decoder)
                 continue
             try:
                 for frame in decoder.decode(stream):
@@ -638,14 +662,49 @@ class NetworkEngine:
                 "last_seen": flow.last_seen.isoformat() if getattr(flow, "last_seen", None) else None,
                 "five_tuple": _ft_dict(frame.five_tuple) if frame.five_tuple else None,
             }
-            row = self._quic_frame_rows.get(conn_id)
-            if row is None:
-                await self._emit_frame(frame)
-                if self.recent_frames and self.recent_frames[-1].get("frame_type") == "quic":
-                    self._quic_frame_rows[conn_id] = self.recent_frames[-1]
-            else:
-                # Same object the UI/REST already saw — mutate, don't append.
-                row["data"] = frame.data
+            await self._upsert_aggregated_row(frame, conn_id, self._quic_frame_rows)
+
+    async def _handle_smb_stream(self, stream, decoder: SMBDecoder) -> None:
+        try:
+            summaries = list(decoder.decode(stream, aggregate=True))
+        except Exception as e:
+            logger.debug("SMB aggregate decode error: %s", e)
+            return
+        for frame in summaries:
+            conn_id = frame.data.get("conn_id")
+            if not conn_id:
+                continue
+            self.smb_connections[conn_id] = {
+                "conn_id": conn_id,
+                "version": frame.data.get("version"),
+                "dialect": frame.data.get("dialect"),
+                "message_count": frame.data.get("message_count", 0),
+                "bytes": frame.data.get("bytes", 0),
+                "commands": frame.data.get("commands", {}),
+                "statuses": frame.data.get("statuses", {}),
+                "username": frame.data.get("username"),
+                "domain": frame.data.get("domain"),
+                "shares": frame.data.get("shares", []),
+                "note": frame.data.get("note"),
+                "first_seen": frame.timestamp.isoformat() if frame.timestamp else None,
+                "last_seen": stream.last_seen.isoformat() if getattr(stream, "last_seen", None) else None,
+                "five_tuple": _ft_dict(frame.five_tuple) if frame.five_tuple else None,
+            }
+            await self._upsert_aggregated_row(frame, conn_id, self._smb_frame_rows)
+
+    async def _upsert_aggregated_row(
+        self,
+        frame: ProtocolFrame,
+        conn_id: str,
+        rows: Dict[str, dict],
+    ) -> None:
+        row = rows.get(conn_id)
+        if row is None:
+            await self._emit_frame(frame)
+            if self.recent_frames and self.recent_frames[-1].get("frame_type") == frame.frame_type:
+                rows[conn_id] = self.recent_frames[-1]
+        else:
+            row["data"] = frame.data
 
     async def _emit_frame(self, frame: ProtocolFrame) -> None:
         if frame is None:

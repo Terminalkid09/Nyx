@@ -221,6 +221,7 @@ class NetworkStatus(BaseModel):
     arp_detector: Optional[dict] = None
     # Aggregated QUIC connection summaries (one row per DCID, not per datagram).
     quic_connections: int = 0
+    smb_connections: int = 0
     # "live" | "stopped" | "import" | "idle" — the read endpoints serve the
     # last stopped capture or the import engine while no capture is running.
     mode: str = "idle"
@@ -440,6 +441,7 @@ async def get_status():
             if engine is not None and hasattr(engine, "arp_detector") else None
         ),
         quic_connections=len(getattr(read_engine, "quic_connections", {}) or {}),
+        smb_connections=len(getattr(read_engine, "smb_connections", {}) or {}),
         mode=mode,
         import_file=(_import_meta or {}).get("filename"),
         import_packets=(_import_meta or {}).get("packets", 0),
@@ -454,6 +456,20 @@ async def get_quic_connections():
     if not engine:
         return []
     conns = getattr(engine, "quic_connections", None) or {}
+    return sorted(
+        conns.values(),
+        key=lambda c: c.get("last_seen") or c.get("first_seen") or "",
+        reverse=True,
+    )
+
+
+@router.get("/smb")
+async def get_smb_connections():
+    """Aggregated SMB connection summaries — metadata only, one entry per TCP connection."""
+    engine = _read_engine()
+    if not engine:
+        return []
+    conns = getattr(engine, "smb_connections", None) or {}
     return sorted(
         conns.values(),
         key=lambda c: c.get("last_seen") or c.get("first_seen") or "",

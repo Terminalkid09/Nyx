@@ -1,11 +1,14 @@
 """Coverage for expanded passive capture protocols (Issue #7)."""
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 
 from core.network.capture import RawPacket
+from core.network.protocols.base import FiveTuple, TCPStream
 from core.network.protocols.scapy_adapters import ICMPv6Decoder
+from core.network.protocols.smb import SMBDecoder
+from core.network.reassemble import TCPFrame
 from modules.network.engine import NetworkEngine
 
 
@@ -240,3 +243,317 @@ class TestNetworkProtocolCoverageAPI:
         body = resp.json()
         assert body["running"] is False
         assert "frames_buffered" in body
+        assert body["smb_connections"] == 0
+
+
+def _nbt(payload: bytes, msg_type: int = 0x00) -> bytes:
+    return bytes([msg_type]) + len(payload).to_bytes(3, "big") + payload
+
+
+def _tcp_frame(payload: bytes, is_client: bool = True, seq: int = 1000, ts=None) -> TCPFrame:
+    return TCPFrame(
+        seq_start=seq,
+        seq_end=seq + len(payload),
+        payload=payload,
+        flags=0x18,
+        timestamp=ts or datetime(2026, 1, 2, 3, 4, 5),
+        is_client=is_client,
+    )
+
+
+def _smb_stream(frames: list[TCPFrame], src_port: int = 50000, dst_port: int = 445) -> TCPStream:
+    ft = FiveTuple("10.0.0.1", "10.0.0.2", src_port, dst_port, 6)
+    stream = TCPStream(five_tuple=ft, frames=frames)
+    stream.start_time = frames[0].timestamp if frames else None
+    stream.last_seen = frames[-1].timestamp if frames else None
+    return stream
+
+
+def _smb2_negotiate_request():
+    from scapy.layers.smb2 import SMB2_Header, SMB2_Negotiate_Protocol_Request
+
+    return SMB2_Header(Command=0, MID=1) / SMB2_Negotiate_Protocol_Request(
+        Dialects=[0x0202, 0x0210, 0x0300, 0x0311]
+    )
+
+
+def _smb2_negotiate_response():
+    from scapy.layers.smb2 import SMB2_Header, SMB2_Negotiate_Protocol_Response
+
+    return SMB2_Header(Command=0, Flags=1, MID=1) / SMB2_Negotiate_Protocol_Response(
+        DialectRevision=0x0311
+    )
+
+
+def _smb2_session_setup():
+    from scapy.layers import ntlm
+    from scapy.layers.smb2 import SMB2_Header, SMB2_Session_Setup_Request
+
+    auth = ntlm.NTLM_AUTHENTICATE(
+        DomainName="CORP", UserName="alice", Workstation="PC"
+    )
+    return SMB2_Header(Command=1, MID=2) / SMB2_Session_Setup_Request(
+        SecurityBlob=auth
+    )
+
+
+def _smb2_tree_connect(path: str = "\\\\fileserver\\share1"):
+    from scapy.layers.smb2 import SMB2_Header, SMB2_Tree_Connect_Request
+
+    return SMB2_Header(Command=3, MID=3) / SMB2_Tree_Connect_Request(Path=path)
+
+
+def _tcp_packet(src: str, dst: str, sport: int, dport: int, seq: int, payload: bytes, ts=None):
+    from scapy.all import Ether, IP, TCP
+
+    return RawPacket(
+        timestamp=ts or datetime(2026, 1, 2, 3, 4, 5),
+        raw_bytes=bytes(
+            Ether()
+            / IP(src=src, dst=dst)
+            / TCP(sport=sport, dport=dport, flags="PA", seq=seq)
+            / payload
+        ),
+        interface="eth0",
+    )
+
+
+class TestSMBDecoder:
+    def test_smb2_reassembles_across_segments_and_skips_session_frames(self):
+        body = _nbt(bytes(_smb2_negotiate_request()))
+        session_request = _nbt(b"netbios session request", msg_type=0x81)
+        stream = _smb_stream([
+            _tcp_frame(session_request, True, 900),
+            _tcp_frame(body[:9], True, 900 + len(session_request)),
+            _tcp_frame(body[9:], True, 900 + len(session_request) + 9),
+        ])
+        decoder = SMBDecoder()
+        assert decoder.can_decode(stream) is True
+        frames = list(decoder.decode(stream))
+        assert len(frames) == 1
+        data = frames[0].data
+        assert frames[0].frame_type == "smb"
+        assert data["protocol"] == "smb2"
+        assert data["command"] == "negotiate"
+        assert data["status"] == "STATUS_SUCCESS"
+        assert data["dialect"] == "SMB 3.1.1"
+        assert data["version"] == "SMB3"
+
+        aggregate = list(decoder.decode(stream, aggregate=True))
+        assert len(aggregate) == 1
+        assert aggregate[0].data["aggregated"] is True
+        assert aggregate[0].data["conn_id"] == "10.0.0.1:50000-10.0.0.2:445"
+        assert aggregate[0].data["message_count"] == 1
+        assert aggregate[0].data["bytes"] == len(bytes(_smb2_negotiate_request()))
+        assert aggregate[0].data["commands"] == {"negotiate": 1}
+        assert aggregate[0].data["statuses"] == {"STATUS_SUCCESS": 1}
+
+    def test_smb2_identity_share_and_aggregate_metadata(self):
+        request = bytes(_smb2_negotiate_request())
+        response = bytes(_smb2_negotiate_response())
+        setup = bytes(_smb2_session_setup())
+        tree = bytes(_smb2_tree_connect())
+        frames_in = [
+            _tcp_frame(_nbt(request), True, 1000),
+            _tcp_frame(_nbt(response), False, 2000),
+            _tcp_frame(_nbt(setup), True, 1000 + len(request) + 4),
+            _tcp_frame(_nbt(tree), True, 1000 + len(request) + len(setup) + 8),
+        ]
+        stream = _smb_stream(frames_in)
+        decoder = SMBDecoder()
+        per_message = list(decoder.decode(stream))
+        assert len(per_message) == 4
+        assert per_message[2].data["username"] == "alice"
+        assert per_message[2].data["domain"] == "CORP"
+        assert per_message[3].data["share"] == "share1"
+
+        summary = list(decoder.decode(stream, aggregate=True))[0].data
+        assert summary["version"] == "SMB3"
+        assert summary["dialect"] == "SMB 3.1.1"
+        assert summary["message_count"] == 4
+        assert summary["bytes"] == len(request) + len(response) + len(setup) + len(tree)
+        assert summary["commands"] == {
+            "negotiate": 2,
+            "session_setup": 1,
+            "tree_connect": 1,
+        }
+        assert summary["statuses"] == {"STATUS_SUCCESS": 4}
+        assert summary["username"] == "alice"
+        assert summary["domain"] == "CORP"
+        assert summary["shares"] == ["share1"]
+        assert "payload" not in summary
+
+    def test_smb2_dialect_response_overrides_offered_dialect(self):
+        from scapy.layers.smb2 import SMB2_Header, SMB2_Negotiate_Protocol_Response
+
+        request = bytes(_smb2_negotiate_request())
+        response = bytes(
+            SMB2_Header(Command=0, Flags=1, MID=1)
+            / SMB2_Negotiate_Protocol_Response(DialectRevision=0x0300)
+        )
+        stream = _smb_stream([
+            _tcp_frame(_nbt(request), True, 1000),
+            _tcp_frame(_nbt(response), False, 2000),
+        ])
+        summary = list(SMBDecoder().decode(stream, aggregate=True))[0].data
+        assert summary["dialect"] == "SMB 3.0"
+        assert summary["version"] == "SMB3"
+
+    def test_smb1_metadata_and_port_139(self):
+        from scapy.layers import smb
+
+        negotiate = bytes(
+            smb.SMB_Header(Command=0x72)
+            / smb.SMBNegotiate_Request(
+                Dialects=[smb.SMB_Dialect(BufferFormat=2, DialectString=b"NT LM 0.12")]
+            )
+        )
+        session = bytes(
+            smb.SMB_Header(Command=0x73)
+            / smb.SMBSession_Setup_AndX_Request(AccountName=b"bob", PrimaryDomain=b"LAN")
+        )
+        tree = bytes(
+            smb.SMB_Header(Command=0x75)
+            / smb.SMBTree_Connect_AndX(Path=b"\\\\srv\\data")
+        )
+        stream = _smb_stream([
+            _tcp_frame(_nbt(negotiate), True, 1000),
+            _tcp_frame(_nbt(session), True, 2000),
+            _tcp_frame(_nbt(tree), True, 3000),
+        ])
+        decoder = SMBDecoder()
+        assert decoder.can_decode(stream) is True
+        summary = list(decoder.decode(stream, aggregate=True))[0].data
+        assert summary["version"] == "SMB1"
+        assert summary["dialect"] == "SMB1"
+        assert summary["username"] == "bob"
+        assert summary["domain"] == "LAN"
+        assert summary["shares"] == ["data"]
+        assert summary["commands"] == {
+            "negotiate": 1,
+            "session_setup_andx": 1,
+            "tree_connect_andx": 1,
+        }
+
+    def test_rejects_non_smb_ports_and_payloads(self):
+        from core.network.protocols.base import UDPFlow
+        from core.network.reassemble import UDPPacket
+
+        decoder = SMBDecoder()
+        udp = UDPFlow(five_tuple=FiveTuple("10.0.0.1", "10.0.0.2", 50000, 445, 17))
+        assert decoder.can_decode(udp) is False
+
+        non_smb = _smb_stream([_tcp_frame(_nbt(b"not smb"), True, 1000)])
+        assert decoder.can_decode(non_smb) is False
+        assert list(decoder.decode(non_smb)) == []
+        assert list(decoder.decode(non_smb, aggregate=True)) == []
+
+        wrong_port = _smb_stream(
+            [_tcp_frame(_nbt(bytes(_smb2_negotiate_request())), True, 1000)],
+            dst_port=80,
+        )
+        assert decoder.can_decode(wrong_port) is False
+
+    def test_malformed_nbt_frame_does_not_crash_decoder(self):
+        malformed = b"\x00\xff\xff\xff" + bytes(_smb2_negotiate_request())
+        stream = _smb_stream([_tcp_frame(malformed, True, 1000)])
+        decoder = SMBDecoder()
+        assert list(decoder.decode(stream)) == []
+        assert list(decoder.decode(stream, aggregate=True)) == []
+
+
+class TestSMBEngineAndAPI:
+    def _send_smb_session(self, engine):
+        request = _nbt(bytes(_smb2_negotiate_request()))
+        response = _nbt(bytes(_smb2_negotiate_response()))
+        setup = _nbt(bytes(_smb2_session_setup()))
+        tree = _nbt(bytes(_smb2_tree_connect()))
+        base_ts = datetime(2026, 1, 2, 3, 4, 5)
+        packets = [
+            _tcp_packet("10.0.0.1", "10.0.0.2", 50000, 445, 1000, request, base_ts),
+            _tcp_packet("10.0.0.2", "10.0.0.1", 445, 50000, 2000, response, base_ts + timedelta(seconds=1)),
+            _tcp_packet("10.0.0.1", "10.0.0.2", 50000, 445, 1000 + len(request), setup, base_ts + timedelta(seconds=2)),
+            _tcp_packet("10.0.0.1", "10.0.0.2", 50000, 445, 1000 + len(request) + len(setup), tree, base_ts + timedelta(seconds=3)),
+        ]
+        for pkt in packets:
+            asyncio.run(engine._handle_packet(pkt))
+
+    def test_engine_aggregates_smb_connection_and_exposes_api(self, monkeypatch):
+        import api.routes.network as net
+        import api.routes.sensors as sensors_routes
+        from main import app
+        from core.api_auth import API_KEY
+
+        engine = NetworkEngine(interface="eth0")
+        self._send_smb_session(engine)
+        assert len(engine.smb_connections) == 1
+        conn = next(iter(engine.smb_connections.values()))
+        assert conn["dialect"] == "SMB 3.1.1"
+        assert conn["message_count"] == 4
+        assert conn["username"] == "alice"
+        assert conn["domain"] == "CORP"
+        assert conn["shares"] == ["share1"]
+        smb_frames = [f for f in engine.recent_frames if f["frame_type"] == "smb"]
+        assert len(smb_frames) == 1
+        assert smb_frames[0]["data"]["message_count"] == 4
+
+        monkeypatch.setattr(net, "_network_engine", engine)
+        monkeypatch.setattr(net, "_last_engine", None)
+        monkeypatch.setattr(net, "_import_engine", None)
+        monkeypatch.setattr(net, "_import_meta", None)
+        client = TestClient(app, raise_server_exceptions=False)
+        headers = {"X-API-Key": API_KEY}
+
+        resp = client.get("/api/network/smb", headers=headers)
+        assert resp.status_code == 200
+        rows = resp.json()
+        assert len(rows) == 1
+        assert rows[0]["dialect"] == "SMB 3.1.1"
+        assert rows[0]["username"] == "alice"
+        assert rows[0]["shares"] == ["share1"]
+        assert "first_seen" in rows[0]
+        assert "last_seen" in rows[0]
+        assert rows[0]["five_tuple"]["dst_port"] == 445
+
+        status = client.get("/api/network/status", headers=headers).json()
+        assert status["smb_connections"] == 1
+
+        frames = client.get("/api/network/frames", headers=headers).json()
+        assert any(f["frame_type"] == "smb" for f in frames)
+
+        monkeypatch.setattr(sensors_routes, "_engine_for", lambda sensor_id: engine)
+        sensor_resp = client.get("/api/sensors/sensor-1/smb", headers=headers)
+        assert sensor_resp.status_code == 200
+        assert sensor_resp.json()[0]["username"] == "alice"
+
+    def test_smb_tables_are_evicted_and_hard_capped(self):
+        engine = NetworkEngine(interface="eth0")
+        stale = (
+            datetime.now() - timedelta(seconds=engine.stream_idle_timeout + 5)
+        ).isoformat()
+        fresh = datetime.now().isoformat()
+        engine.smb_connections = {
+            "old": {"conn_id": "old", "last_seen": stale, "first_seen": stale},
+            "new": {"conn_id": "new", "last_seen": fresh, "first_seen": fresh},
+        }
+        engine._smb_frame_rows = {
+            "old": {"frame_type": "smb"},
+            "new": {"frame_type": "smb"},
+        }
+        engine._last_sweep = datetime.now() - timedelta(seconds=60)
+        engine._maybe_evict_idle()
+        assert set(engine.smb_connections) == {"new"}
+        assert set(engine._smb_frame_rows) == {"new"}
+
+        engine.max_smb_connections = 2
+        now = datetime.now()
+        for i in range(5):
+            ts = (now + timedelta(seconds=i)).isoformat()
+            engine.smb_connections[f"c{i}"] = {
+                "conn_id": f"c{i}", "last_seen": ts, "first_seen": ts,
+            }
+            engine._smb_frame_rows[f"c{i}"] = {"frame_type": "smb"}
+        engine._last_sweep = datetime.now() - timedelta(seconds=60)
+        engine._maybe_evict_idle()
+        assert set(engine.smb_connections) == {"c3", "c4"}
+        assert set(engine._smb_frame_rows) == {"c3", "c4"}

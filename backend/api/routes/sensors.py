@@ -7,6 +7,7 @@ Endpoints:
   GET    /api/sensors/{sensor_id}/packets — recent packets forwarded by a sensor
   GET    /api/sensors/{sensor_id}/frames  — decoded frames from the shared decoders
   GET    /api/sensors/{sensor_id}/quic    — aggregated QUIC connections
+  GET    /api/sensors/{sensor_id}/smb     — aggregated SMB connections
 
   POST   /api/sensors/pair              — exchange a pairing code for a sensor token
   POST   /api/sensors/ingest            — sensor-authenticated packet batches
@@ -234,6 +235,19 @@ async def sensor_quic(sensor_id: str):
     if engine is None:
         return []
     conns = getattr(engine, "quic_connections", None) or {}
+    return sorted(
+        conns.values(),
+        key=lambda conn: conn.get("last_seen") or conn.get("first_seen") or "",
+        reverse=True,
+    )
+
+
+@router.get("/{sensor_id}/smb")
+async def sensor_smb(sensor_id: str):
+    engine = _engine_for(sensor_id)
+    if engine is None:
+        return []
+    conns = getattr(engine, "smb_connections", None) or {}
     return sorted(
         conns.values(),
         key=lambda conn: conn.get("last_seen") or conn.get("first_seen") or "",
