@@ -61,13 +61,17 @@ allocating attacker-controlled sizes or returning a 500.
 
 ## Decoded protocols
 
-The offline path reuses the live decoders: DNS, DHCP, ARP, ICMP and QUIC
-(aggregated per DCID). QUIC Initial packets are decrypted (v1/v2) to expose
-SNI, ALPN, TLS versions and HTTP/3 without touching application data — see
-[`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md). TCP streams are reassembled with
-out-of-order handling and per-stream memory bounds (500 frames). HTTP/TLS are
-intentionally not parsed here — mitmproxy owns those flows and the UI links to
-the Proxy tab.
+The offline path reuses the live decoders: DNS, DHCP, ARP, ICMP, ICMPv6 and
+QUIC (aggregated per DCID). ICMPv6 is decoded at packet level with NDP and
+Router Advertisement metadata (type, code, type name, target, prefix, flags,
+router lifetime, MTU and option types). Packet summaries keep the transport in
+`proto` and add `service` (`dns`, `mdns`, `llmnr`, `dhcp`, `dhcpv6`, `quic`,
+`smb`) when the ports identify a known service. QUIC Initial packets are
+decrypted (v1/v2) to expose SNI, ALPN, TLS versions and HTTP/3 without touching
+application data — see [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md). TCP streams
+are reassembled with out-of-order handling and per-stream memory bounds (500
+frames). HTTP/TLS are intentionally not parsed here — mitmproxy owns those flows
+and the UI links to the Proxy tab.
 
 ## Tests
 
@@ -76,6 +80,8 @@ the Proxy tab.
   import service, API and offline semantics.
 - `backend/tests/test_f09_quic_visibility.py` — RFC 9001/9369 Initial vectors,
   OpenSSL ClientHello split across Initial packets, engine/API metadata.
+- `backend/tests/test_network_protocol_coverage.py` — expanded passive
+  coverage: ICMPv6/NDP/RA and the shared packet-summary service labels.
 - `backend/tests/test_sensor_api.py` / `test_sensor_e2e.py` — Nyx Sensor
   pairing, scope, forwarding and shared decoder integration.
 - `frontend/src/components/__tests__/Network.test.tsx` — import button,

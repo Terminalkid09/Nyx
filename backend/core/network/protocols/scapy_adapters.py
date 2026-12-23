@@ -317,4 +317,161 @@ class ICMPDecoder(ProtocolDecoder):
             return []
 
 
-__all__ = ["DNSDecoder", "DHCPDecoder", "ARPDecoder", "ICMPDecoder"]
+_ICMPV6_TYPE_NAMES = {
+    1: "destination_unreachable",
+    2: "packet_too_big",
+    3: "time_exceeded",
+    4: "parameter_problem",
+    128: "echo_request",
+    129: "echo_reply",
+    130: "multicast_listener_query",
+    131: "multicast_listener_report",
+    132: "multicast_listener_done",
+    133: "router_solicitation",
+    134: "router_advertisement",
+    135: "neighbor_solicitation",
+    136: "neighbor_advertisement",
+    137: "redirect",
+}
+
+_ICMPV6_OPTION_NAMES = {
+    "ICMPv6NDOptSrcLLAddr": "source_link_layer",
+    "ICMPv6NDOptDstLLAddr": "target_link_layer",
+    "ICMPv6NDOptPrefixInfo": "prefix_information",
+    "ICMPv6NDOptMTU": "mtu",
+    "ICMPv6NDOptRouteInfo": "route_information",
+    "ICMPv6NDOptRedirectedHdr": "redirected_header",
+    "ICMPv6NDOptRDNSS": "recursive_dns_server",
+    "ICMPv6NDOptDNSSL": "dns_search_list",
+}
+
+
+def get_icmpv6_layer(ip):
+    """Return the ICMPv6 layer carried by an IPv6 packet, if any."""
+    if ip is None:
+        return None
+    try:
+        layer = getattr(ip, "payload", None)
+        while layer is not None and layer.__class__.__name__ != "NoPayload":
+            if layer.__class__.__name__.startswith("ICMPv6"):
+                return layer
+            layer = getattr(layer, "payload", None)
+    except Exception:
+        return None
+    return None
+
+
+def _icmpv6_options(icmpv6):
+    options = []
+    prefix = None
+    prefix_length = None
+    mtu = None
+    layer = getattr(icmpv6, "payload", None)
+    while layer is not None and layer.__class__.__name__ != "NoPayload":
+        name = layer.__class__.__name__
+        option_name = _ICMPV6_OPTION_NAMES.get(name)
+        if option_name is None and name.startswith("ICMPv6NDOpt"):
+            option_name = name[len("ICMPv6NDOpt"):].lower()
+        if option_name is not None:
+            options.append(option_name)
+            if name == "ICMPv6NDOptPrefixInfo" and prefix is None:
+                prefix = str(layer.prefix)
+                prefix_length = int(layer.prefixlen)
+            elif name == "ICMPv6NDOptMTU" and mtu is None:
+                mtu = int(layer.mtu)
+        layer = getattr(layer, "payload", None)
+    return options, prefix, prefix_length, mtu
+
+
+def _decode_icmpv6_data(icmpv6) -> dict:
+    icmp_type = int(icmpv6.type)
+    data = {
+        "type": icmp_type,
+        "code": int(getattr(icmpv6, "code", 0)),
+        "type_name": _ICMPV6_TYPE_NAMES.get(icmp_type, f"type_{icmp_type}"),
+    }
+    layer_name = icmpv6.__class__.__name__
+    if layer_name in ("ICMPv6EchoRequest", "ICMPv6EchoReply"):
+        data["id"] = int(icmpv6.id)
+        data["seq"] = int(icmpv6.seq)
+    if layer_name in ("ICMPv6ND_NS", "ICMPv6ND_NA", "ICMPv6ND_Redirect"):
+        target = getattr(icmpv6, "tgt", None)
+        if target is not None:
+            data["target"] = str(target)
+    if layer_name == "ICMPv6ND_NA":
+        data["flags"] = {
+            "router": bool(icmpv6.R),
+            "solicited": bool(icmpv6.S),
+            "override": bool(icmpv6.O),
+        }
+    if layer_name == "ICMPv6ND_RA":
+        data["flags"] = {
+            "managed": bool(icmpv6.M),
+            "other": bool(icmpv6.O),
+            "home_agent": bool(icmpv6.H),
+            "proxy": bool(icmpv6.P),
+        }
+        data["router_lifetime"] = int(icmpv6.routerlifetime)
+    if layer_name == "ICMPv6PacketTooBig":
+        data["mtu"] = int(icmpv6.mtu)
+    options, prefix, prefix_length, option_mtu = _icmpv6_options(icmpv6)
+    if options:
+        data["option_types"] = options
+    if prefix is not None:
+        data["prefix"] = prefix
+        data["prefix_length"] = prefix_length
+    if option_mtu is not None:
+        data["mtu"] = option_mtu
+    return data
+
+
+class ICMPv6Decoder(ProtocolDecoder):
+    """ICMPv6, NDP and Router Advertisement via scapy — packet-level."""
+
+    name = "icmpv6"
+    ports = set()
+
+    def can_decode(self, stream) -> bool:
+        return False
+
+    def decode(self, stream):
+        return iter(())
+
+    @staticmethod
+    def _packet_layer(pkt: RawPacket):
+        try:
+            from scapy.layers.inet6 import IPv6
+            from core.network.reassemble import _ip_layer
+            ip = _ip_layer(pkt.raw_bytes)
+            if not isinstance(ip, IPv6):
+                return None
+            return get_icmpv6_layer(ip)
+        except Exception:
+            return None
+
+    def can_decode_packet(self, pkt: RawPacket) -> bool:
+        return self._packet_layer(pkt) is not None
+
+    def decode_packet(self, pkt: RawPacket) -> list[ProtocolFrame]:
+        icmpv6 = self._packet_layer(pkt)
+        if icmpv6 is None:
+            return []
+        try:
+            return [ProtocolFrame(
+                frame_type="icmpv6",
+                timestamp=pkt.timestamp,
+                data=_decode_icmpv6_data(icmpv6),
+                raw_ref=pkt.raw_bytes,
+            )]
+        except Exception:
+            return []
+
+
+__all__ = [
+    "DNSDecoder",
+    "DHCPDecoder",
+    "ARPDecoder",
+    "ICMPDecoder",
+    "ICMPv6Decoder",
+    "get_icmpv6_layer",
+]

@@ -15,6 +15,13 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- **Expanded passive capture coverage: ICMPv6 and NDP/RA.** The Network page's
+  passive pipeline decodes ICMPv6 echo/error messages and NDP/Router
+  Advertisement metadata (target, prefix, flags, router lifetime, MTU and
+  option types). Packet summaries keep the transport protocol and add a
+  `service` label for DNS, mDNS, LLMNR, DHCP, DHCPv6, QUIC and SMB ports; the
+  default capture filter stays `tcp or udp or arp or icmp` and new protocols
+  are opt-in.
 - **WiFi AP routing and join controls.** The MITM screen exposes the AP SSID,
   WPA passphrase, an open-network option and an optional MAC allowlist, plus a
   **Scan nearby** list fed by `GET /api/mitm/wifi/networks` (`iw` on Linux,

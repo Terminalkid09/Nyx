@@ -27,6 +27,7 @@ from core.network.manipulate import PacketManipulator
 from core.network.reassemble import TCPReassembler, UDPFlowTracker, TCPStream
 from core.network.protocols import load_all_decoders, ProtocolDecoder, ProtocolFrame
 from core.network.protocols.quic import QUICDecoder
+from core.network.protocols.scapy_adapters import get_icmpv6_layer
 from core.network.protocols.base import FiveTuple
 from core.network.pcap import PCAPWriter
 from core.network.stats import StatsCollector
@@ -39,6 +40,32 @@ from modules.network.arp_guard import ARPSpoofDetector
 logger = logging.getLogger(__name__)
 
 _TLS_PORTS = (443, 8443, 9443, 993, 995, 5223, 8883)
+_SERVICE_PORTS = {
+    "udp": {
+        53: "dns",
+        67: "dhcp",
+        68: "dhcp",
+        443: "quic",
+        546: "dhcpv6",
+        547: "dhcpv6",
+        5353: "mdns",
+        5355: "llmnr",
+        8443: "quic",
+    },
+    "tcp": {
+        53: "dns",
+        139: "smb",
+        445: "smb",
+    },
+}
+
+
+def _transport_service(protocol: str, sport: int, dport: int) -> Optional[str]:
+    services = _SERVICE_PORTS.get(protocol, {})
+    for port in (dport, sport):
+        if port in services:
+            return services[port]
+    return None
 
 
 class _ScapyDNSWarningFilter(logging.Filter):
@@ -694,19 +721,28 @@ class NetworkEngine:
             tcp = ip.getlayer(TCP)
             udp = ip.getlayer(UDP)
             icmp = ip.getlayer(ICMP)
+            icmpv6 = get_icmpv6_layer(ip)
+            service = None
             if tcp is not None:
                 base["proto"] = "tcp"
                 base["sport"] = tcp.sport
                 base["dport"] = tcp.dport
+                service = _transport_service("tcp", tcp.sport, tcp.dport)
             elif udp is not None:
                 base["proto"] = "udp"
                 base["sport"] = udp.sport
                 base["dport"] = udp.dport
+                service = _transport_service("udp", udp.sport, udp.dport)
             elif icmp is not None:
                 base["proto"] = "icmp"
                 base["icmp_type"] = int(icmp.type)
+            elif icmpv6 is not None:
+                base["proto"] = "icmpv6"
+                base["icmp_type"] = int(icmpv6.type)
             else:
                 base["proto"] = "ip"
+            if service is not None:
+                base["service"] = service
         except Exception as e:
             logger.debug("Packet summarize error: %s", e)
         return base
