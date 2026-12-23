@@ -62,6 +62,8 @@ interface PacketSummary {
   length: number
   proto: string
   service?: string
+  next_header?: number
+  hop_limit?: number
   src?: string
   dst?: string
   sport?: number
@@ -97,7 +99,7 @@ const CAPTURE_BPF: Record<CaptureProtocol, string> = {
   udp: 'udp',
   icmp: 'icmp',
   arp: 'arp',
-  ipv6: 'icmp6',
+  ipv6: 'ip6 or icmp6',
   dns: 'udp port 53 or tcp port 53 or udp port 5353 or udp port 5355',
   dhcp: 'udp port 67 or udp port 68 or udp port 546 or udp port 547',
   smb: 'tcp port 139 or tcp port 445',
@@ -110,7 +112,7 @@ const CAPTURE_TITLES: Record<CaptureProtocol, string> = {
   udp: 'Capture UDP packets',
   icmp: 'Capture ICMP packets',
   arp: 'Capture ARP packets',
-  ipv6: 'Capture ICMPv6 packets (IPv6 TCP/UDP are already covered by TCP/UDP)',
+  ipv6: 'Capture IPv6 and ICMPv6 packets (including NDP/RA)',
   dns: 'Capture DNS (53), mDNS (5353) and LLMNR (5355)',
   dhcp: 'Capture DHCP (67/68) and DHCPv6 (546/547)',
   smb: 'Capture SMB (TCP 139/445)',
@@ -331,7 +333,7 @@ function packetMatchesFilter(p: PacketSummary, proto: FilterProtocol, query: str
   }
   if (!query) return true
   const haystack = [
-    p.proto, p.service, p.src, p.dst, p.sport, p.dport,
+    p.proto, p.service, p.next_header, p.hop_limit, p.src, p.dst, p.sport, p.dport,
     p.icmp_type, p.igmp_type, p.eth_src, p.eth_dst,
   ].filter((value) => value != null).join(' ').toLowerCase()
   return haystack.includes(query)
@@ -1518,6 +1520,7 @@ function protoColor(proto: string): string {
     case 'udp': return 'text-emerald-300'
     case 'icmp': return 'text-amber-300'
     case 'arp': return 'text-pink-300'
+    case 'ipv6': return 'text-sky-300'
     case 'icmpv6': return 'text-yellow-300'
     case 'igmp': return 'text-fuchsia-300'
     case 'stp': return 'text-violet-300'

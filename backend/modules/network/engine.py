@@ -783,6 +783,10 @@ class NetworkEngine:
                 base["eth_dst"] = eth.dst
             base["src"] = ip.src
             base["dst"] = ip.dst
+            is_ipv6 = isinstance(ip, IPv6)
+            if is_ipv6:
+                base["next_header"] = int(ip.nh)
+                base["hop_limit"] = int(ip.hlim)
 
             # Dissect the transport layer from the RESOLVED ip layer, not from
             # eth: Ether() on a bare IP datagram (no L2 header) misparses the
@@ -813,7 +817,7 @@ class NetworkEngine:
                 base["proto"] = "igmp"
                 base["igmp_type"] = int(igmp.type)
             else:
-                base["proto"] = "ip"
+                base["proto"] = "ipv6" if is_ipv6 else "ip"
             if service is not None:
                 base["service"] = service
         except Exception as e:

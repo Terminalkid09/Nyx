@@ -174,6 +174,8 @@ class TestIPv6PacketSummaryAndEngine:
         assert summary["icmp_type"] == 128
         assert summary["src"] == "fe80::1"
         assert summary["dst"] == "fe80::2"
+        assert summary["next_header"] == 58
+        assert summary["hop_limit"] == 64
         frames = [frame for frame in engine.recent_frames if frame["frame_type"] == "icmpv6"]
         assert len(frames) == 1
         assert frames[0]["data"]["type_name"] == "echo_request"
@@ -189,7 +191,23 @@ class TestIPv6PacketSummaryAndEngine:
         assert summary["proto"] == "tcp"
         assert summary["sport"] == 50000
         assert summary["dport"] == 443
+        assert summary["next_header"] == 6
+        assert summary["hop_limit"] == 64
         assert "service" not in summary
+
+    def test_raw_ipv6_summary_has_ipv6_proto_and_header_fields(self):
+        from scapy.all import Ether, IPv6
+
+        raw = _raw(
+            Ether(src="aa:bb:cc:dd:ee:ff", dst="33:33:00:00:00:01")
+            / IPv6(src="2001:db8::1", dst="2001:db8::2", nh=59, hlim=17)
+        )
+        summary = NetworkEngine._summarize(raw)
+        assert summary["proto"] == "ipv6"
+        assert summary["src"] == "2001:db8::1"
+        assert summary["dst"] == "2001:db8::2"
+        assert summary["next_header"] == 59
+        assert summary["hop_limit"] == 17
 
     def test_default_bpf_filter_is_unchanged(self):
         engine = NetworkEngine(interface="eth0")
@@ -199,7 +217,7 @@ class TestIPv6PacketSummaryAndEngine:
         from api.routes.network import CaptureStartRequest
 
         filters = [
-            "tcp or udp or arp or icmp or icmp6",
+            "tcp or udp or arp or icmp or ip6 or icmp6",
             "udp port 53 or tcp port 53 or udp port 5353 or udp port 5355",
             "udp port 67 or udp port 68 or udp port 546 or udp port 547",
             "tcp port 139 or tcp port 445",

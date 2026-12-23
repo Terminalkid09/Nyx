@@ -822,7 +822,7 @@ describe('Network — stopped capture snapshot (issue #6)', () => {
 
 describe('Network — passive LAN capture toggles, preset and visual filter', () => {
   const NEW_TOGGLES: [string, string][] = [
-    ['IPv6/ICMPv6', 'icmp6'],
+    ['IPv6/ICMPv6', 'ip6 or icmp6'],
     ['DNS', 'udp port 53 or tcp port 53 or udp port 5353 or udp port 5355'],
     ['DHCP/DHCPv6', 'udp port 67 or udp port 68 or udp port 546 or udp port 547'],
     ['SMB', 'tcp port 139 or tcp port 445'],
