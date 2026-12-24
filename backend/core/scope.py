@@ -1,6 +1,8 @@
+import ipaddress
 import logging
 import re
 import uuid
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from core.storage.models import TargetScopeRule
@@ -20,6 +22,205 @@ class ScopeViolation(Exception):
         if rule:
             detail += f" (rule: {rule})"
         super().__init__(detail)
+
+
+MAX_NETWORK_SCOPE_ENTRIES = 64
+MAX_NETWORK_SCOPE_PORTS = 64
+NETWORK_PROTOCOLS = frozenset({"tcp", "udp", "icmp", "icmpv6"})
+
+
+class NetworkScopeError(ValueError):
+    """Invalid network scope, target, port or protocol value."""
+
+
+@dataclass(frozen=True)
+class NetworkScopeDecision:
+    allowed: bool
+    reason: str | None
+    rule_name: str | None
+    matched_rules: tuple[str, ...]
+    ports: tuple[int, ...] | None
+    protocols: tuple[str, ...] | None
+
+
+def parse_network_target(value: str):
+    if not isinstance(value, str):
+        raise NetworkScopeError(f"invalid CIDR: {value!r}")
+    raw = value.strip()
+    if not raw or len(raw) > 64:
+        raise NetworkScopeError(f"invalid CIDR: {value!r}")
+    try:
+        network = ipaddress.ip_network(raw, strict=False)
+    except ValueError as exc:
+        raise NetworkScopeError(f"invalid CIDR: {value!r}") from exc
+    if network.prefixlen == 0:
+        raise NetworkScopeError("network scope must not include a /0 network")
+    return network
+
+
+def normalize_network_cidrs(
+    values, *, field_name: str = "targets", required: bool = True
+) -> list[str]:
+    if values is None:
+        values = []
+    if not isinstance(values, (list, tuple)):
+        raise NetworkScopeError(f"{field_name} must be a list of CIDRs")
+    if required and not values:
+        raise NetworkScopeError(f"{field_name} must contain at least one CIDR")
+    if len(values) > MAX_NETWORK_SCOPE_ENTRIES:
+        raise NetworkScopeError(
+            f"{field_name} accepts at most {MAX_NETWORK_SCOPE_ENTRIES} entries"
+        )
+    normalised: list[str] = []
+    for item in values:
+        text = str(parse_network_target(item))
+        if text not in normalised:
+            normalised.append(text)
+    return normalised
+
+
+def normalize_network_ports(values, *, field_name: str = "ports") -> list[int]:
+    if values is None:
+        return []
+    if not isinstance(values, (list, tuple)):
+        raise NetworkScopeError(f"{field_name} must be a list of integers")
+    if len(values) > MAX_NETWORK_SCOPE_PORTS:
+        raise NetworkScopeError(
+            f"{field_name} accepts at most {MAX_NETWORK_SCOPE_PORTS} entries"
+        )
+    ports: set[int] = set()
+    for port in values:
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise NetworkScopeError(f"{field_name} must be integers between 1 and 65535")
+        ports.add(port)
+    return sorted(ports)
+
+
+def normalize_network_protocols(values, *, field_name: str = "protocols") -> list[str]:
+    if values is None:
+        return []
+    if not isinstance(values, (list, tuple)):
+        raise NetworkScopeError(f"{field_name} must be a list of protocols")
+    normalised: set[str] = set()
+    for item in values:
+        if not isinstance(item, str):
+            raise NetworkScopeError(f"{field_name} must contain valid protocols")
+        protocol = item.strip().lower()
+        if protocol not in NETWORK_PROTOCOLS:
+            raise NetworkScopeError(f"unsupported protocol: {item!r}")
+        normalised.add(protocol)
+    return sorted(normalised)
+
+
+def network_contains(container_cidr: str, requested_cidr: str) -> bool:
+    try:
+        container = parse_network_target(container_cidr)
+        requested = parse_network_target(requested_cidr)
+    except NetworkScopeError:
+        return False
+    if container.version != requested.version:
+        return False
+    return requested.subnet_of(container)
+
+
+def network_overlaps(first_cidr: str, second_cidr: str) -> bool:
+    try:
+        first = parse_network_target(first_cidr)
+        second = parse_network_target(second_cidr)
+    except NetworkScopeError:
+        return False
+    if first.version != second.version:
+        return False
+    return first.overlaps(second)
+
+
+def _intersect_restriction(current, added):
+    if not added:
+        return current
+    added_set = set(added)
+    if current is None:
+        return added_set
+    return set(current) & added_set
+
+
+def check_network_scope(targets, rules, *, ports=None, protocols=None) -> NetworkScopeDecision:
+    try:
+        requested_targets = normalize_network_cidrs(targets, field_name="targets")
+        requested_ports = normalize_network_ports(ports, field_name="ports")
+        requested_protocols = normalize_network_protocols(protocols, field_name="protocols")
+    except NetworkScopeError:
+        return NetworkScopeDecision(False, "invalid_target", None, (), None, None)
+
+    includes = []
+    excludes = []
+    for rule in rules:
+        if not getattr(rule, "enabled", True):
+            continue
+        try:
+            rule_type = str(getattr(rule, "rule_type", "")).strip().lower()
+            if rule_type not in {"include", "exclude"}:
+                raise NetworkScopeError("invalid rule_type")
+            cidr = str(parse_network_target(getattr(rule, "cidr", "")))
+            rule_ports = normalize_network_ports(getattr(rule, "ports", []))
+            rule_protocols = normalize_network_protocols(getattr(rule, "protocols", []))
+        except NetworkScopeError:
+            return NetworkScopeDecision(False, "invalid_scope_rule", None, (), None, None)
+        entry = {
+            "name": getattr(rule, "name", "") or "",
+            "cidr": cidr,
+            "ports": rule_ports,
+            "protocols": rule_protocols,
+        }
+        (includes if rule_type == "include" else excludes).append(entry)
+
+    if not includes:
+        return NetworkScopeDecision(False, "no_scope", None, (), None, None)
+
+    for target in requested_targets:
+        for exclusion in excludes:
+            if network_overlaps(target, exclusion["cidr"]):
+                return NetworkScopeDecision(
+                    False, "excluded", exclusion["name"] or None, (), None, None
+                )
+
+    matched: list[str] = []
+    covering_rules = []
+    for target in requested_targets:
+        target_covered = False
+        for include in includes:
+            if network_contains(include["cidr"], target):
+                target_covered = True
+                if include["name"] and include["name"] not in matched:
+                    matched.append(include["name"])
+                if include not in covering_rules:
+                    covering_rules.append(include)
+        if not target_covered:
+            return NetworkScopeDecision(False, "out_of_scope", None, (), None, None)
+
+    effective_ports = set(requested_ports) if requested_ports else None
+    effective_protocols = set(requested_protocols) if requested_protocols else None
+    for include in covering_rules:
+        effective_ports = _intersect_restriction(effective_ports, include["ports"])
+        if effective_ports is not None and not effective_ports:
+            return NetworkScopeDecision(
+                False, "port_not_authorized", None, tuple(matched), None, None
+            )
+        effective_protocols = _intersect_restriction(
+            effective_protocols, include["protocols"]
+        )
+        if effective_protocols is not None and not effective_protocols:
+            return NetworkScopeDecision(
+                False, "protocol_not_authorized", None, tuple(matched), None, None
+            )
+
+    return NetworkScopeDecision(
+        True,
+        None,
+        matched[0] if matched else None,
+        tuple(matched),
+        tuple(sorted(effective_ports)) if effective_ports is not None else None,
+        tuple(sorted(effective_protocols)) if effective_protocols is not None else None,
+    )
 
 
 def _parse_http_url(url: str):

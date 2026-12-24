@@ -196,6 +196,105 @@ class AuthorizationProfile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class NetworkRoEProfile(Base):
+    __tablename__ = "network_roe_profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    targets: Mapped[list] = mapped_column(JSON, default=list)
+    exclusions: Mapped[list] = mapped_column(JSON, default=list)
+    ports: Mapped[list] = mapped_column(JSON, default=list)
+    protocols: Mapped[list] = mapped_column(JSON, default=list)
+    window_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    window_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    max_peers: Mapped[int] = mapped_column(Integer, default=1)
+    max_sessions: Mapped[int] = mapped_column(Integer, default=1)
+    signature: Mapped[str] = mapped_column(String(128), default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    __table_args__ = (Index("ix_network_roe_profiles_active", "active"),)
+
+
+class NetworkScopeRule(Base):
+    __tablename__ = "network_scope_rules"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE")
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    name: Mapped[str] = mapped_column(String(255))
+    rule_type: Mapped[str] = mapped_column(String(16))
+    cidr: Mapped[str] = mapped_column(String(64))
+    ports: Mapped[list] = mapped_column(JSON, default=list)
+    protocols: Mapped[list] = mapped_column(JSON, default=list)
+    order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    __table_args__ = (
+        Index("ix_network_scope_rules_session_enabled", "session_id", "enabled"),
+    )
+
+
+class RemoteInterceptionSession(Base):
+    __tablename__ = "remote_interception_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    provider_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    roe_profile_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("network_roe_profiles.id", ondelete="SET NULL")
+    )
+    status: Mapped[str] = mapped_column(String(24), default="starting")
+    authorization_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    provider_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_detail: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+    journal: Mapped[list["RemoteRollbackJournal"]] = relationship(
+        back_populates="remote_session", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        Index("ix_remote_sessions_session_status", "session_id", "status"),
+        Index("ix_remote_sessions_roe_status", "roe_profile_id", "status"),
+    )
+
+
+class RemoteRollbackJournal(Base):
+    __tablename__ = "remote_rollback_journal"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    remote_session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("remote_interception_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    step_order: Mapped[int] = mapped_column(Integer, default=0)
+    operation: Mapped[str] = mapped_column(String(32), default="create")
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    before_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    applied_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    error: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+    remote_session: Mapped["RemoteInterceptionSession"] = relationship(
+        back_populates="journal"
+    )
+
+    __table_args__ = (
+        Index("ix_remote_rollback_session_step", "remote_session_id", "step_order"),
+    )
+
+
 class MatchReplaceRule(Base):
     __tablename__ = "match_replace_rules"
 

@@ -23,6 +23,14 @@ from urllib.parse import urlparse
 from sqlalchemy import select
 
 from core.config import settings
+from core.scope import (
+    NetworkScopeError,
+    network_contains,
+    network_overlaps,
+    normalize_network_cidrs,
+    normalize_network_ports,
+    normalize_network_protocols,
+)
 from core.storage.database import AsyncSessionLocal
 from core.storage.models import AuthorizationProfile
 
@@ -30,6 +38,10 @@ from core.storage.models import AuthorizationProfile
 # reversible operational switch, not an engagement term, and the API is the
 # supported way to flip it.
 _SIGNED_FIELDS = ("name", "targets", "exclusions", "window_start", "window_end", "max_rps")
+_NETWORK_SIGNED_FIELDS = (
+    "name", "targets", "exclusions", "ports", "protocols",
+    "window_start", "window_end", "max_peers", "max_sessions",
+)
 
 
 @dataclass(frozen=True)
@@ -52,9 +64,9 @@ def _as_utc(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc)
 
 
-def _canonical(fields: dict) -> str:
+def _canonical(fields: dict, signed_fields: tuple[str, ...] = _SIGNED_FIELDS) -> str:
     payload = {}
-    for key in _SIGNED_FIELDS:
+    for key in signed_fields:
         value = fields.get(key)
         if isinstance(value, datetime):
             # SQLite returns naive datetimes even for DateTime(timezone=True),
@@ -85,6 +97,117 @@ def policy_from_model(row: AuthorizationProfile) -> RoEPolicy:
         max_rps=float(row.max_rps or 0.0),
         signature=row.signature or "",
     )
+
+
+@dataclass(frozen=True)
+class NetworkRoEPolicy:
+    id: str
+    name: str
+    targets: tuple[str, ...]
+    exclusions: tuple[str, ...]
+    ports: tuple[int, ...]
+    protocols: tuple[str, ...]
+    window_start: datetime | None
+    window_end: datetime | None
+    max_peers: int
+    max_sessions: int
+    signature: str
+
+
+def sign_network_policy(secret: str, **fields) -> str:
+    """Return the HMAC signature for the signed subset of a network RoE."""
+    return hmac.new(
+        secret.encode("utf-8"),
+        _canonical(fields, _NETWORK_SIGNED_FIELDS).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def network_policy_from_model(row) -> NetworkRoEPolicy:
+    return NetworkRoEPolicy(
+        id=str(row.id),
+        name=row.name,
+        targets=tuple(row.targets or ()),
+        exclusions=tuple(row.exclusions or ()),
+        ports=tuple(row.ports or ()),
+        protocols=tuple(row.protocols or ()),
+        window_start=_as_utc(row.window_start),
+        window_end=_as_utc(row.window_end),
+        max_peers=int(row.max_peers if row.max_peers is not None else 0),
+        max_sessions=int(row.max_sessions if row.max_sessions is not None else 0),
+        signature=row.signature or "",
+    )
+
+
+def verify_network_policy(policy: NetworkRoEPolicy, secret: str) -> bool:
+    expected = sign_network_policy(
+        secret,
+        name=policy.name,
+        targets=list(policy.targets),
+        exclusions=list(policy.exclusions),
+        ports=list(policy.ports),
+        protocols=list(policy.protocols),
+        window_start=policy.window_start,
+        window_end=policy.window_end,
+        max_peers=policy.max_peers,
+        max_sessions=policy.max_sessions,
+    )
+    return hmac.compare_digest(expected, policy.signature)
+
+
+def network_policy_allows(
+    policy: NetworkRoEPolicy,
+    targets,
+    *,
+    now: datetime | None = None,
+    peer_count: int = 1,
+    active_sessions: int = 0,
+) -> tuple[bool, str | None]:
+    """Check requested networks against one signed network RoE policy."""
+    now = _as_utc(now) or datetime.now(timezone.utc)
+    start = _as_utc(policy.window_start)
+    end = _as_utc(policy.window_end)
+    if start and now < start:
+        return False, "outside_window"
+    if end and now > end:
+        return False, "outside_window"
+
+    try:
+        requested_targets = normalize_network_cidrs(targets, field_name="targets")
+        allowed_targets = normalize_network_cidrs(
+            policy.targets, field_name="targets", required=False
+        )
+        exclusions = normalize_network_cidrs(
+            policy.exclusions, field_name="exclusions", required=False
+        )
+        normalize_network_ports(policy.ports, field_name="ports")
+        normalize_network_protocols(policy.protocols, field_name="protocols")
+    except NetworkScopeError:
+        return False, "invalid_policy"
+
+    max_peers = int(policy.max_peers or 0)
+    max_sessions = int(policy.max_sessions or 0)
+    if max_peers < 1 or max_sessions < 1:
+        return False, "invalid_policy"
+    if isinstance(peer_count, bool) or not isinstance(peer_count, int) or peer_count < 1:
+        return False, "invalid_request"
+    if active_sessions < 0:
+        return False, "invalid_request"
+    if peer_count > max_peers:
+        return False, "peer_limit_exceeded"
+    if active_sessions >= max_sessions:
+        return False, "session_limit_exceeded"
+
+    for target in requested_targets:
+        for exclusion in exclusions:
+            if network_overlaps(target, exclusion):
+                return False, "excluded"
+    if not allowed_targets:
+        return False, "no_targets"
+    for target in requested_targets:
+        if not any(network_contains(allowed, target) for allowed in allowed_targets):
+            return False, "not_targeted"
+    return True, None
 
 
 def verify_policy(policy: RoEPolicy, secret: str) -> bool:

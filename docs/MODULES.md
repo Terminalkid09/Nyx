@@ -468,6 +468,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/proxy/engine.py` | no module docstring; see source |
 | `backend/core/proxy_utils.py` | Centralized proxy configuration for all HTTP clients. |
 | `backend/core/recommender/engine.py` | no module docstring; see source |
+| `backend/core/remote_interception/contract.py` | Remote interception provider contract and gated lifecycle entry points. |
 | `backend/core/roe.py` | Rules of Engagement (F-01). |
 | `backend/core/scope.py` | no module docstring; see source |
 | `backend/core/secrets_store.py` | Single owner of the ``nyx.secret`` file. |

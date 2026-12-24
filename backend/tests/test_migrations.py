@@ -61,5 +61,34 @@ def test_alembic_head_creates_authorization_profiles(tmp_path):
             row[1] for row in con.execute("pragma table_info(fuzz_jobs)")
         }
         assert "options" in job_columns
+
+        expected_remote_tables = {
+            "network_roe_profiles": {
+                "id", "name", "targets", "exclusions", "ports", "protocols",
+                "window_start", "window_end", "max_peers", "max_sessions",
+                "signature", "active", "created_at",
+            },
+            "network_scope_rules": {
+                "id", "session_id", "enabled", "name", "rule_type", "cidr",
+                "ports", "protocols", "order", "created_at",
+            },
+            "remote_interception_sessions": {
+                "id", "provider_id", "session_id", "roe_profile_id", "status",
+                "authorization_snapshot", "provider_config", "error_code",
+                "error_detail", "created_at", "started_at", "stopped_at",
+                "updated_at",
+            },
+            "remote_rollback_journal": {
+                "id", "remote_session_id", "step_order", "operation",
+                "resource_type", "resource_ref", "before_state",
+                "applied_state", "status", "error", "created_at", "updated_at",
+            },
+        }
+        for table, expected_columns in expected_remote_tables.items():
+            assert table in tables
+            actual_columns = {
+                row[1] for row in con.execute(f"pragma table_info({table})")
+            }
+            assert expected_columns <= actual_columns
     finally:
         con.close()
