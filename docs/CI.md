@@ -36,6 +36,13 @@ The **Module Index Fresh** job regenerates `docs/MODULES.md` from the source
 tree and fails when the committed file differs, so a new module or check cannot
 ship with a stale index.
 
+Remote interception gates: contract, API, WireGuard, OpenWrt emulator and
+migration tests; Windows smoke includes the remote interception API and
+provider suites; **Remote Interception WireGuard Lab** runs the real kernel
+network-namespace peer-to-proxy path; **Electron E2E** starts and stops an
+OpenWrt redirect session through the real UI and API against the standalone
+loopback AsyncSSH emulator (no backend/API mocks).
+
 There are two isolated Windows desktop jobs: the quick tour and the real
 Electron E2E. They run in parallel because each Electron session leaves its own
 firewall/proxy state; running them in one job made the second session flaky.

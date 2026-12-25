@@ -4,7 +4,7 @@
 > captive portal ([`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md)), the passive remote
 > sensor agent (strategy (a), [`NYX_SENSOR.md`](NYX_SENSOR.md)), and the
 > internal remote interception contract, Linux WireGuard provider and OpenWrt
-> router adapter (strategies (b) and (c), G0 + G1 + G2 + G3). G1 ships key
+> router adapter (strategies (b) and (c), G0 + G1 + G2 + G3 + G4). G1 ships key
 > management, `AllowedIPs` limited to the signed scope, an always-on kill
 > switch, firewall redirect to the transparent proxy, rollback journal,
 > startup recovery and a proxy scope guard. G2 adds the OpenWrt SSH adapter
@@ -14,7 +14,9 @@
 > adds the fail-closed `/api/remote-interception` HTTP API, the Remote
 > Interception UI page, and a real Electron E2E run that starts and stops an
 > OpenWrt redirect session against the loopback AsyncSSH emulator without
-> mocking the backend or API.
+> mocking the backend or API. G4 adds the operator runbook, API/error
+> reference and lab validation checklist in
+> [`REMOTE_INTERCEPTION_RUNBOOK.md`](REMOTE_INTERCEPTION_RUNBOOK.md).
 > Strategy (d) remains analysis. This document answers four questions:
 > does a strategy need another device, what is free, what can Nyx actually
 > see, and how are scope and the RoE preserved once the target is outside the
@@ -107,8 +109,9 @@ be avoided. No strategy is "free and problem-free".
   kill-switch drops and rollback; Windows runs loopback/gate/journal tests only
   (no WireGuard data plane). No physical peer or router has been tested yet.**
   See [`ADR 0001`](adr/0001-wireguard-remote-interception.md),
-  [`ADR 0002`](adr/0002-network-scope-roe-contract.md) and
-  [`ADR 0003`](adr/0003-wireguard-provider-firewall-and-journal.md).
+  [`ADR 0002`](adr/0002-network-scope-roe-contract.md),
+  [`ADR 0003`](adr/0003-wireguard-provider-firewall-and-journal.md) and the
+  operator runbook [`REMOTE_INTERCEPTION_RUNBOOK.md`](REMOTE_INTERCEPTION_RUNBOOK.md).
 
 ## (c) Existing upstream router / AP
 
@@ -150,7 +153,8 @@ be avoided. No strategy is "free and problem-free".
     and requires explicit `confirm_remote_rollback`. No physical OpenWrt
     router has been tested; G2 tests run against a real AsyncSSH server
     emulator on loopback on Windows and Linux in CI. See
-    [`ADR 0004`](adr/0004-openwrt-router-adapter.md).
+    [`ADR 0004`](adr/0004-openwrt-router-adapter.md) and the operator runbook
+    [`REMOTE_INTERCEPTION_RUNBOOK.md`](REMOTE_INTERCEPTION_RUNBOOK.md).
 
 ## (d) Cloud relay / orchestrator
 
@@ -283,6 +287,33 @@ honest one, and it is also the stronger engineering story:
   `docs/NYX_TEST_GUIDE.md`, record the result, and only then change the label
   from lab-ready to field-tested.
 
+## Lab runbook and validation checklist
+
+The complete operator procedure, API reference, error-code table and evidence
+record are in
+[`REMOTE_INTERCEPTION_RUNBOOK.md`](REMOTE_INTERCEPTION_RUNBOOK.md). Use it only
+in an authorized lab with written approval and a dedicated router/peer; never
+on production or third-party networks. Before changing the "lab/emulator
+verified" label, complete and record:
+
+- [ ] **WireGuard lab** (Linux host, dedicated lab peer): provider supported,
+      kernel rules and interface created, authorized TCP 80/443 traffic reaches
+      the transparent proxy, unauthorized targets/ports are dropped by the
+      always-on kill switch, stop reverts all local journal steps and revokes
+      session keys, restart recovery marks the session `interrupted` and rolls
+      local state back.
+- [ ] **OpenWrt lab** (dedicated authorized router): pinned host key and auth
+      checks fail closed, capability detection reports real `ubus`/`nft`/`tc`
+      support, redirect/SPAN rules cover only the frozen grant, out-of-scope
+      traffic is dropped, stop deletes the session table/qdisc and marks steps
+      `reverted`, crash recovery leaves router steps pending until **Confirm
+      rollback** and reports failures honestly.
+- [ ] **Evidence**: host OS, Nyx commit, router/peer model and firmware, exact
+      commands, screenshots/output and every deviation or manual fix.
+
+Do not check an item not directly observed. The detailed checklist lives in
+sections 7 and 8 of the runbook.
+
 ## Recommendation
 
 With "no extra device + no cloud", the implementable path is **Phase G =
@@ -296,6 +327,7 @@ provider, key store, kill switch, rollback journal, startup recovery and
 proxy scope guard, verified in an isolated Linux lab. G2 adds the OpenWrt
 router adapter over allowlisted SSH commands, verified with a local AsyncSSH
 emulator. G3 adds the authenticated HTTP API, the Remote Interception UI and
-real Electron/OpenWrt-emulator E2E coverage; G4 consolidates runbooks and
-evidence. No physical remote peer, router or live network has been tested
-yet.
+real Electron/OpenWrt-emulator E2E coverage. G4 adds the operator runbook,
+API and error reference and lab validation checklist in
+[`REMOTE_INTERCEPTION_RUNBOOK.md`](REMOTE_INTERCEPTION_RUNBOOK.md). No physical
+remote peer, router or live network has been tested yet.

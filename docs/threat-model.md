@@ -1,7 +1,7 @@
 # Nyx Threat Model (STRIDE)
 
-**Version:** 2.1
-**Date:** 2026-12-24
+**Version:** 2.2
+**Date:** 2026-12-25
 **Author:** Nyx Developer
 
 ## Scope
@@ -136,6 +136,14 @@ External (untrusted):
 3. **No multi-user access control.** Nyx is a single-user desktop tool.
    Adding RBAC would require authentication infrastructure disproportionate
    to the threat model.
+4. **Remote interception is lab/emulator verified only.** WireGuard and
+   OpenWrt providers enforce the signed network RoE/scope gate, kill switch,
+   pinned router host key, allowlisted commands and rollback journaling in
+   tests, a Linux network-namespace lab and a loopback AsyncSSH OpenWrt
+   emulator. No physical peer/router, real OpenWrt firmware variation or live
+   network path has been validated; physical lab testing with written approval
+   is required before field claims. Router cleanup after a crash remains
+   pending until an operator confirms rollback.
 
 ## Review Cadence
 

@@ -14,6 +14,7 @@ the same change.
 | Traffic | `/sitemap` | Discovered endpoints and application structure |
 | Traffic | `/network` | Hosts, ports and LAN observations |
 | Traffic | `/mitm` | Transparent capture, spoofing and certificate delivery |
+| Traffic | `/remote-interception` | Authorized beyond-the-LAN interception with WireGuard or OpenWrt |
 | Traffic | `/interceptor` | Pause, edit, forward or drop HTTP and WebSocket messages |
 | Traffic | `/match-replace` | Rewrite requests and responses with preview and trace |
 | Traffic | `/websocket` | WebSocket connection history |

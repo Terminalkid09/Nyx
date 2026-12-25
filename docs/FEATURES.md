@@ -157,6 +157,41 @@ forwarding, ARP/DHCP/NDP state and leases. The stop path is intentionally
 fail-closed: an incomplete cleanup is reported instead of leaving the target
 without a gateway.
 
+### Remote interception (beyond the LAN)
+
+The **Remote Intercept** page (`/remote-interception`) exposes the beyond-LAN
+providers behind a separate fail-closed network gate. Legacy MITM/AP scope and
+RoE are unchanged; remote interception requires a valid engagement session, an
+enabled explicit CIDR include rule, and an active HMAC-signed network RoE with
+window, exclusions, port/protocol restrictions and peer/session limits (`/0`
+networks are rejected).
+
+- **WireGuard provider (Linux):** per-session keys in the owner-only
+  `nyx.secret` store, fixed-argv `wg`/`ip`/`iptables` operations, `AllowedIPs`
+  limited to the frozen grant, TCP 80/443 DNAT to the loopback transparent
+  proxy, always-on forward `DROP` kill switch, journaled rollback and startup
+  recovery. The UI offers interface/listen/proxy port options and on-demand
+  peer config (`Cache-Control: no-store`).
+- **OpenWrt provider:** router credentials in owner-only `nyx.secret` profiles
+  (rotated/revoked, never returned by the API), pinned SSH host key, fixed
+  allowlisted commands without a shell, `ubus`/`nft`/`tc` capability detection,
+  nftables redirect with an always-on kill switch and/or tc ingress SPAN
+  filters, and router journal steps that require **Confirm rollback** after a
+  crash.
+- **API and UI:** `/api/remote-interception/*` uses the existing API token and
+  loopback protections; errors are sanitized and mapped; secrets are excluded
+  from all responses. The React page handles scope/network RoE CRUD, router
+  profiles and capabilities, start/stop, status, warnings and rollback
+  confirmation.
+
+**Verification:** contract, API, Vitest UI tests, a Linux kernel
+network-namespace WireGuard lab, an AsyncSSH OpenWrt emulator suite and the
+real Electron E2E start/stop of an OpenWrt redirect session against the
+emulator. **Not verified:** physical WireGuard peer/router hardware, real
+OpenWrt firmware syntax and a live network path. Operator procedure, API
+reference, error table and lab checklist:
+[`REMOTE_INTERCEPTION_RUNBOOK.md`](REMOTE_INTERCEPTION_RUNBOOK.md).
+
 ---
 
 ## 4. Interceptor
@@ -440,6 +475,11 @@ without bound, not because SQLite cannot handle 1000 rows.
   namespaces; that proves the kernel rules, not that a given WiFi adapter
   supports AP mode. nftables isolation, per-client audit and lease healing are
   not implemented.
+- Remote interception is lab/emulator verified only: WireGuard data plane is
+  Linux-only (Windows/macOS report `supported: false`), IPv6 targets are
+  rejected, and no physical peer, OpenWrt router or live network has been
+  tested. Router crash recovery needs operator confirmation and remains
+  pending if SSH is unreachable. TLS still requires CA trust on the target.
 - WebSocket paused frames are in memory; the captured message history is
   persisted, the live pause is not.
 - Match & Replace trace is bounded (1000 rows / 30 days by default); raise the

@@ -168,6 +168,20 @@ not a requirement. These topologies are supported today:
 | **Reverse SSH tunnel** | On a public VPS: `ssh -R 8080:127.0.0.1:8080 user@vps`; point the target at `vps:8080` | No inbound port on the Nyx machine; the tunnel dies with the SSH session |
 | **Dedicated relay/agent** | A small relay on a VPS with authenticated proxy access | Not bundled: requires infrastructure and certificate handling outside Nyx |
 
+**Built-in Remote Intercept page.** For authorized lab engagements, open
+**Remote Intercept** (`/remote-interception`) under **TRAFFIC**. Create a
+network scope include rule and a signed network RoE profile, then choose either
+the **WireGuard** provider (Linux host) or the **OpenWrt router** provider.
+For OpenWrt, save a router profile with its pinned SSH host key, run
+**Detect** for capabilities, and choose `redirect`, `span` or `both`. The page
+shows provider support reasons, active targets, warnings and sanitized errors;
+**Start** is disabled when the provider is unsupported on the host. **Stop**
+reverts the journaled resources. A session left in `needs_rollback` after a
+crash shows **Confirm rollback**. WireGuard peer config is available on demand
+and never cached. This path is lab/emulator verified only, not field-proven;
+see [`REMOTE_INTERCEPTION_RUNBOOK.md`](REMOTE_INTERCEPTION_RUNBOOK.md) for
+prerequisites, the API reference and the physical-lab checklist.
+
 > **Security:** the proxy has no built-in authentication. Expose it only over a
 > VPN or a firewall rule restricted to the target's address; never on an open
 > public interface. Stop interception when the engagement ends.

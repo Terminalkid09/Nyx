@@ -99,7 +99,7 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 
 - **Workbench**: one history for proxy/Repeater/Intruder/Scanner/Browser traffic, reliable `source=browser` tagging, one shared **Send to** menu that carries method/URL/headers/body and request/session IDs into Repeater, Scanner, Intruder, Verifier, A/B Test and Sequencer, Repeater tabs, Intruder resume, a persistent scan queue, virtualized history, docked browser with DOM/screenshot capture.
 - **Traffic**: intercepting proxy, HTTPS, WebSockets, Site Map, HAR, PCAP, LAN capture, activity monitor.
-- **MITM**: regular/transparent, ARP/DHCP/NDP/DNS spoofing, CA portal, QUIC blocking, WiFi AP, WinDivert. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **MITM**: regular/transparent, ARP/DHCP/NDP/DNS spoofing, CA portal, QUIC blocking, WiFi AP, WinDivert. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). **Remote interception** (beyond the LAN) adds signed network RoE/scope-gated WireGuard (Linux) and OpenWrt router adapters with an authenticated API and UI page; lab/emulator verified only. [docs/REMOTE_INTERCEPTION_RUNBOOK.md](docs/REMOTE_INTERCEPTION_RUNBOOK.md).
 - **Scanning**: 211 passive, 141 active checks, normalized query/form/JSON/XML/multipart/GraphQL/cookie/header/path context, baseline/control confirmation, source-assisted hash/crypto rules, reflected path-traversal confirmation, shared wordlist catalog, crawler resume + Site Map handoff, scope/RoE, stealth, CVSS, dedupe. [docs/MODULES.md](docs/MODULES.md).
 - **Burp-style control**: interceptor queue with request/response editing, diff, forward-all/drop-all, TTL; Match & Replace preview, trace and response rewrite.
 - **Tools**: Repeater, Fuzzer, Interceptor, Match&Replace, Sequencer, Comparer, Decoder, API inspector, session handling, A/B, auth tester.
@@ -125,6 +125,8 @@ Both tours run the real Electron shell, backend and proxy. The quick cut shows c
 | [docs/MODULES.md](docs/MODULES.md) | generated complete module/check index |
 | [docs/TESTING.md](docs/TESTING.md) | Track 1/2/3, test targets |
 | [docs/TESTING_MITM.md](docs/TESTING_MITM.md) | MITM simulation + CA on/off |
+| [docs/MITM_BEYOND_LAN.md](docs/MITM_BEYOND_LAN.md) | beyond-LAN strategies, design status and scope/RoE gates |
+| [docs/REMOTE_INTERCEPTION_RUNBOOK.md](docs/REMOTE_INTERCEPTION_RUNBOOK.md) | operator flow, API reference, error mapping and lab checklist |
 | [docs/WIFI_AP_JOIN.md](docs/WIFI_AP_JOIN.md) | WiFi AP join: SSID clone, captive portal, limits, security |
 | [docs/SECURITY.md](docs/SECURITY.md) | security posture + Tornado + production/dev-only |
 | [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) | tools run + fixes + Bandit triage |
