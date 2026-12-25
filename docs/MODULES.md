@@ -462,6 +462,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/proc.py` | Run helper processes without opening a console window on Windows. |
 | `backend/core/proxy/addons/activity.py` | Live per-target activity monitor — visibility WITHOUT decryption. |
 | `backend/core/proxy/addons/logger.py` | no module docstring; see source |
+| `backend/core/proxy/addons/remote_scope.py` | Proxy addon that enforces active remote interception scopes in depth. |
 | `backend/core/proxy/addons/stealth.py` | Stealth addon for mitmproxy. |
 | `backend/core/proxy/addons/tls_fail.py` | Tracks TLS handshakes the *target* rejects. |
 | `backend/core/proxy/addons/tls_gate.py` | TLS MITM gate addon. |
@@ -469,6 +470,11 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/proxy_utils.py` | Centralized proxy configuration for all HTTP clients. |
 | `backend/core/recommender/engine.py` | no module docstring; see source |
 | `backend/core/remote_interception/contract.py` | Remote interception provider contract and gated lifecycle entry points. |
+| `backend/core/remote_interception/keys.py` | Owner-only WireGuard key storage, rotation and revocation. |
+| `backend/core/remote_interception/recovery.py` | Startup recovery for interrupted remote interception sessions. |
+| `backend/core/remote_interception/registry.py` | In-process registry of active remote interception scopes for the proxy guard. |
+| `backend/core/remote_interception/runner.py` | Fixed-argv command execution and output sanitisation for remote providers. |
+| `backend/core/remote_interception/wireguard.py` | WireGuard server provider for remote interception (G1, Linux data plane). |
 | `backend/core/roe.py` | Rules of Engagement (F-01). |
 | `backend/core/scope.py` | no module docstring; see source |
 | `backend/core/secrets_store.py` | Single owner of the ``nyx.secret`` file. |

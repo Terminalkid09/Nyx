@@ -45,7 +45,7 @@ infrastructure outside Nyx's control, and the target device's OS.
 
 External (untrusted):
   • Target devices (LAN, MITM targets)
-  • Remote peers and upstream routers (future remote interception; not implemented yet)
+  • Remote peers and upstream routers (WireGuard provider G1: Linux lab only; OpenWrt adapter still planned)
   • Websites contacted through the proxy
   • Other software on the same machine
 ```
@@ -106,7 +106,7 @@ External (untrusted):
 |---|---|---|---|
 | Malware on the same machine uses Nyx's API to intercept traffic | Low (requires local access) | High | API key for non-localhost connections, plus the per-boot token in token mode (`API_REQUIRE_SESSION_TOKEN`): a local process that cannot read `NYX_HOME/session.token` gets 403 even on loopback. |
 | A client omits `session_id` (or sends a malformed one) and probes a target outside the engagement scope | Medium | High | `core/authorization.py::authorize(..., require_session=True)` fails closed; `api/deps.py::ensure_authorized` maps `missing_session`/`invalid_session` to 400 and `out_of_scope`/`roe` to 403. Mandatory on active scanner, verifier, auto-exploit execute, crawler, A/B, content discovery, auth scan and repeater. |
-| Remote interception starts or changes routes without a valid signed network RoE/scope, or a provider subclass bypasses the gated lifecycle | Low (no HTTP route yet) | High | `RemoteInterceptionProvider.start` calls fail-closed `authorize_network_start` (valid session, explicit CIDR include scope, active signed network RoE, window, exclusions, port/protocol and peer/session limits) before `_start`; public lifecycle methods cannot be overridden or reassigned; request options reject credential-like keys; audit logs allow/deny outcomes. Provider implementations arrive in G1/G2. |
+| Remote interception starts or changes routes without a valid signed network RoE/scope, or a provider subclass bypasses the gated lifecycle | Low (no HTTP route yet) | High | `RemoteInterceptionProvider.start` calls fail-closed `authorize_network_start` (valid session, explicit CIDR include scope, active signed network RoE, window, exclusions, port/protocol and peer/session limits) before `_start`; public lifecycle methods cannot be overridden or reassigned; request options reject credential-like keys; audit logs allow/deny outcomes. G1 WireGuard provider derives peer `AllowedIPs` only from the frozen grant, validates options before running commands, uses fixed-argv commands without a shell, ends its forward chain with a non-configurable `DROP` kill switch, refuses to disable the kill switch, stores session keys only in the owner-only `nyx.secret` store, revokes them on stop/failure, keeps secrets out of journal/config/logs, journals every resource and rolls back local state on stop, failure and startup recovery; the proxy scope addon denies out-of-scope flows from tunnel peers in depth. G2 OpenWrt adapter still required. |
 | Scope preview answers with another session's rule and misleads the operator into an unauthorized probe | Low | Medium | `POST /api/scope/check` accepts `session_id` and filters to that session plus the legacy global (`session_id IS NULL`) rules. |
 | Renderer process escapes Electron sandbox | Low | Critical | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`. Preload only exposes 4 safe IPC methods. |
 | Malicious website intercepted by Nyx exploits mitmproxy | Low | High | mitmproxy is a mature, audited library. Nyx runs it in its own thread with no shared memory. |

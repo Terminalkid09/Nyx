@@ -326,6 +326,18 @@ async def lifespan(app: FastAPI):
     log_audit(action="nyx.started", detail=f"Version {VERSION} — proxy {settings.PROXY_HOST}:{settings.PROXY_PORT}")
     app.state.log_audit = log_audit
 
+    try:
+        from core.remote_interception.recovery import recover_interrupted_sessions
+
+        recovery = await recover_interrupted_sessions()
+        if recovery.get("recovered"):
+            logger.warning(
+                "Recovered %d interrupted remote interception session(s)",
+                recovery["recovered"],
+            )
+    except Exception as exc:
+        logger.error("Remote interception recovery failed: %s", exc)
+
     scheduled_scan_service = ScheduledScanService(event_bus)
     scheduled_scan_service.start()
     app.state.scheduled_scan_service = scheduled_scan_service

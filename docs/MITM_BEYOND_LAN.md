@@ -1,15 +1,17 @@
 # MITM Beyond the LAN — Four Strategies
 
-> **Status:** technical analysis plus two implemented paths: the WiFi AP join
-> and captive portal ([`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md)), and the passive
-> remote sensor agent (strategy (a), [`NYX_SENSOR.md`](NYX_SENSOR.md)). The
-> remote interception strategies (b) and (c) have the G0 architectural
-> contract only: provider interface, signed network scope/RoE models, rollback
-> journal and ADR, with no WireGuard or router implementation shipped yet.
-> Strategy (d) remains analysis. This document answers four questions: does a
-> strategy need another device, what is free, what can Nyx actually see, and
-> how are scope and the RoE preserved once the target is outside the local
-> segment.
+> **Status:** technical analysis plus implemented paths: the WiFi AP join and
+> captive portal ([`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md)), the passive remote
+> sensor agent (strategy (a), [`NYX_SENSOR.md`](NYX_SENSOR.md)), and the
+> internal remote interception contract plus Linux WireGuard provider
+> (strategy (b), G0 + G1). G1 ships key management, `AllowedIPs` limited to
+> the signed scope, an always-on kill switch, firewall redirect to the
+> transparent proxy, rollback journal, startup recovery and a proxy scope
+> guard. Strategy (c) has the G0 contract only; the OpenWrt adapter arrives in
+> G2. Strategy (d) remains analysis. This document answers four questions:
+> does a strategy need another device, what is free, what can Nyx actually
+> see, and how are scope and the RoE preserved once the target is outside the
+> local segment.
 
 **Today.** Nyx intercepts traffic on the segment where it runs: local MITM
 (`backend/api/routes/mitm.py`, `backend/core/proxy/engine.py`), ARP/DHCP/NDP
@@ -72,15 +74,34 @@ be avoided. No strategy is "free and problem-free".
 - **Scope / RoE.** `AllowedIPs`, signed RoE, target scope, no interception
   outside the allowlist.
 - **Effort:** M/L.
-- **Status: architectural contract (G0), not implemented.**
+- **Status: WireGuard provider implemented for Linux (G1); internal only.**
   `core.remote_interception.contract.RemoteInterceptionProvider` defines the
   gated `start`/`stop`/`status` lifecycle and
   `core.authorization.authorize_network_start` enforces a valid session,
   explicit CIDR include scope, active signed network RoE, window, exclusions,
   port/protocol intersection and peer/session limits before any provider hook.
-  The WireGuard provider and its isolated lab test arrive in G1. See
-  [`ADR 0001`](adr/0001-wireguard-remote-interception.md) and
-  [`ADR 0002`](adr/0002-network-scope-roe-contract.md).
+  `core.remote_interception.wireguard.WireGuardInterceptionProvider` sits on
+  that gate: it checks platform/tools/root and transparent proxy reachability,
+  generates per-session keys in the owner-only `nyx.secret` store
+  (`core.remote_interception.keys`), derives the peer `AllowedIPs` only from
+  the frozen grant, creates the WireGuard interface with fixed-argv commands
+  (`wg`, `ip`, `iptables`, no shell), limits forwarded traffic to the granted
+  targets/ports/protocols, redirects authorized TCP 80/443 to the loopback
+  transparent proxy with `SO_ORIGINAL_DST`, and ends the forward chain with a
+  non-configurable `DROP` kill switch. Start creates
+  `remote_interception_sessions` and writes every resource to
+  `remote_rollback_journal`; stop and failed starts revert in reverse order,
+  revoke session keys and report `needs_rollback` when cleanup fails. Startup
+  recovery rolls back local journal steps automatically (`interrupted`) and
+  leaves router steps for explicit confirmation. A proxy addon
+  (`core.proxy.addons.remote_scope`) denies remote-peer flows outside the
+  registered scope in depth. **Verified on a Linux network namespace lab in CI
+  with a real WireGuard peer, DNAT to loopback, a transparent proxy stub,
+  kill-switch drops and rollback; Windows runs loopback/gate/journal tests only
+  (no WireGuard data plane). No physical peer or router has been tested yet.**
+  See [`ADR 0001`](adr/0001-wireguard-remote-interception.md),
+  [`ADR 0002`](adr/0002-network-scope-roe-contract.md) and
+  [`ADR 0003`](adr/0003-wireguard-provider-firewall-and-journal.md).
 
 ## (c) Existing upstream router / AP
 
@@ -152,8 +173,9 @@ out of scope under the no-extra-device constraint.
   are rejected. Missing scope, invalid or tampered signatures, expired windows
   and malformed rules fail closed. Stop and rollback do not require a fresh
   RoE so cleanup cannot be blocked by an expired engagement. The contract and
-  gate are verified; data-plane enforcement in WireGuard, the router adapter
-  and the proxy arrives in G1/G2.
+  gate are verified. G1 adds WireGuard data-plane enforcement, the proxy
+  scope guard, journal rollback and startup recovery; the OpenWrt router
+  adapter arrives in G2.
 - **AP Range (partial).** Linux uses a hostapd MAC allowlist
   (`macaddr_acl=1`), a dnsmasq known-host allowlist, client isolation
   (`ap_isolate=1`), refusal to start with an empty allowlist, a subnet that
@@ -229,7 +251,8 @@ signed RoE. Strategies (a) and (d) remain backlog and require infrastructure
 outside Nyx.
 
 G0 landed the provider contract, fail-closed network authorization model,
-rollback session/journal schema and ADRs. G1 implements the WireGuard server
-in an isolated lab, G2 the OpenWrt adapter, G3 the UI and G4 consolidates
-runbooks and evidence. No remote peer, router or live network has been tested
-yet.
+rollback session/journal schema and ADRs. G1 added the Linux WireGuard
+provider, key store, kill switch, rollback journal, startup recovery and
+proxy scope guard, verified in an isolated Linux lab. G2 adds the OpenWrt
+adapter, G3 the UI and G4 consolidates runbooks and evidence. No physical
+remote peer, router or live network has been tested yet.

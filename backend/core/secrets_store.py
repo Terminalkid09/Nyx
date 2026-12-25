@@ -30,10 +30,15 @@ SECRET_FILE = _SECRET_DIR / "nyx.secret"
 _lock = threading.Lock()
 
 
-def _read_all() -> dict:
-    if SECRET_FILE.exists():
+def _resolve_path(path: Path | str | None = None) -> Path:
+    return SECRET_FILE if path is None else Path(path)
+
+
+def _read_all(path: Path | str | None = None) -> dict:
+    secret_file = _resolve_path(path)
+    if secret_file.exists():
         try:
-            data = json.loads(SECRET_FILE.read_text())
+            data = json.loads(secret_file.read_text())
             if isinstance(data, dict):
                 return data
         except Exception:
@@ -41,12 +46,13 @@ def _read_all() -> dict:
     return {}
 
 
-def _write_all(data: dict) -> None:
+def _write_all(data: dict, path: Path | str | None = None) -> None:
+    secret_file = _resolve_path(path)
     try:
-        SECRET_FILE.write_text(json.dumps(data, indent=2))
-        restrict_to_owner(SECRET_FILE)
+        secret_file.write_text(json.dumps(data, indent=2))
+        restrict_to_owner(secret_file)
     except Exception as e:
-        logger.warning("Could not persist secrets to %s: %s", SECRET_FILE, e)
+        logger.warning("Could not persist secrets to %s: %s", secret_file, e)
 
 
 def restrict_to_owner(path: Path) -> None:
@@ -91,3 +97,57 @@ def api_key() -> str:
 
 def secret_key() -> str:
     return get_or_create("secret_key", lambda: secrets.token_hex(32))
+
+
+def set_secret(name: str, value: str, path: Path | str | None = None) -> None:
+    if not isinstance(name, str) or not name:
+        raise ValueError("secret name must be a non-empty string")
+    if not isinstance(value, str):
+        raise ValueError("secret value must be a string")
+    with _lock:
+        data = _read_all(path)
+        data[name] = value
+        _write_all(data, path)
+        if _read_all(path).get(name) != value:
+            raise RuntimeError("secret store write failed")
+
+
+def get_secret(name: str, path: Path | str | None = None) -> str | None:
+    if not isinstance(name, str) or not name:
+        return None
+    with _lock:
+        value = _read_all(path).get(name)
+    return value if isinstance(value, str) else None
+
+
+def delete_secret(name: str, path: Path | str | None = None) -> bool:
+    if not isinstance(name, str) or not name:
+        return False
+    with _lock:
+        data = _read_all(path)
+        if name not in data:
+            return False
+        del data[name]
+        _write_all(data, path)
+        if name in _read_all(path):
+            raise RuntimeError("secret store delete failed")
+        return True
+
+
+def delete_secrets_with_prefix(
+    prefix: str, path: Path | str | None = None
+) -> int:
+    if not isinstance(prefix, str) or not prefix:
+        return 0
+    with _lock:
+        data = _read_all(path)
+        matches = [key for key in data if key.startswith(prefix)]
+        if not matches:
+            return 0
+        for key in matches:
+            del data[key]
+        _write_all(data, path)
+        remaining = _read_all(path)
+        if any(key.startswith(prefix) for key in remaining):
+            raise RuntimeError("secret store purge failed")
+        return len(matches)
