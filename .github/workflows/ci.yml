@@ -244,7 +244,18 @@ jobs:
         env:
           PYTHONPATH: backend
           NYX_SKIP_OS_CLEANUP: '1'
-        run: sudo -E env "PATH=$PATH" PYTHONPATH=backend NYX_SKIP_OS_CLEANUP=1 python -m pytest backend/tests/test_wireguard_lab_netns.py -q --tb=short --timeout=240
+        run: |
+          set -o pipefail
+          {
+            uname -a
+            modinfo wireguard 2>&1 | head -3 || true
+            iptables --version || true
+          } > /tmp/wg-lab.log
+          if ! sudo -E env "PATH=$PATH" PYTHONPATH=backend NYX_SKIP_OS_CLEANUP=1 python -m pytest backend/tests/test_wireguard_lab_netns.py -q --tb=short --timeout=240 2>&1 | tee -a /tmp/wg-lab.log; then
+            summary=$(tail -c 1400 /tmp/wg-lab.log | tr '\n' '|')
+            echo "::error title=WireGuard lab failed::${summary}"
+            exit 1
+          fi
 
   collaborator:
     name: Collaborator (Go)
