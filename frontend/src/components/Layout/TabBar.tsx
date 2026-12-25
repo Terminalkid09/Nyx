@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   '/sitemap': 'Site Map',
   '/network': 'Network',
   '/mitm': 'MITM',
+  '/remote-interception': 'Remote Interception',
   '/interceptor': 'Interceptor',
   '/match-replace': 'M&R Rules',
   '/reporter': 'Reports',

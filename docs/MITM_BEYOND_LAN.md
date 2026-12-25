@@ -4,13 +4,17 @@
 > captive portal ([`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md)), the passive remote
 > sensor agent (strategy (a), [`NYX_SENSOR.md`](NYX_SENSOR.md)), and the
 > internal remote interception contract, Linux WireGuard provider and OpenWrt
-> router adapter (strategies (b) and (c), G0 + G1 + G2). G1 ships key
+> router adapter (strategies (b) and (c), G0 + G1 + G2 + G3). G1 ships key
 > management, `AllowedIPs` limited to the signed scope, an always-on kill
 > switch, firewall redirect to the transparent proxy, rollback journal,
 > startup recovery and a proxy scope guard. G2 adds the OpenWrt SSH adapter
 > with fixed allowlisted commands, router credential profiles, capability
 > detection for redirect and SPAN, router journal steps requiring operator
-> confirmation on recovery, and an AsyncSSH server emulator test suite.
+> confirmation on recovery, and an AsyncSSH server emulator test suite. G3
+> adds the fail-closed `/api/remote-interception` HTTP API, the Remote
+> Interception UI page, and a real Electron E2E run that starts and stops an
+> OpenWrt redirect session against the loopback AsyncSSH emulator without
+> mocking the backend or API.
 > Strategy (d) remains analysis. This document answers four questions:
 > does a strategy need another device, what is free, what can Nyx actually
 > see, and how are scope and the RoE preserved once the target is outside the
@@ -203,7 +207,15 @@ out of scope under the no-extra-device constraint.
   scope guard, journal rollback and startup recovery; G2 adds the OpenWrt
   router adapter with fixed allowlisted SSH commands, router credentials,
   capability detection, nftables redirect/SPAN plans and router rollback
-  steps that require operator confirmation after a crash.
+  steps that require operator confirmation after a crash. G3 exposes them
+  through the authenticated `/api/remote-interception` router (providers,
+  status, start/stop, sessions, rollback confirmation, WireGuard peer config,
+  network scope and signed network RoE CRUD, router profile metadata and
+  capability detection) and a React page at `/remote-interception`; router
+  secrets are never returned, provider errors are sanitized and mapped,
+  WireGuard peer config is served with `Cache-Control: no-store`, and API + UI
+  tests plus the real Electron/OpenWrt-emulator E2E cover the flow. No HTTP
+  route bypasses the existing token/loopback API authentication.
 - **AP Range (partial).** Linux uses a hostapd MAC allowlist
   (`macaddr_acl=1`), a dnsmasq known-host allowlist, client isolation
   (`ap_isolate=1`), refusal to start with an empty allowlist, a subnet that
@@ -283,5 +295,7 @@ rollback session/journal schema and ADRs. G1 added the Linux WireGuard
 provider, key store, kill switch, rollback journal, startup recovery and
 proxy scope guard, verified in an isolated Linux lab. G2 adds the OpenWrt
 router adapter over allowlisted SSH commands, verified with a local AsyncSSH
-emulator. G3 adds the HTTP API and UI, G4 consolidates runbooks and evidence.
-No physical remote peer, router or live network has been tested yet.
+emulator. G3 adds the authenticated HTTP API, the Remote Interception UI and
+real Electron/OpenWrt-emulator E2E coverage; G4 consolidates runbooks and
+evidence. No physical remote peer, router or live network has been tested
+yet.

@@ -98,6 +98,47 @@ export async function startTarget(port) {
   }
 }
 
+export async function startOpenWrtEmulator() {
+  const child = spawn(pythonExec(), [path.join(here, 'openwrt_emulator.py')], {
+    cwd: repoRoot,
+    env: { ...process.env, PYTHONUNBUFFERED: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  let stdout = ''
+  let stderr = ''
+  let exitError = null
+  child.stdout.on('data', (chunk) => { stdout += chunk.toString() })
+  child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
+  child.once('exit', (code, signal) => {
+    exitError = new Error(`OpenWrt emulator exited early (code=${code}, signal=${signal}): ${stderr.slice(-600)}`)
+  })
+  const info = await waitFor(() => {
+    if (exitError) throw exitError
+    const newline = stdout.indexOf('\n')
+    if (newline === -1) return null
+    const line = stdout.slice(0, newline).trim()
+    try {
+      const parsed = JSON.parse(line)
+      return parsed?.port ? parsed : null
+    } catch {
+      return null
+    }
+  }, 30_000, 150, 'OpenWrt emulator startup')
+  return {
+    ...info,
+    child,
+    stop: async () => {
+      child.kill('SIGTERM')
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 2000)
+        child.once('exit', () => { clearTimeout(timer); resolve() })
+      })
+    },
+    stderr: () => stderr,
+  }
+}
+
 export async function launchApp({ recordVideo = false, videoDir, width = 1440, height = 900 } = {}) {
   const apiPort = await freePort(8400)
   const proxyPort = await freePort(apiPort + 1)

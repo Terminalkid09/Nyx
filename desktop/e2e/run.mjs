@@ -33,6 +33,7 @@ import {
   here,
   launchApp,
   screenshot,
+  startOpenWrtEmulator,
   startTarget,
   waitFor,
 } from './harness.mjs'
@@ -584,6 +585,127 @@ async function main() {
     assert.equal(quic.mode, 'drop')
     assert.deepEqual(quic.targets, [])
     record('QUIC support matrix: drop mode is the default and HTTP/3 is not decrypted')
+
+    // ── Remote interception: real UI + real OpenWrt SSH provider ───────────
+    const openwrt = await startOpenWrtEmulator()
+    cleanup.push(['OpenWrt emulator', () => openwrt.stop()])
+    const remoteScope = await app.api('POST', '/api/remote-interception/scope', {
+      session_id: DEFAULT_SESSION_ID,
+      name: 'E2E remote include',
+      rule_type: 'include',
+      cidr: '198.51.100.0/24',
+      ports: [80, 443],
+      protocols: ['tcp'],
+      enabled: true,
+      order: 0,
+    })
+    cleanup.push(['remote scope rule', () => app.api('DELETE', `/api/remote-interception/scope/${remoteScope.id}`).catch(() => {})])
+    const networkRoe = await app.api('POST', '/api/remote-interception/roe', {
+      name: 'E2E signed network RoE',
+      targets: ['198.51.100.0/24'],
+      exclusions: [],
+      ports: [80, 443],
+      protocols: ['tcp'],
+      max_peers: 2,
+      max_sessions: 2,
+    })
+    cleanup.push(['network RoE', () => app.api('DELETE', `/api/remote-interception/roe/${networkRoe.id}`).catch(() => {})])
+    assert.equal(networkRoe.signature_valid, true)
+    assert.equal(networkRoe.active, true)
+    assert.equal((await app.api('GET', `/api/remote-interception/scope?session_id=${DEFAULT_SESSION_ID}`)).rules.length >= 1, true)
+
+    const routerProfile = await app.api('POST', '/api/remote-interception/routers', {
+      name: 'e2e-router',
+      host: '127.0.0.1',
+      port: openwrt.port,
+      username: openwrt.username,
+      host_key: openwrt.host_key,
+      password: openwrt.password,
+    })
+    cleanup.push(['router profile', () => app.api('DELETE', '/api/remote-interception/routers/e2e-router').catch(() => {})])
+    assert.equal(routerProfile.auth_mode, 'password')
+    assert.ok(!JSON.stringify(routerProfile).includes(openwrt.password), 'router password leaked in profile response')
+    assert.ok(!JSON.stringify(routerProfile).includes('host_key'), 'host key should not be echoed by list metadata')
+    const routerCaps = await app.api('POST', '/api/remote-interception/routers/e2e-router/capabilities')
+    assert.equal(routerCaps.supported, true)
+    assert.equal(routerCaps.redirect, true)
+    assert.equal(routerCaps.span, true)
+    assert.equal(routerCaps.release, '24.10.0')
+    record('OpenWrt router profile stored with pinned host key and capabilities detected', `OpenWrt ${routerCaps.release}`)
+
+    await gotoRoute(app, '/remote-interception')
+    await app.page.getByRole('heading', { name: 'Remote Interception', exact: true }).waitFor({ timeout: 20_000 })
+    await app.page.getByLabel('Provider', { exact: true }).locator('option[value="openwrt"]').waitFor({ state: 'attached', timeout: 20_000 })
+    const unsupportedNote = app.page.getByTestId('provider-unsupported')
+    if (await unsupportedNote.isVisible().catch(() => false)) {
+      assert.ok((await unsupportedNote.innerText()).includes('Unsupported on this host'))
+    }
+    await app.page.getByLabel('Provider', { exact: true }).selectOption('openwrt')
+    await app.page.getByLabel('Router profile', { exact: true }).locator('option[value="e2e-router"]').waitFor({ state: 'attached', timeout: 20_000 })
+    await app.page.getByLabel('Network RoE profile', { exact: true }).selectOption(networkRoe.id)
+    await app.page.getByLabel('Targets', { exact: true }).fill('198.51.100.10/32')
+    await app.page.getByLabel('Ports', { exact: true }).fill('80,443')
+    await app.page.getByRole('checkbox', { name: 'TCP', exact: true }).check()
+    await app.page.getByLabel('Router profile', { exact: true }).selectOption('e2e-router')
+    await app.page.getByLabel('Mode', { exact: true }).selectOption('redirect')
+    await app.page.getByLabel('LAN interface', { exact: true }).fill('br-lan')
+    await app.page.getByLabel('Nyx endpoint', { exact: true }).fill('192.0.2.50')
+    await app.page.getByLabel('Redirect port', { exact: true }).fill('8082')
+    await app.page.getByRole('button', { name: 'Start Remote Interception', exact: true }).click()
+    const activeRemote = await waitFor(async () => {
+      const status = await app.api('GET', `/api/remote-interception/status?provider_id=openwrt&session_id=${DEFAULT_SESSION_ID}`)
+      return status.state === 'active' && status.active ? status : null
+    }, 30_000, 250, 'OpenWrt remote interception active')
+    cleanup.push(['remote session stop', async () => {
+      try {
+        await app.api('POST', '/api/remote-interception/stop', {
+          session_id: DEFAULT_SESSION_ID,
+          provider_id: 'openwrt',
+          remote_session_id: activeRemote.remote_session_id,
+          reason: 'e2e cleanup',
+        })
+      } catch {}
+    }])
+    assert.ok(activeRemote.targets.includes('198.51.100.10/32'))
+    assert.equal(activeRemote.capabilities.mode, 'redirect')
+    assert.equal(activeRemote.capabilities.router_ref, 'e2e-router')
+    assert.equal(activeRemote.capabilities.kill_switch, true)
+    await app.page.waitForFunction(
+      () => (document.querySelector('[data-testid="remote-status-state"]')?.textContent || '').trim() === 'active',
+      undefined,
+      { timeout: 20_000 },
+    )
+    await app.page.getByRole('button', { name: 'Stop Remote Interception', exact: true }).waitFor({ timeout: 20_000 })
+    const remoteSessions = await app.api('GET', `/api/remote-interception/sessions?session_id=${DEFAULT_SESSION_ID}`)
+    const activeSessionItem = remoteSessions.sessions.find((item) => item.id === activeRemote.remote_session_id)
+    assert.ok(activeSessionItem, 'active remote session missing from /sessions')
+    assert.equal(activeSessionItem.status, 'active')
+    assert.equal(activeSessionItem.provider_config.mode, 'redirect')
+    assert.equal(activeSessionItem.provider_config.router_ref, 'e2e-router')
+    assert.ok(!JSON.stringify(activeSessionItem).includes(openwrt.password), 'router password leaked in session list')
+    await screenshot(app.page, path.join(artifacts, '10-remote-interception.png'))
+
+    await app.page.getByRole('button', { name: 'Stop Remote Interception', exact: true }).click()
+    const stoppedRemote = await waitFor(async () => {
+      const status = await app.api('GET', `/api/remote-interception/status?provider_id=openwrt&session_id=${DEFAULT_SESSION_ID}`)
+      return ['stopped', 'idle'].includes(status.state) && !status.active ? status : null
+    }, 30_000, 250, 'OpenWrt remote interception stopped')
+    assert.equal(stoppedRemote.rollback_pending, false)
+    await app.page.waitForFunction(
+      () => ['stopped', 'idle'].includes((document.querySelector('[data-testid="remote-status-state"]')?.textContent || '').trim()),
+      undefined,
+      { timeout: 20_000 },
+    )
+    const stoppedSessions = await app.api('GET', `/api/remote-interception/sessions?session_id=${DEFAULT_SESSION_ID}`)
+    const stoppedItem = stoppedSessions.sessions.find((item) => item.id === activeRemote.remote_session_id)
+    assert.equal(stoppedItem.status, 'stopped')
+    assert.ok(stoppedItem.journal.length > 0, 'rollback journal is empty after stop')
+    assert.ok(stoppedItem.journal.every((step) => step.status === 'reverted'), 'router rollback left steps behind')
+    assert.equal(openwrt.child.exitCode, null, 'OpenWrt emulator exited unexpectedly')
+    record(
+      'Remote interception started and stopped through the real Electron UI',
+      `provider=openwrt session=${activeRemote.remote_session_id}`,
+    )
 
     // ── Optional external testfire.net HTTP/2 check ────────────────────────
     let externalRoe = null

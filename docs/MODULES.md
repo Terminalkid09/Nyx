@@ -533,6 +533,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/api/routes/proxy.py` | no module docstring; see source |
 | `backend/api/routes/proxy_config.py` | no module docstring; see source |
 | `backend/api/routes/recommendations.py` | no module docstring; see source |
+| `backend/api/routes/remote_interception.py` | HTTP API for remote interception (G3: scope, network RoE, router profiles, lifecycle). |
 | `backend/api/routes/repeater.py` | no module docstring; see source |
 | `backend/api/routes/reporter.py` | no module docstring; see source |
 | `backend/api/routes/roe.py` | Rules-of-Engagement profiles (F-01). |
@@ -588,6 +589,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/api/endpoints/metrics.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/mitm.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/projects.ts` | source file; see architecture/API contract |
+| `frontend/src/api/endpoints/remoteInterception.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/repeater.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/roe.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/scanJobs.ts` | source file; see architecture/API contract |
@@ -653,6 +655,9 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/ProxyLog/RequestDetail.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/ProxyRequestPicker/ProxyRequestPicker.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Recommendations/Recommendations.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/RemoteInterception/NetworkPolicySection.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/RemoteInterception/RemoteInterception.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/RemoteInterception/RouterProfilesSection.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Repeater/Repeater.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Repeater/RequestEditor.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Reporter/Reporter.tsx` | source file; see architecture/API contract |

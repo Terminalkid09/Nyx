@@ -148,7 +148,9 @@ async def confirm_remote_rollback(remote_session_id: uuid.UUID, provider=None) -
                     await db.execute(
                         select(RemoteRollbackJournal).where(
                             RemoteRollbackJournal.remote_session_id == remote_session_id,
-                            RemoteRollbackJournal.status.in_(("pending", "applied")),
+                            RemoteRollbackJournal.status.in_(
+                                ("pending", "applied", "failed")
+                            ),
                         )
                     )
                 )

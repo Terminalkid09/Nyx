@@ -65,6 +65,7 @@ const Verifier = lazyNamed(() => import('./components/Verifier/Verifier'), 'Veri
 const AbTest = lazyNamed(() => import('./components/AbTest/AbTest'), 'AbTest')
 const Importer = lazyNamed(() => import('./components/Importer/Importer'), 'Importer')
 const Network = lazyNamed(() => import('./components/Network/Network'), 'Network')
+const RemoteInterception = lazyNamed(() => import('./components/RemoteInterception/RemoteInterception'), 'RemoteInterception')
 
 function RouteFallback() {
   return (
@@ -173,6 +174,7 @@ export default function App() {
                 <Route path="/proxy-config" element={<RouteErrorBoundary><ProxyConfigPage /></RouteErrorBoundary>} />
                 <Route path="/live-audit" element={<RouteErrorBoundary><LiveAudit /></RouteErrorBoundary>} />
                 <Route path="/mitm" element={<RouteErrorBoundary><MitmPage /></RouteErrorBoundary>} />
+                <Route path="/remote-interception" element={<RouteErrorBoundary><RemoteInterception /></RouteErrorBoundary>} />
                 <Route path="/compliance" element={<RouteErrorBoundary><Compliance /></RouteErrorBoundary>} />
                 <Route path="/metrics" element={<RouteErrorBoundary><Metrics /></RouteErrorBoundary>} />
                 <Route path="/roe" element={<RouteErrorBoundary><RulesOfEngagement /></RouteErrorBoundary>} />

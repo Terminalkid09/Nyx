@@ -685,6 +685,7 @@ from api.routes.recommendations import router as recommendations_router, init_re
 from api.routes.compliance import router as compliance_router
 from api.routes.network import router as network_router
 from api.routes.sensors import router as sensors_router
+from api.routes.remote_interception import router as remote_interception_router
 from core.recommender.engine import RecommendationEngine
 
 _env_frontend = os.environ.get("NYX_FRONTEND_DIST")
@@ -748,6 +749,7 @@ app.include_router(recommendations_router)
 app.include_router(compliance_router)
 app.include_router(network_router)
 app.include_router(sensors_router)
+app.include_router(remote_interception_router)
 
 from api.routes.backup import router as backup_router
 from api.routes.session_tokens import router as session_tokens_router
