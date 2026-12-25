@@ -25,6 +25,7 @@ from core.remote_interception.contract import (
     RemoteStartRequest,
     RemoteStopRequest,
 )
+from core.remote_interception.journal import RollbackJournalWriter
 from core.remote_interception.keys import (
     WireGuardKeyStore,
     validate_wireguard_key,
@@ -649,52 +650,6 @@ def _parse_options(
     )
 
 
-class _Journal:
-    def __init__(self, remote_session_id: uuid.UUID, start_order: int = 0):
-        self.remote_session_id = remote_session_id
-        self._order = start_order
-
-    async def begin(
-        self,
-        resource_type: str,
-        resource_ref: str | None,
-        *,
-        operation: str = "create",
-        before_state: dict | None = None,
-        applied_state: dict | None = None,
-    ) -> uuid.UUID:
-        self._order += 1
-        step_id = uuid.uuid4()
-        async with AsyncSessionLocal() as db:
-            db.add(
-                RemoteRollbackJournal(
-                    id=step_id,
-                    remote_session_id=self.remote_session_id,
-                    step_order=self._order,
-                    operation=operation,
-                    resource_type=resource_type,
-                    resource_ref=resource_ref[:255] if resource_ref else None,
-                    before_state=before_state,
-                    applied_state=applied_state,
-                    status="pending",
-                )
-            )
-            await db.commit()
-        return step_id
-
-    async def finish(
-        self, step_id: uuid.UUID, *, applied_state: dict | None = None, status: str = "applied"
-    ) -> None:
-        async with AsyncSessionLocal() as db:
-            row = await db.get(RemoteRollbackJournal, step_id)
-            if row is None:
-                return
-            row.status = status
-            if applied_state is not None:
-                row.applied_state = applied_state
-            await db.commit()
-
-
 def _absent_error(text: str | None) -> bool:
     lowered = (text or "").lower()
     return any(marker in lowered for marker in _ABSENT_MARKERS)
@@ -886,7 +841,7 @@ class WireGuardInterceptionProvider(RemoteInterceptionProvider):
                 )
             )
             await db.commit()
-        journal = _Journal(remote_id)
+        journal = RollbackJournalWriter(remote_id)
         original_error: RemoteInterceptionError | None = None
         try:
             config = await self._apply_start(
@@ -964,7 +919,7 @@ class WireGuardInterceptionProvider(RemoteInterceptionProvider):
         remote_id: uuid.UUID,
         options: _StartOptions,
         grant: NetworkAuthorizationGrant,
-        journal: _Journal,
+        journal: RollbackJournalWriter,
         config: dict[str, Any],
     ) -> dict[str, Any]:
         iface = options.interface

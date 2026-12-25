@@ -134,6 +134,11 @@ def delete_secret(name: str, path: Path | str | None = None) -> bool:
         return True
 
 
+def list_secret_names(path: Path | str | None = None) -> list[str]:
+    with _lock:
+        return sorted(_read_all(path).keys())
+
+
 def delete_secrets_with_prefix(
     prefix: str, path: Path | str | None = None
 ) -> int:

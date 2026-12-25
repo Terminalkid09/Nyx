@@ -470,9 +470,12 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `backend/core/proxy_utils.py` | Centralized proxy configuration for all HTTP clients. |
 | `backend/core/recommender/engine.py` | no module docstring; see source |
 | `backend/core/remote_interception/contract.py` | Remote interception provider contract and gated lifecycle entry points. |
+| `backend/core/remote_interception/journal.py` | Rollback journal writer shared by remote interception providers. |
 | `backend/core/remote_interception/keys.py` | Owner-only WireGuard key storage, rotation and revocation. |
+| `backend/core/remote_interception/openwrt.py` | OpenWrt router provider for remote interception (G2, SSH allowlisted commands). |
 | `backend/core/remote_interception/recovery.py` | Startup recovery for interrupted remote interception sessions. |
 | `backend/core/remote_interception/registry.py` | In-process registry of active remote interception scopes for the proxy guard. |
+| `backend/core/remote_interception/router_credentials.py` | Owner-only storage for OpenWrt router credentials referenced by profile name. |
 | `backend/core/remote_interception/runner.py` | Fixed-argv command execution and output sanitisation for remote providers. |
 | `backend/core/remote_interception/wireguard.py` | WireGuard server provider for remote interception (G1, Linux data plane). |
 | `backend/core/roe.py` | Rules of Engagement (F-01). |

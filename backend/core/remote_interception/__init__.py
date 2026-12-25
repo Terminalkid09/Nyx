@@ -8,6 +8,12 @@ from core.remote_interception.contract import (
     RemoteStopRequest,
 )
 from core.remote_interception.keys import WireGuardKeyStore
+from core.remote_interception.openwrt import (
+    OpenWrtInterceptionProvider,
+    build_redirect_ruleset,
+    build_span_filters,
+    validate_router_command,
+)
 from core.remote_interception.registry import (
     RemoteScope,
     RemoteScopeRegistry,
@@ -23,9 +29,13 @@ __all__ = [
     "RemoteScope",
     "RemoteScopeRegistry",
     "RemoteSessionState",
+    "OpenWrtInterceptionProvider",
     "RemoteStartRequest",
     "RemoteStopRequest",
     "WireGuardInterceptionProvider",
     "WireGuardKeyStore",
     "active_remote_scopes",
+    "build_redirect_ruleset",
+    "build_span_filters",
+    "validate_router_command",
 ]

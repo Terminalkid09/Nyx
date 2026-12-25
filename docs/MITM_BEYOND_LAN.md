@@ -3,12 +3,15 @@
 > **Status:** technical analysis plus implemented paths: the WiFi AP join and
 > captive portal ([`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md)), the passive remote
 > sensor agent (strategy (a), [`NYX_SENSOR.md`](NYX_SENSOR.md)), and the
-> internal remote interception contract plus Linux WireGuard provider
-> (strategy (b), G0 + G1). G1 ships key management, `AllowedIPs` limited to
-> the signed scope, an always-on kill switch, firewall redirect to the
-> transparent proxy, rollback journal, startup recovery and a proxy scope
-> guard. Strategy (c) has the G0 contract only; the OpenWrt adapter arrives in
-> G2. Strategy (d) remains analysis. This document answers four questions:
+> internal remote interception contract, Linux WireGuard provider and OpenWrt
+> router adapter (strategies (b) and (c), G0 + G1 + G2). G1 ships key
+> management, `AllowedIPs` limited to the signed scope, an always-on kill
+> switch, firewall redirect to the transparent proxy, rollback journal,
+> startup recovery and a proxy scope guard. G2 adds the OpenWrt SSH adapter
+> with fixed allowlisted commands, router credential profiles, capability
+> detection for redirect and SPAN, router journal steps requiring operator
+> confirmation on recovery, and an AsyncSSH server emulator test suite.
+> Strategy (d) remains analysis. This document answers four questions:
 > does a strategy need another device, what is free, what can Nyx actually
 > see, and how are scope and the RoE preserved once the target is outside the
 > local segment.
@@ -117,10 +120,33 @@ be avoided. No strategy is "free and problem-free".
 - **Scope / RoE.** Signed RoE + allowlist; router rules restricted to the
   engagement; no forwarding outside scope.
 - **Effort:** M.
-- **Status: planned adapter (G2), contract only (G0).** The first adapter will
-  target OpenWrt over `asyncssh` with fixed `ubus`/`uci`/firewall commands and
-  capability detection for redirect and SPAN. No adapter code, router
-  configuration or hardware test exists yet.
+- **Status: OpenWrt adapter implemented (G2); emulator-verified only.**
+  `core.remote_interception.openwrt.OpenWrtInterceptionProvider` sits on the
+  same gated contract as G1. Router credentials live in owner-only profile
+  records in `nyx.secret` (`core.remote_interception.router_credentials`),
+  referenced only by profile name; profiles support rotation and revocation
+  and never appear in status, journal, config or errors. SSH connects with
+  `asyncssh` using a pinned OpenSSH host key (mismatch fails closed) and
+  password or private-key auth; every remote command is built from validated
+  tokens and checked against a fixed allowlist without a shell. Capability
+  detection probes `ubus call system board`, `nft list ruleset` and
+  `tc qdisc show`; missing support fails explicitly with
+  `capability_unsupported`.
+  - **Redirect mode** installs one nftables `inet` table for the session
+    (`nyx_remote_<id>`) with a target set derived only from the frozen grant,
+    a prerouting DNAT of authorized TCP 80/443 to the Nyx endpoint and an
+    always-on forward-chain kill switch that drops un-redirected scoped
+    packets. Redirect and kill switch are not configurable off.
+  - **SPAN mode** installs a tc ingress qdisc on the LAN interface and `u32`
+    mirred filters limited to the authorized targets/protocols/ports (maximum
+    128 filters). **Both** combines redirect and SPAN.
+  - Existing table/qdisc conflicts fail closed. Start journals
+    `router_nft_table` and `router_tc_qdisc`; stop and failed starts delete the
+    table/qdisc automatically, while crash recovery leaves router steps pending
+    and requires explicit `confirm_remote_rollback`. No physical OpenWrt
+    router has been tested; G2 tests run against a real AsyncSSH server
+    emulator on loopback on Windows and Linux in CI. See
+    [`ADR 0004`](adr/0004-openwrt-router-adapter.md).
 
 ## (d) Cloud relay / orchestrator
 
@@ -174,8 +200,10 @@ out of scope under the no-extra-device constraint.
   and malformed rules fail closed. Stop and rollback do not require a fresh
   RoE so cleanup cannot be blocked by an expired engagement. The contract and
   gate are verified. G1 adds WireGuard data-plane enforcement, the proxy
-  scope guard, journal rollback and startup recovery; the OpenWrt router
-  adapter arrives in G2.
+  scope guard, journal rollback and startup recovery; G2 adds the OpenWrt
+  router adapter with fixed allowlisted SSH commands, router credentials,
+  capability detection, nftables redirect/SPAN plans and router rollback
+  steps that require operator confirmation after a crash.
 - **AP Range (partial).** Linux uses a hostapd MAC allowlist
   (`macaddr_acl=1`), a dnsmasq known-host allowlist, client isolation
   (`ap_isolate=1`), refusal to start with an empty allowlist, a subnet that
@@ -254,5 +282,6 @@ G0 landed the provider contract, fail-closed network authorization model,
 rollback session/journal schema and ADRs. G1 added the Linux WireGuard
 provider, key store, kill switch, rollback journal, startup recovery and
 proxy scope guard, verified in an isolated Linux lab. G2 adds the OpenWrt
-adapter, G3 the UI and G4 consolidates runbooks and evidence. No physical
-remote peer, router or live network has been tested yet.
+router adapter over allowlisted SSH commands, verified with a local AsyncSSH
+emulator. G3 adds the HTTP API and UI, G4 consolidates runbooks and evidence.
+No physical remote peer, router or live network has been tested yet.
