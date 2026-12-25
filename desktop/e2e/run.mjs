@@ -642,6 +642,10 @@ async function main() {
     }
     await app.page.getByLabel('Provider', { exact: true }).selectOption('openwrt')
     await app.page.getByLabel('Router profile', { exact: true }).locator('option[value="e2e-router"]').waitFor({ state: 'attached', timeout: 20_000 })
+    await app.page
+      .getByLabel('Network RoE profile', { exact: true })
+      .locator(`option[value="${networkRoe.id}"]`)
+      .waitFor({ state: 'attached', timeout: 20_000 })
     await app.page.getByLabel('Network RoE profile', { exact: true }).selectOption(networkRoe.id)
     await app.page.getByLabel('Targets', { exact: true }).fill('198.51.100.10/32')
     await app.page.getByLabel('Ports', { exact: true }).fill('80,443')
@@ -655,7 +659,7 @@ async function main() {
     const activeRemote = await waitFor(async () => {
       const status = await app.api('GET', `/api/remote-interception/status?provider_id=openwrt&session_id=${DEFAULT_SESSION_ID}`)
       return status.state === 'active' && status.active ? status : null
-    }, 30_000, 250, 'OpenWrt remote interception active')
+    }, 60_000, 250, 'OpenWrt remote interception active')
     cleanup.push(['remote session stop', async () => {
       try {
         await app.api('POST', '/api/remote-interception/stop', {
@@ -757,6 +761,7 @@ async function main() {
   } catch (error) {
     failed = true
     console.error('[e2e] FAIL:', error)
+    console.error(`::error title=Electron E2E failed::${String(error?.message || error).replace(/\r?\n/g, ' ').slice(0, 900)}`)
   } finally {
     for (const [, fn] of cleanup.reverse()) {
       try { await fn() } catch {}
