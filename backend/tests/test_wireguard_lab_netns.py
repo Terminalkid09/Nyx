@@ -357,8 +357,13 @@ async def test_real_wireguard_peer_to_transparent_proxy_and_kill_switch(lab, tmp
         server_public = status.capabilities["server_public_key"]
         assert isinstance(server_public, str)
 
-        key_path = lab / "peer.key"
-        key_path.write_text(peer_private + "\n")
+        peer_key_dir = Path("/etc/wireguard")
+        peer_key_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(peer_key_dir, 0o700)
+        key_path = peer_key_dir / "nyx-lab-peer.key"
+        fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(peer_private + "\n")
         os.chmod(key_path, 0o600)
         _ns(
             PEER_NS,
@@ -434,6 +439,10 @@ async def test_real_wireguard_peer_to_transparent_proxy_and_kill_switch(lab, tmp
         if started:
             await provider.stop(RemoteStopRequest(session_id=session_id))
         _ns(PEER_NS, ["ip", "link", "del", "dev", WG_PEER_IF], check=False)
+        try:
+            Path("/etc/wireguard/nyx-lab-peer.key").unlink()
+        except OSError:
+            pass
         proxy.close()
         target.close()
         await _cleanup_auth(session_id, profile_id)

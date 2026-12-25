@@ -8,7 +8,6 @@ import platform
 import re
 import shutil
 import socket
-import tempfile
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -713,7 +712,7 @@ class WireGuardInterceptionProvider(RemoteInterceptionProvider):
         which: Callable[[str], str | None] | None = None,
         proxy_probe: Callable[[int], bool] | None = None,
         sysctl_root: Path | None = None,
-        temp_root: Path | None = None,
+        key_dir: Path | None = None,
         addon_attacher: Callable[[], None] | None = None,
     ):
         self._runner = runner or SystemCommandRunner()
@@ -724,7 +723,7 @@ class WireGuardInterceptionProvider(RemoteInterceptionProvider):
         self._which = which or shutil.which
         self._proxy_probe = proxy_probe or default_proxy_probe
         self._sysctl_root = Path(sysctl_root) if sysctl_root else Path("/proc/sys/net/ipv4")
-        self._temp_root = Path(temp_root) if temp_root else None
+        self._key_dir = Path(key_dir) if key_dir else Path("/etc/wireguard/nyx")
         self._addon_attacher = addon_attacher
 
     @staticmethod
@@ -996,59 +995,55 @@ class WireGuardInterceptionProvider(RemoteInterceptionProvider):
         peer_ip = str(options.overlay_cidr.network_address + 2)
         prefix = options.overlay_cidr.prefixlen
 
-        temp_dir = Path(
-            tempfile.mkdtemp(prefix="nyx-wg-", dir=str(self._temp_root) if self._temp_root else None)
-        )
+        key_file = self._key_dir / f"{remote_id.hex}.key"
         try:
-            os.chmod(temp_dir, 0o700)
+            self._key_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(self._key_dir, 0o700)
         except OSError:
-            pass
+            raise RemoteInterceptionError(
+                "key_dir_unavailable", "could not prepare the WireGuard key directory"
+            ) from None
         interface_step = await journal.begin(
             "wireguard_interface",
             iface,
             before_state={"existed": False},
-            applied_state={"temp_dir": str(temp_dir)},
+            applied_state={"key_file": str(key_file)},
         )
+        self._runner.run(["ip", "link", "add", "dev", iface, "type", "wireguard"])
+        fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            self._runner.run(["ip", "link", "add", "dev", iface, "type", "wireguard"])
-            key_file = temp_dir / "private.key"
-            fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(server_private + "\n")
-            try:
-                self._runner.run(
-                    [
-                        "wg",
-                        "set",
-                        iface,
-                        "private-key",
-                        str(key_file),
-                        "listen-port",
-                        str(options.listen_port),
-                        "peer",
-                        peer_public,
-                        "allowed-ips",
-                        f"{peer_ip}/32",
-                        "persistent-keepalive",
-                        "25",
-                    ]
-                )
-            finally:
-                try:
-                    key_file.unlink()
-                except OSError:
-                    pass
-                shutil.rmtree(temp_dir, ignore_errors=True)
             self._runner.run(
-                ["ip", "addr", "add", f"{server_ip}/{prefix}", "dev", iface]
+                [
+                    "wg",
+                    "set",
+                    iface,
+                    "private-key",
+                    str(key_file),
+                    "listen-port",
+                    str(options.listen_port),
+                    "peer",
+                    peer_public,
+                    "allowed-ips",
+                    f"{peer_ip}/32",
+                    "persistent-keepalive",
+                    "25",
+                ]
             )
-            self._runner.run(
-                ["ip", "link", "set", "dev", iface, "mtu", str(options.mtu)]
-            )
-            self._runner.run(["ip", "link", "set", "dev", iface, "up"])
         finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-        await journal.finish(interface_step, applied_state={"temp_dir": None})
+            try:
+                key_file.unlink()
+            except OSError:
+                pass
+        self._runner.run(
+            ["ip", "addr", "add", f"{server_ip}/{prefix}", "dev", iface]
+        )
+        self._runner.run(
+            ["ip", "link", "set", "dev", iface, "mtu", str(options.mtu)]
+        )
+        self._runner.run(["ip", "link", "set", "dev", iface, "up"])
+        await journal.finish(interface_step, applied_state={"key_file": None})
 
         forward_path = self._sysctl_root / "ip_forward"
         before_forward = self._read_sysctl(forward_path)
@@ -1392,9 +1387,14 @@ class WireGuardInterceptionProvider(RemoteInterceptionProvider):
                 raise RuntimeError(
                     sanitize_text(result.stderr) or "interface delete failed"
                 )
-            temp_dir = applied.get("temp_dir")
-            if isinstance(temp_dir, str) and temp_dir and Path(temp_dir).name.startswith("nyx-wg-"):
-                shutil.rmtree(temp_dir, ignore_errors=True)
+            key_file = applied.get("key_file")
+            if isinstance(key_file, str) and key_file:
+                candidate = Path(key_file)
+                if candidate.parent == self._key_dir:
+                    try:
+                        candidate.unlink()
+                    except OSError:
+                        pass
             return
         if step.resource_type == "iptables_chain":
             table = applied.get("table")

@@ -20,8 +20,11 @@ change.
   `proxy_unavailable`. Windows reports the provider unsupported and is covered
   by loopback/gate/journal tests only.
 - Commands are built from fixed argument lists and validated identifiers; no
-  shell is used. Private keys reach `wg set` through a 0600 file inside a 0700
-  temporary directory that is removed immediately.
+  shell is used. Private keys reach `wg set` through an ephemeral 0600 file in
+  the owner-only `/etc/wireguard/nyx` directory (0700), removed immediately
+  after `wg set` and on rollback. Ubuntu 26.04 confines `/usr/bin/wg` with an
+  AppArmor profile that denies key files in `/tmp` and on standard input, so
+  the key directory is deliberately under `/etc/wireguard`.
 - Peer `AllowedIPs` on the client config is exactly the authorized target
   CIDRs; the server accepts only the peer overlay address from the tunnel. The
   overlay is a private IPv4 network that must not overlap authorized targets.

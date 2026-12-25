@@ -368,8 +368,6 @@ def _make_provider(
     (sysctl_root / "ip_forward").write_text("0")
     (sysctl_root / "conf" / "wg0" / "route_localnet").write_text("0")
     (sysctl_root / "conf" / "nyxwg0" / "route_localnet").write_text("0")
-    temp_root = tmp_path / "tmp"
-    temp_root.mkdir(exist_ok=True)
     return WireGuardInterceptionProvider(
         runner=runner,
         key_store=key_store or WireGuardKeyStore(secret_file=tmp_path / "nyx.secret"),
@@ -379,7 +377,7 @@ def _make_provider(
         which=which,
         proxy_probe=proxy_probe or (lambda port: True),
         sysctl_root=sysctl_root,
-        temp_root=temp_root,
+        key_dir=tmp_path / "keys",
     )
 
 
@@ -471,6 +469,7 @@ class TestWireGuardProviderStart:
             assert runner.key_file_contents[0] == key_store.get(
                 status.remote_session_id, "server_private"
             )
+            assert list((tmp_path / "keys").iterdir()) == []
             assert runner.links == {"wg0"}
             assert runner.wg["wg0"]["allowed_ips"] == "10.200.64.2/32"
 
@@ -1313,7 +1312,7 @@ class TestLoopbackNetwork:
             is_root=lambda: True,
             which=lambda name: f"/usr/sbin/{name}",
             sysctl_root=_prepare_sysctl(tmp_path),
-            temp_root=tmp_path,
+            key_dir=tmp_path / "keys",
         )
         session_id, profile_id = await _create_auth(
             ports=[80], protocols=["tcp"]
