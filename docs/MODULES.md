@@ -664,11 +664,11 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/Reporter/Reporter.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/RoE/RulesOfEngagement.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/ScanJobs/ScanJobs.tsx` | source file; see architecture/API contract |
-| `frontend/src/components/Sensors/Sensors.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/ScanPolicies/ScanPolicies.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Scanner/ActiveScanner.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Scanner/CustomChecks.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Scanner/PassiveFindings.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Sensors/Sensors.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Sequencer/Sequencer.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/SessionHandling/SessionHandling.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Settings/KeyboardShortcuts.tsx` | source file; see architecture/API contract |
