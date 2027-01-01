@@ -668,6 +668,12 @@ export function Network() {
   const filteredPackets = packets.filter((p) => packetMatchesFilter(p, filterProto, visualQuery))
   const filteredFrames = frames.filter((f) => frameMatchesFilter(f, filterProto, visualQuery))
   const filteredStreams = streams.filter((s) => streamMatchesFilter(s, visualQuery))
+  const hasExportablePackets = (status?.packets_buffered ?? 0) > 0
+  const exportLinkClass = `flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+    hasExportablePackets
+      ? 'bg-gray-800 hover:bg-gray-700 text-gray-200'
+      : 'bg-gray-800/40 text-gray-600 pointer-events-none'
+  }`
 
   return (
     <div className="flex flex-col h-full">
@@ -930,14 +936,17 @@ export function Network() {
             )}
             <a
               href="/api/network/export"
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-                (status?.packets_buffered ?? 0) > 0
-                  ? 'bg-gray-800 hover:bg-gray-700 text-gray-200'
-                  : 'bg-gray-800/40 text-gray-600 pointer-events-none'
-              }`}
+              className={exportLinkClass}
             >
               <Download size={14} />
               Export .pcap
+            </a>
+            <a
+              href="/api/network/export?format=pcapng"
+              className={exportLinkClass}
+            >
+              <Download size={14} />
+              Export .pcapng
             </a>
           </div>
         </div>

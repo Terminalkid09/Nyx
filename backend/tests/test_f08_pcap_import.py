@@ -345,3 +345,25 @@ class TestImportAPI:
         resp = client.get("/api/network/export", headers=auth_headers)
         assert resp.status_code == 200
         assert resp.content[:4] == struct.pack("<I", PCAP_MAGIC)
+        assert "nyx-network-capture.pcap" in resp.headers["content-disposition"]
+
+    def test_export_pcapng_after_import(self, client, auth_headers, tmp_path):
+        data = _two_packet_capture(tmp_path / "capture.pcap", pcapng=False)
+        assert _post_import(client, auth_headers, data).status_code == 200
+
+        resp = client.get("/api/network/export?format=pcapng", headers=auth_headers)
+        assert resp.status_code == 200
+        assert resp.content[:4] == b"\x0a\x0d\x0d\x0a"
+        assert "nyx-network-capture.pcapng" in resp.headers["content-disposition"]
+        assert resp.headers["content-type"].startswith("application/x-pcapng")
+
+        out = tmp_path / "exported.pcapng"
+        out.write_bytes(resp.content)
+        with PCAPNGReader(str(out)) as reader:
+            packets = list(reader.packets())
+        assert len(packets) == 2
+        assert [pkt.metadata["linktype"] for pkt in packets] == [DLT_EN10MB, DLT_EN10MB]
+
+    def test_export_rejects_unknown_format(self, client, auth_headers):
+        resp = client.get("/api/network/export?format=erf", headers=auth_headers)
+        assert resp.status_code == 422

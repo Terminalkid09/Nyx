@@ -817,6 +817,10 @@ describe('Network — stopped capture snapshot (issue #6)', () => {
     const exportLink = screen.getByText('Export .pcap').closest('a') as HTMLAnchorElement
     expect(exportLink.getAttribute('href')).toBe('/api/network/export')
     expect(exportLink.className).not.toContain('pointer-events-none')
+
+    const exportPcapngLink = screen.getByText('Export .pcapng').closest('a') as HTMLAnchorElement
+    expect(exportPcapngLink.getAttribute('href')).toBe('/api/network/export?format=pcapng')
+    expect(exportPcapngLink.className).not.toContain('pointer-events-none')
   })
 })
 

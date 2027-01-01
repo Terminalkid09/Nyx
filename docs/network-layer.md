@@ -59,6 +59,17 @@ allocating attacker-controlled sizes or returning a 500.
   capture is running. Starting a capture clears the import.
 - Imported frames are **not** pushed to the live WebSocket feed.
 
+## Export (PCAP / PCAPNG)
+
+`GET /api/network/export` downloads the buffered packets of the active source
+(live capture, last stopped capture or PCAP import). `format` selects the
+container: `pcap` (default) writes classic PCAP; `pcapng` writes PCAPNG with a
+Section Header Block, one Ethernet Interface Description Block and Enhanced
+Packet Blocks. Unknown formats return `422`; an empty buffer returns `404`.
+
+The Network page exposes **Export .pcap** and **Export .pcapng** links that use
+the same endpoint. The downloads stay available until a new capture starts.
+
 ## Decoded protocols
 
 The offline path reuses the live decoders: DNS, DHCP, DHCPv6, ARP, ICMP,
@@ -141,7 +152,7 @@ backend tests check that each new filter is accepted by `CaptureStartRequest`.
 
 - `backend/tests/test_network_layer.py` — capture, reassembly, PCAP writers.
 - `backend/tests/test_f08_pcap_import.py` — reader hardening, PCAPNG,
-  import service, API and offline semantics.
+  import service, API, offline semantics and PCAP/PCAPNG export.
 - `backend/tests/test_f09_quic_visibility.py` — RFC 9001/9369 Initial vectors,
   OpenSSL ClientHello split across Initial packets, engine/API metadata.
 - `backend/tests/test_network_protocol_coverage.py` — expanded passive

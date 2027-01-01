@@ -8,7 +8,7 @@ Endpoints:
   GET  /api/network/frames              — recent protocol frames
   GET  /api/network/streams             — TCP streams + UDP flows
   GET  /api/network/streams/{id}/frames — frames of one stream
-  GET  /api/network/export              — download recent packets as .pcap
+  GET  /api/network/export              — download recent packets as .pcap or .pcapng
   WS   /api/network/ws/live             — live stats + frames
 
 HTTP/TLS streams carry a `link` hint pointing at the Proxy tab: the packet
@@ -22,7 +22,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
 
 from core.network.capture import MAX_SNAPLEN, MIN_SNAPLEN
-from core.network.pcap import PCAPWriter
+from core.network.pcap import PCAPNGWriter, PCAPWriter
 from core.network.protocols.base import FiveTuple
 from core.network.stats import StatsCollector
 
@@ -931,16 +931,17 @@ async def get_stream_frames(
 
 
 @router.get("/export")
-async def export_pcap():
-    """Download the buffered packets as a .pcap file."""
+async def export_pcap(format: Literal["pcap", "pcapng"] = Query("pcap")):
+    """Download the buffered packets as a .pcap or .pcapng file."""
     engine = _read_engine()
     if not engine or not engine.recent_raw_packets:
         raise HTTPException(status_code=404, detail="Nothing to export — start a capture first")
 
-    fd, path = tempfile.mkstemp(suffix=".pcap", prefix="nyx-network-")
+    suffix = ".pcapng" if format == "pcapng" else ".pcap"
+    fd, path = tempfile.mkstemp(suffix=suffix, prefix="nyx-network-")
     os.close(fd)
 
-    writer = PCAPWriter(path)
+    writer = PCAPNGWriter(path) if format == "pcapng" else PCAPWriter(path)
     try:
         writer.open()
         for pkt in engine.recent_raw_packets:
@@ -951,8 +952,12 @@ async def export_pcap():
 
     return FileResponse(
         path,
-        filename="nyx-network-capture.pcap",
-        media_type="application/vnd.tcpdump.pcap",
+        filename=f"nyx-network-capture{suffix}",
+        media_type=(
+            "application/x-pcapng"
+            if format == "pcapng"
+            else "application/vnd.tcpdump.pcap"
+        ),
         background=BackgroundTask(os.unlink, path),
     )
 

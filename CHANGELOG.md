@@ -15,6 +15,9 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- **PCAPNG export.** `GET /api/network/export?format=pcapng` and the Network
+  page's **Export .pcapng** link download buffered packets as PCAPNG. The
+  default remains classic `.pcap`.
 - **Expanded passive capture coverage: ICMPv6 and NDP/RA.** The Network page's
   passive pipeline decodes ICMPv6 echo/error messages and NDP/Router
   Advertisement metadata (target, prefix, flags, router lifetime, MTU and
