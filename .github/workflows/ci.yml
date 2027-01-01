@@ -523,6 +523,56 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  docker-stack-e2e:
+    name: Docker stack E2E (SEC-07)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Build and start the production compose stack
+        run: |
+          SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          COLLAB_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          printf 'SECRET_KEY=%s\nCOLLAB_SECRET=%s\n' "$SECRET_KEY" "$COLLAB_SECRET" > .env
+          docker compose up -d --build
+
+      - name: Wait for the dashboard and backend
+        run: |
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8000/health > /dev/null \
+              && curl -fsS http://127.0.0.1/ > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs --tail=200
+          exit 1
+
+      - name: Run the real Docker stack integration test
+        env:
+          PYTHONPATH: backend
+          NYX_DOCKER_STACK_URL: http://127.0.0.1
+          NYX_DOCKER_API_URL: http://127.0.0.1:8000
+        run: python -m pytest backend/tests/integration/test_docker_stack.py -q --tb=short
+
+      - name: Collect compose logs on failure
+        if: failure()
+        run: docker compose logs --tail=300
+
+      - name: Tear down the stack
+        if: always()
+        run: docker compose down -v
+
   format-lab:
     name: Format lab (Docker)
     runs-on: ubuntu-latest

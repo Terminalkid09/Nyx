@@ -36,6 +36,14 @@ The **Module Index Fresh** job regenerates `docs/MODULES.md` from the source
 tree and fails when the committed file differs, so a new module or check cannot
 ship with a stale index.
 
+The **Docker stack E2E (SEC-07)** job builds and starts the production
+`docker compose` stack with generated `SECRET_KEY`/`COLLAB_SECRET`, waits for
+the backend health endpoint and the nginx-served UI, then runs
+`backend/tests/integration/test_docker_stack.py`: the dashboard, `/health`,
+`/api/sessions` and `/api/version` through nginx without an API key (trusted
+proxy), plus a real `/ws/traffic` WebSocket connection with a ping/pong round
+trip.
+
 Remote interception gates: contract, API, WireGuard, OpenWrt emulator and
 migration tests; Windows smoke includes the remote interception API and
 provider suites; **Remote Interception WireGuard Lab** runs the real kernel

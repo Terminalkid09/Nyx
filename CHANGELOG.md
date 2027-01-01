@@ -155,6 +155,9 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Changed
 
+- The production `docker compose` stack is now verified end to end in CI: the
+  dashboard, backend health, session and version APIs through nginx without an
+  API key, and a real `/ws/traffic` WebSocket connection.
 - The release soak gate is now a **6-hour, all-component run**. It visits every
   one of the 41 shipped routes and probes the version, proxy capture, MITM,
   network, interceptor and active-scanner APIs on every sample. A 72-hour run
