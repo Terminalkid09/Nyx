@@ -22,7 +22,9 @@ class ActiveGraphqlDepthCheck(BaseCheck):
         if "graphql" in parsed.path.lower() and parsed.path not in paths:
             paths.insert(0, parsed.path)
 
-        alias_query = "{ " + " ".join(f"a{i}: __typename" for i in range(_ALIAS_COUNT)) + " }"
+        alias_query = (
+            "{ " + " ".join(f"a{i}: __typename" for i in range(_ALIAS_COUNT)) + " }"
+        )
         deep = "query { __schema { types { fields { type {"
         for _ in range(_DEPTH):
             deep += " fields { type {"

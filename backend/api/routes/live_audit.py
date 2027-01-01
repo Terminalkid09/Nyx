@@ -1,14 +1,16 @@
 from fastapi import APIRouter, Request, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/live-audit", tags=["live_audit"])
 
 
 class LiveAuditConfigUpdate(BaseModel):
-    # Removed controls are rejected instead of silently ignored: a client that
-    # sends active_scan must learn that Live Audit cannot enable it.
-    model_config = ConfigDict(extra="forbid")
-
+    passive_scan: bool | None = None
+    active_scan: bool | None = None
+    param_discovery: bool | None = None
+    max_concurrent_audits: int | None = None
+    scope_only: bool | None = None
+    throttle_ms: int | None = None
     log_all: bool | None = None
 
 

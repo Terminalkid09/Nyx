@@ -1,6 +1,5 @@
 import json
 import logging
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from collections import Counter
@@ -9,8 +8,7 @@ import uuid
 
 logger = logging.getLogger(__name__)
 
-# Report files the API is allowed to serve. Anything else is not a report.
-_ALLOWED_REPORT_SUFFIXES = (".json", ".html", ".md")
+SEVERITIES = ("critical", "high", "medium", "low", "info")
 
 
 class ReporterService:
@@ -33,14 +31,7 @@ class ReporterService:
         request_count: int,
         format: str = "html",
         target_url: str | None = None,
-        brand_name: str | None = None,
-        brand_color: str | None = None,
-        logo_url: str | None = None,
     ) -> bytes:
-        if brand_color and not re.fullmatch(r"#[0-9a-fA-F]{6}", brand_color):
-            raise ValueError("brand_color must be a #RRGGBB value")
-        if logo_url and not logo_url.startswith(("http://", "https://")):
-            raise ValueError("logo_url must be an http(s) URL")
         by_severity = dict(Counter(f.get("severity", "info") for f in findings))
         severity_order = ["critical", "high", "medium", "low", "info"]
 
@@ -56,11 +47,6 @@ class ReporterService:
             "by_severity_items": sorted(by_severity.items(), key=lambda x: severity_order.index(x[0]) if x[0] in severity_order else 99),
             "total_findings": len(findings),
             "request_count": request_count,
-            "brand": {
-                "name": brand_name or "Nyx Security Assessment Report",
-                "color": brand_color or "#a855f7",
-                "logo_url": logo_url,
-            },
         }
 
         if format == "json":
@@ -79,10 +65,25 @@ class ReporterService:
             html = template.render(**context)
             try:
                 from weasyprint import HTML as WeasyprintHTML
+            except (ImportError, OSError) as exc:
+                # ImportError: package not installed. OSError: installed but the
+                # native Pango/GObject libraries are missing (common on Windows
+                # without GTK). Both used to escape as an opaque 500; returning
+                # HTML bytes under an ``application/pdf`` content type produced
+                # a .pdf no reader could open, so fail loudly instead.
+                logger.warning("WeasyPrint unavailable: %s", exc)
+                raise ValueError(
+                    "PDF export requires the optional 'weasyprint' dependency "
+                    "and its native Pango/GTK libraries. Install both, or use "
+                    "format=html and print to PDF."
+                )
+            try:
                 return WeasyprintHTML(string=html).write_pdf()
-            except ImportError:
-                logger.warning("weasyprint not installed, falling back to HTML")
-                return html.encode()
+            except Exception as exc:  # noqa: BLE001 — native libs missing
+                logger.warning("PDF rendering failed: %s", exc)
+                raise ValueError(
+                    f"PDF rendering failed ({exc}). Use format=html instead."
+                )
 
         raise ValueError(f"Unknown format: {format}")
 
@@ -109,7 +110,12 @@ class ReporterService:
         from sqlalchemy import select, func
 
         async with AsyncSessionLocal() as db:
-            findings_query = select(Finding).where(Finding.session_id == session_uuid)
+            # Dismissed findings stay in the database so the evidence survives,
+            # but they must not reappear in the deliverable.
+            findings_query = select(Finding).where(
+                Finding.session_id == session_uuid,
+                Finding.triage_status != "false_positive",
+            )
             findings_query = findings_query.order_by(Finding.severity.desc())
             result = await db.execute(findings_query)
             findings = list(result.scalars().all())
@@ -120,7 +126,15 @@ class ReporterService:
 
         findings_dicts = [
             {
-                "severity": f.severity.value if hasattr(f.severity, "value") else str(f.severity),
+                # The triage override is the operator's final word: a finding
+                # re-rated to "low" must not come back as "critical" in the
+                # report the client reads.
+                "severity": (
+                    f.severity_override
+                    if f.severity_override in SEVERITIES
+                    else (f.severity.value if hasattr(f.severity, "value") else str(f.severity))
+                ),
+                "triage_status": f.triage_status,
                 "title": f.title,
                 "description": f.description,
                 "evidence": f.evidence,
@@ -167,44 +181,24 @@ class ReporterService:
                 })
         return reports
 
-    def _safe_report_path(self, filename: str) -> Path | None:
-        """Resolve a report name inside ``reports_dir``, or return ``None``.
-
-        ``filename`` comes straight from an HTTP path segment, so it must
-        never be able to name another directory. Reject path separators,
-        drive letters/alternative data streams (``:``), NUL bytes, empty
-        names, non-report extensions and anything whose resolved path leaves
-        ``reports_dir`` (which also covers symlinks pointing outside).
-
-        The check lives here and not only in the route because callers reach
-        this method directly (``AutoReportService``) and new routes may be
-        added later.
-        """
-        if not isinstance(filename, str) or not filename:
+    def get_report_content(self, filename: str) -> dict | None:
+        # ``filename`` comes straight from the URL path. Path('/base') / '/etc/x'
+        # discards the base and '..' escapes it, so containment must be checked
+        # explicitly: reject anything that is not a bare file name, then resolve
+        # and require the result to stay inside reports_dir.
+        if not filename or Path(filename).name != filename:
             return None
-        if "\x00" in filename or any(ch in filename for ch in ("/", "\\", ":")):
-            return None
-        if Path(filename).name != filename:
-            return None
-        if Path(filename).suffix not in _ALLOWED_REPORT_SUFFIXES:
-            return None
+        base = self.reports_dir.resolve()
         try:
-            reports_dir = self.reports_dir.resolve()
-            filepath = (reports_dir / filename).resolve()
-            filepath.relative_to(reports_dir)
+            filepath = (base / filename).resolve()
+            filepath.relative_to(base)
         except (OSError, RuntimeError, ValueError):
             return None
-        if not filepath.is_file():
-            return None
-        return filepath
-
-    def get_report_content(self, filename: str) -> dict | None:
-        filepath = self._safe_report_path(filename)
-        if filepath is None:
+        if not filepath.is_file() or filepath.suffix not in (".json", ".html", ".md"):
             return None
         try:
             if filepath.suffix == ".json":
                 return json.loads(filepath.read_text())
             return {"content": filepath.read_text(), "format": filepath.suffix.lstrip(".")}
-        except (OSError, ValueError):
+        except Exception:
             return None

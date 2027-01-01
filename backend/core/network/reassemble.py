@@ -11,30 +11,54 @@ from core.network.protocols.base import FiveTuple, TCPStream, UDPFlow
 logger = logging.getLogger(__name__)
 
 
+def _strip_null_loopback_header(raw: bytes) -> tuple[bytes, bool]:
+    """Strip a 4-byte DLT_NULL header emitted by Npcap on Windows loopback.
+
+    Npcap's loopback adapter delivers BSD loopback frames: a 4-byte address
+    family (AF_INET=2, little- or big-endian) followed by the IP datagram,
+    instead of an Ethernet header. Without this every loopback packet would
+    dissect as ``proto=other`` and no TCP/UDP stream would be tracked.
+    """
+    if len(raw) < 5 or raw[0] >> 4 in (4, 6):
+        return raw, False
+    version = raw[4] >> 4
+    if version not in (4, 6):
+        return raw, False
+    family_le = int.from_bytes(raw[:4], "little")
+    family_be = int.from_bytes(raw[:4], "big")
+    # AF_INET=2, AF_INET6=10/24/28/30 across Windows/BSD variants.
+    families = {2, 10, 24, 28, 30}
+    if family_le in families or family_be in families:
+        return raw[4:], True
+    return raw, False
+
+
 def _ip_layer(raw: bytes):
     """Return the IP/IPv6 layer of a raw packet.
 
-    The capture produces layer-2 frames (Ethernet), but tests and injected/
-    synthetic packets may be bare IP datagrams — so try dissecting from L2
-    first, then fall back to parsing the bytes as a plain IP header.
+    The capture produces layer-2 frames (Ethernet), loopback frames with a
+    DLT_NULL header (Windows Npcap), or bare IP datagrams — so handle those
+    layouts instead of assuming Ethernet everywhere.
     """
-    try:
-        from scapy.all import Ether, IP, IPv6
-        eth = Ether(raw)
-        ip = eth.getlayer(IP) or eth.getlayer(IPv6)
-        if ip is not None:
-            return ip
-    except Exception:
-        pass
     try:
         if not raw:
             return None
-        version = raw[0] >> 4
-        from scapy.all import IP, IPv6
+        payload, stripped_loopback = _strip_null_loopback_header(raw)
+        from scapy.all import Ether, IP, IPv6
+        if stripped_loopback:
+            return IP(payload) if payload[0] >> 4 == 4 else IPv6(payload)
+        try:
+            eth = Ether(payload)
+            ip = eth.getlayer(IP) or eth.getlayer(IPv6)
+            if ip is not None:
+                return ip
+        except Exception:
+            pass
+        version = payload[0] >> 4
         if version == 4:
-            return IP(raw)
+            return IP(payload)
         if version == 6:
-            return IPv6(raw)
+            return IPv6(payload)
     except Exception:
         pass
     return None

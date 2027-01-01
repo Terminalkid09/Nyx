@@ -81,7 +81,6 @@ class IdorCheck(BaseCheck):
                             resp_size = len(resp.content)
                             if orig_size > 50 and abs(orig_size - resp_size) > 50:
                                 results.append(CheckResult(
-                                    param=param,
                                     triggered=True,
                                     severity="medium",
                                     title="Potential IDOR (size diff) — manual verification recommended",
@@ -99,6 +98,7 @@ class IdorCheck(BaseCheck):
                                         "object references. Do not rely on hidden or obfuscated IDs."
                                     ),
                                     cwe="CWE-639",
+                                    param=param,
                                 ))
                                 break
                 except Exception:
@@ -172,6 +172,7 @@ class IdorCheck(BaseCheck):
                 "Use opaque, non-guessable identifiers (UUIDs v4) as an additional defence-in-depth measure."
             ),
             cwe="CWE-639",
+            param=param,
         )
 
     # ── URL / param helpers ───────────────────────────────────────────────

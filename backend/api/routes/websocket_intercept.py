@@ -9,9 +9,9 @@ from sqlalchemy import select, delete
 from pydantic import BaseModel
 
 from api.deps import get_db
-from core.api_auth import validate_ws_origin
 from core.storage.models import WebSocketMessage
 from core.storage.database import AsyncSessionLocal
+from core.api_auth import validate_ws_origin, validate_ws_token
 
 router = APIRouter(prefix="/api/ws", tags=["websocket"])
 
@@ -75,11 +75,15 @@ active_intercept_connections: list[WebSocket] = []
 
 @router.websocket("/intercept")
 async def ws_intercept(ws: WebSocket):
+    # This socket can write arbitrary WebSocketMessage rows and broadcast them
+    # to every UI. Origin alone is not enough: a local script has no Origin.
+    # Require the same per-boot token as /ws/traffic before accepting.
     if not validate_ws_origin(ws):
-        logger.warning(
-            "Rejected WebSocket intercept client from foreign origin: %s",
-            ws.headers.get("origin", ""),
-        )
+        logger.warning("Rejected intercept WebSocket from foreign origin")
+        await ws.close(code=1008)
+        return
+    if not validate_ws_token(ws):
+        logger.warning("Rejected intercept WebSocket without a valid session token")
         await ws.close(code=1008)
         return
     await ws.accept()

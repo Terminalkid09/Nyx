@@ -21,7 +21,6 @@ class ActiveElInjectionAdvancedCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
-                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="Advanced Expression Language Injection Detected",
@@ -29,11 +28,11 @@ class ActiveElInjectionAdvancedCheck(BaseCheck):
                                     evidence=f"Payload: {payload}\nResponse snippet: {resp.text[:300]}",
                                     remediation="Disable EL evaluation on user input. Use template engines that auto-escape. Validate and sanitize all input.",
                                     cwe="CWE-917",
+                                    param=param,
                                 ))
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
-                            param=param,
                             triggered=True,
                             severity="critical",
                             title="Advanced Expression Language Injection Detected (Timeout)",
@@ -41,6 +40,7 @@ class ActiveElInjectionAdvancedCheck(BaseCheck):
                             evidence=f"Payload: {payload}",
                             remediation="Disable EL evaluation on user input. Use template engines that auto-escape. Validate and sanitize all input.",
                             cwe="CWE-917",
+                            param=param,
                         ))
                     except Exception:
                         continue

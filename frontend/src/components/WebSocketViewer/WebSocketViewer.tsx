@@ -4,6 +4,13 @@ import { fetchWebSocketMessages, deleteWebSocketMessage } from '../../api/endpoi
 import { WebSocketMsg } from '../../types'
 import { apiClient } from '../../api/client'
 import { useProxyStore } from '../../store/useProxyStore'
+import { EmptyState } from '../ui/EmptyState'
+
+interface ReplayResult {
+  sent: number
+  received: string[]
+  errors: string[]
+}
 
 export function WebSocketViewer() {
   const [messages, setMessages] = useState<WebSocketMsg[]>([])
@@ -16,7 +23,7 @@ export function WebSocketViewer() {
   const requests = useProxyStore((s) => s.requests)
   const [replayUrl, setReplayUrl] = useState('')
   const [replayFrames, setReplayFrames] = useState('')
-  const [replayResult, setReplayResult] = useState<{ sent: number; received: string[]; errors: string[] } | null>(null)
+  const [replayResult, setReplayResult] = useState<ReplayResult | null>(null)
   const [replayLoading, setReplayLoading] = useState(false)
   const [replayError, setReplayError] = useState('')
 
@@ -53,6 +60,8 @@ export function WebSocketViewer() {
 
   const selectMessage = (msg: WebSocketMsg) => {
     setSelectedMsg(msg)
+    setReplayResult(null)
+    setReplayError('')
     const req = requests.find((r) => r.id === msg.request_id)
     if (req) {
       setReplayUrl(req.url.replace(/^http/i, 'ws'))
@@ -123,7 +132,14 @@ export function WebSocketViewer() {
         {loading ? (
           <div className="text-xs text-gray-500 p-4">Loading...</div>
         ) : messages.length === 0 ? (
-          <div className="text-xs text-gray-500 p-4">No WebSocket messages captured.</div>
+          <EmptyState
+            compact
+            icon={Globe}
+            title="No frames match this view"
+            description="The session filter or request ID may exclude every captured frame, or no WebSocket traffic has been seen yet."
+            hint="Clear the session/request filter, or browse a WebSocket endpoint through the proxied browser while capture is on."
+            className="m-3"
+          />
         ) : (
           <div className="flex flex-col h-full">
             <div className="overflow-auto flex-1">
@@ -183,53 +199,7 @@ export function WebSocketViewer() {
               </table>
             </div>
             {selectedMsg && (
-              <div className="border-t border-gray-800 p-3 bg-gray-900">
-                <div className="text-xs font-medium text-gray-400 mb-2">Replay / fuzz frames</div>
-                <input
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono mb-1"
-                  value={replayUrl}
-                  onChange={(e) => setReplayUrl(e.target.value)}
-                  placeholder="wss://target.example/socket"
-                />
-                <textarea
-                  className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono h-16 mb-1"
-                  value={replayFrames}
-                  onChange={(e) => setReplayFrames(e.target.value)}
-                  placeholder="One frame per line"
-                />
-                <div className="flex items-center gap-2">
-                  <button
-                    className="bg-gray-800 hover:bg-gray-700 border border-gray-700 px-2 py-1 rounded text-xs disabled:opacity-50"
-                    onClick={() => setReplayFrames(selectedMsg.payload || '')}
-                  >
-                    Use selected frame
-                  </button>
-                  <button
-                    className="bg-purple-600 hover:bg-purple-700 px-2 py-1 rounded text-xs disabled:opacity-50"
-                    onClick={runReplay}
-                    disabled={replayLoading || !replayUrl || !replayFrames.trim()}
-                  >
-                    {replayLoading ? 'Replaying...' : 'Replay'}
-                  </button>
-                  {replayError && <span className="text-xs text-red-400">{replayError}</span>}
-                </div>
-                {replayResult && (
-                  <div className="mt-2 text-xs text-gray-400">
-                    Sent {replayResult.sent} · received {replayResult.received.length}
-                    {replayResult.errors.length > 0 && (
-                      <span className="text-red-400"> · {replayResult.errors.join('; ')}</span>
-                    )}
-                    {replayResult.received.length > 0 && (
-                      <pre className="mt-1 text-[11px] text-gray-500 bg-black/40 p-2 rounded max-h-32 overflow-auto whitespace-pre-wrap break-all">
-                        {replayResult.received.join('\n')}
-                      </pre>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-            {selectedMsg && (
-              <div className="border-t border-gray-800 p-3 bg-gray-900 max-h-64 overflow-auto">
+              <div className="border-t border-gray-800 p-3 bg-gray-900 max-h-96 overflow-auto">
                 <div className="flex items-center gap-2 mb-2">
                   <span className="text-xs font-medium text-gray-400">Full Payload</span>
                   <span className="text-xs text-gray-600">
@@ -242,6 +212,57 @@ export function WebSocketViewer() {
                 <pre className="text-xs font-mono text-gray-300 whitespace-pre-wrap break-all">
                   {selectedMsg.payload || '(empty)'}
                 </pre>
+                <div className="mt-3 border-t border-gray-800 pt-2">
+                  <div className="text-xs font-medium text-gray-400 mb-1">
+                    Replay / fuzz frames
+                  </div>
+                  <p className="text-[11px] text-gray-500 mb-2">
+                    Target URLs are checked against the session scope before connecting.
+                  </p>
+                  <input
+                    className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono mb-1"
+                    value={replayUrl}
+                    onChange={(e) => setReplayUrl(e.target.value)}
+                    placeholder="wss://target.example/socket"
+                    aria-label="Replay WebSocket URL"
+                  />
+                  <textarea
+                    className="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 font-mono h-16 mb-1"
+                    value={replayFrames}
+                    onChange={(e) => setReplayFrames(e.target.value)}
+                    placeholder="One frame per line"
+                    aria-label="Replay frames"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      className="bg-gray-800 hover:bg-gray-700 border border-gray-700 px-2 py-1 rounded text-xs disabled:opacity-50"
+                      onClick={() => setReplayFrames(selectedMsg.payload || '')}
+                    >
+                      Use selected frame
+                    </button>
+                    <button
+                      className="bg-purple-600 hover:bg-purple-700 px-2 py-1 rounded text-xs disabled:opacity-50"
+                      onClick={runReplay}
+                      disabled={replayLoading || !replayUrl || !replayFrames.trim()}
+                    >
+                      {replayLoading ? 'Replaying...' : 'Replay'}
+                    </button>
+                    {replayError && <span className="text-xs text-red-400">{replayError}</span>}
+                  </div>
+                  {replayResult && (
+                    <div className="mt-2 text-xs text-gray-400">
+                      Sent {replayResult.sent} · received {replayResult.received.length}
+                      {replayResult.errors.length > 0 && (
+                        <span className="text-red-400"> · {replayResult.errors.join('; ')}</span>
+                      )}
+                      {replayResult.received.length > 0 && (
+                        <pre className="mt-1 text-[11px] text-gray-500 bg-black/40 p-2 rounded max-h-32 overflow-auto whitespace-pre-wrap break-all">
+                          {replayResult.received.join('\n')}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

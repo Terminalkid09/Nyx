@@ -3,11 +3,13 @@ from datetime import datetime, timezone
 from sqlalchemy import select, desc, update, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.storage.models import (
+    Base,
     Session,
     Request,
     Finding,
     MatchReplaceRule,
     FuzzJob,
+    FuzzResult,
     InterceptorRule,
     SessionHandlingRule,
     CookieJar,
@@ -56,15 +58,53 @@ async def update_session(
     return await get_session(db, session_id)
 
 
+def _session_owned_tables() -> list:
+    """Tables whose rows must disappear together with their session.
+
+    ``db.delete(session)`` went through the ORM relationship, which tries to
+    NULL ``requests.session_id`` — a NOT NULL column — so deleting a session
+    that had captured traffic raised IntegrityError and answered 500. Deleting
+    child rows explicitly (as SQL) is what the CASCADE constraints describe.
+
+    Tables whose foreign key is ``ON DELETE SET NULL`` (a project outlives its
+    session) are intentionally left alone.
+    """
+    owned = []
+    for table in Base.metadata.tables.values():
+        column = table.c.get("session_id")
+        if column is None or table.name == "sessions":
+            continue
+        set_null = any(
+            (fk.ondelete or "").upper() == "SET NULL" for fk in column.foreign_keys
+        )
+        if not set_null:
+            owned.append(table)
+    return owned
+
+
+async def _delete_fuzz_results_for_session(db: AsyncSession, session_id: uuid.UUID) -> None:
+    """Drop the session's fuzz results before their jobs.
+
+    ``fuzz_results`` has no ``session_id`` column (it points at the job), so the
+    generic per-session delete below cannot see it, and the ON DELETE CASCADE
+    only fires when SQLite's ``foreign_keys`` pragma is on for that connection.
+    """
+    job_ids = select(FuzzJob.id).where(FuzzJob.session_id == session_id)
+    await db.execute(delete(FuzzResult).where(FuzzResult.job_id.in_(job_ids)))
+
+
 async def delete_session(db: AsyncSession, session_id: uuid.UUID) -> bool:
     session = await get_session(db, session_id)
     if not session:
         return False
-    # Delete children explicitly: the ORM relationship has no delete cascade,
-    # so session.delete() tries to NULL requests.session_id (NOT NULL) and
-    # fails. FuzzJob goes first because its base_request_id is NO ACTION.
-    for model in SESSION_DATA_MODELS:
-        await db.execute(delete(model).where(model.session_id == session_id))
+    await _delete_fuzz_results_for_session(db, session_id)
+    # fuzz_jobs.base_request_id is NO ACTION: drop the jobs before the
+    # requests they point at, or the FK rejects the delete.
+    await db.execute(delete(FuzzJob).where(FuzzJob.session_id == session_id))
+    for table in _session_owned_tables():
+        if table.name == "fuzz_jobs":
+            continue
+        await db.execute(delete(table).where(table.c.session_id == session_id))
     await db.execute(delete(Session).where(Session.id == session_id))
     await db.commit()
     return True
@@ -95,6 +135,7 @@ async def reset_session_data(db: AsyncSession, session_id: uuid.UUID) -> bool:
     session = await get_session(db, session_id)
     if not session:
         return False
+    await _delete_fuzz_results_for_session(db, session_id)
     for model in SESSION_DATA_MODELS:
         await db.execute(delete(model).where(model.session_id == session_id))
     await db.commit()

@@ -9,12 +9,30 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from api.deps import get_db
 from core.storage.models import Session, Request, Finding, MatchReplaceRule, InterceptorRule, SessionHandlingRule, CookieJar
+from core.version import VERSION
 
 router = APIRouter(prefix="/api", tags=["backup"])
 
+_SENSITIVE_HEADERS = {
+    "authorization", "cookie", "set-cookie", "x-api-key", "x-nyx-token",
+    "proxy-authorization",
+}
+
+
+def _redact_headers(value):
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: "[redacted]" if str(key).lower() in _SENSITIVE_HEADERS else item
+        for key, item in value.items()
+    }
+
 
 @router.get("/backup")
-async def full_backup(db: AsyncSession = Depends(get_db)):
+async def full_backup(
+    include_cookies: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
+):
     sessions_result = await db.execute(select(Session))
     sessions = sessions_result.scalars().all()
 
@@ -25,12 +43,14 @@ async def full_backup(db: AsyncSession = Depends(get_db)):
     all_findings = findings_result.scalars().all()
 
     rules_data = {}
-    for model_cls, key in [
+    backup_models = [
         (MatchReplaceRule, "match_replace_rules"),
         (InterceptorRule, "interceptor_rules"),
         (SessionHandlingRule, "session_handling_rules"),
-        (CookieJar, "cookie_jar"),
-    ]:
+    ]
+    if include_cookies:
+        backup_models.append((CookieJar, "cookie_jar"))
+    for model_cls, key in backup_models:
         r = await db.execute(select(model_cls))
         items = []
         for item in r.scalars().all():
@@ -45,8 +65,13 @@ async def full_backup(db: AsyncSession = Depends(get_db)):
         rules_data[key] = items
 
     backup = {
-        "nyx_version": "1.0.0",
+        "nyx_version": VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
+        "cookie_jar_included": include_cookies,
+        "warning": (
+            "Backup contains captured credentials and request/response bodies "
+            "in plaintext. Store it as a secret and delete it when finished."
+        ),
         "stats": {
             "sessions": len(sessions),
             "requests": len(all_requests),
@@ -54,7 +79,7 @@ async def full_backup(db: AsyncSession = Depends(get_db)):
             "match_replace_rules": len(rules_data["match_replace_rules"]),
             "interceptor_rules": len(rules_data["interceptor_rules"]),
             "session_handling_rules": len(rules_data["session_handling_rules"]),
-            "cookie_jar": len(rules_data["cookie_jar"]),
+            "cookie_jar": len(rules_data.get("cookie_jar", [])),
         },
         "data": {
             "sessions": [
@@ -75,11 +100,11 @@ async def full_backup(db: AsyncSession = Depends(get_db)):
                     "url": r.url,
                     "host": r.host,
                     "path": r.path,
-                    "request_headers": r.request_headers,
+                    "request_headers": _redact_headers(r.request_headers),
                     "request_body": r.request_body,
                     "response_status": r.response_status,
                     "response_reason": r.response_reason,
-                    "response_headers": r.response_headers,
+                    "response_headers": _redact_headers(r.response_headers),
                     "response_body": r.response_body,
                     "response_time_ms": r.response_time_ms,
                     "is_flagged": r.is_flagged,

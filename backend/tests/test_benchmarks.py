@@ -216,29 +216,20 @@ class TestHealthEndpoint:
 
     @pytest.mark.asyncio
     async def test_rate_limit_429(self):
-        import time
-
         from main import app
-        from core.api_auth import _RATE_LIMIT_BUCKETS, _RATE_LIMIT_BURST, _RATE_LIMIT_LOCK
+        from core.api_auth import _RATE_LIMIT_BUCKETS, _RATE_LIMIT_LOCK
         from httpx import ASGITransport, AsyncClient
 
         ip = "10.255.255.1"
-        # The bucket refills at 100 req/s, so 60 requests sent back-to-back are
-        # not guaranteed to exhaust the 50-token burst on a fast machine (the
-        # test was flaky: the whole loop could finish in under 100 ms). Drain
-        # the bucket first so the 429 path is deterministic.
+        # Drain this bucket deterministically. Firing burst+N requests is flaky:
+        # a fast test client refills tokens between requests and the limiter is
+        # deliberately generous at 100 rps.
         with _RATE_LIMIT_LOCK:
             _RATE_LIMIT_BUCKETS[ip] = (0.0, time.monotonic())
 
         transport = ASGITransport(app=app, client=(ip, 0))
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # Send burst+1 requests without pausing — should trigger 429
-            total = _RATE_LIMIT_BURST + 10
-            statuses = []
-            for _ in range(total):
-                resp = await client.get("/api/proxy/status")
-                statuses.append(resp.status_code)
-
-            assert 429 in statuses, f"Expected 429 in {total} requests, got {set(statuses)}"
+            resp = await client.get("/api/proxy/status")
+            assert resp.status_code == 429
 
         _RATE_LIMIT_BUCKETS.pop(ip, None)

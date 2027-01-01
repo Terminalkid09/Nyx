@@ -36,7 +36,6 @@ class SsrfCheck(BaseCheck):
                         for indicator in SSRF_INDICATORS:
                             if indicator in resp.text:
                                 results.append(CheckResult(
-                                    param=param,
                                     triggered=True,
                                     severity="critical",
                                     title="SSRF detected",
@@ -44,6 +43,7 @@ class SsrfCheck(BaseCheck):
                                     evidence=f"Payload: {payload}\nIndicator: {indicator}",
                                     remediation="Validate and restrict URL parameters. Block private IP ranges. Use an allowlist.",
                                     cwe="CWE-918",
+                                    param=param,
                                 ))
                     except Exception:
                         continue

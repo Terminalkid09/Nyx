@@ -141,6 +141,31 @@ class PassiveTechFingerprintCheck(BaseCheck):
             if pattern.search(body_lower):
                 found.append((name, category))
                 seen.add(name)
+
+        # Generator meta tags carry the CMS/plugin version. Keeping the full
+        # value is what lets an operator check a concrete CVE range instead of
+        # only knowing "WordPress".
+        for match in re.finditer(
+            r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)',
+            body,
+            re.IGNORECASE,
+        ):
+            value = match.group(1).strip()
+            if value and value.lower() not in seen:
+                found.append((value, "Generator"))
+                seen.add(value.lower())
+
+        # Plugin slugs are version-less but useful for follow-up checks; do
+        # not invent a version from a cache-busting query string.
+        for slug in sorted(set(re.findall(
+            r"/wp-content/plugins/([A-Za-z0-9_-]+)/",
+            body,
+            re.IGNORECASE,
+        ))):
+            label = f"Plugin: {slug}"
+            if label.lower() not in seen:
+                found.append((label, "WordPress plugin"))
+                seen.add(label.lower())
         return found
 
     async def run(self, event: dict, request_data: dict) -> list[CheckResult]:

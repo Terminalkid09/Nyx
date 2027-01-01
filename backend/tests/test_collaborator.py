@@ -1,8 +1,9 @@
 """Collaborator service tests — OOB (out-of-band) interaction detection.
 
-The collaborator service runs as a separate process (Go binary). The backend
-API provides token generation and interaction querying; the actual DNS/HTTP
-callbacks arrive via webhook from that external process.
+The DNS and HTTP listeners now run inside the backend; the API still exposes
+token generation, callback ingestion and interaction querying. These tests
+cover the API contract; ``test_collaborator_embedded.py`` covers the listener
+parser and recorder.
 """
 import pytest
 from httpx import ASGITransport, AsyncClient

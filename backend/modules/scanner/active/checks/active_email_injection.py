@@ -28,7 +28,6 @@ class ActiveEmailInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code in (200, 302, 303):
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Email Header Injection",
@@ -36,6 +35,7 @@ class ActiveEmailInjectionCheck(BaseCheck):
                                 evidence=f"Payload: {payload}\nStatus: {resp.status_code}",
                                 remediation="Sanitize email inputs. Remove newline characters from email headers. Use well-tested email libraries.",
                                 cwe="CWE-93",
+                                param=param,
                             ))
                     except Exception:
                         continue

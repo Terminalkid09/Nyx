@@ -7,8 +7,10 @@ class GraphqlAliasesCheck(BaseCheck):
 
     async def run(self, event: dict, request_data: dict) -> list[CheckResult]:
         results = []
-        body = event.get("request_body", "") or event.get("body", "") or ""
-        if not body:
+        # GraphQL aliases live in the request body. Falling back to the response
+        # body made any HTML page with colon/parenthesis text look like GraphQL.
+        body = event.get("request_body", "") or ""
+        if not body or '"query"' not in body and "query" not in body.lower():
             return results
         alias_pattern = re.compile(r"\w+\s*:\s*\w+\s*\(")
         aliases = alias_pattern.findall(body)

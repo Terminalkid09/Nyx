@@ -17,7 +17,6 @@ class ActiveFormActionOverrideCheck(BaseCheck):
                     if form_action.startswith("/") or form_action.startswith("http"):
                         for param in list(set(inputs) & set(target_params)):
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="medium",
                                 title="Form Action Override Possible",
@@ -25,6 +24,7 @@ class ActiveFormActionOverrideCheck(BaseCheck):
                                 evidence=f"Form action: {form_action}\nParam: {param}",
                                 remediation="Validate form action URLs server-side. Do not trust client-supplied form action parameters.",
                                 cwe="CWE-345",
+                                param=param,
                             ))
             except Exception:
                 pass

@@ -24,7 +24,6 @@ class ElInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if indicator in resp.text:
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="EL injection detected",
@@ -32,6 +31,7 @@ class ElInjectionCheck(BaseCheck):
                                 evidence=f"Payload: {payload}\nIndicator: {indicator}",
                                 remediation="Do not evaluate user input as EL expressions. Use secure templating libraries.",
                                 cwe="CWE-917",
+                                param=param,
                             ))
                     except Exception:
                         continue

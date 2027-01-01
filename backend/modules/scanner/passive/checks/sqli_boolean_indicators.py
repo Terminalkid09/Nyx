@@ -1,4 +1,6 @@
 import re
+from urllib.parse import parse_qs, urlparse
+
 from modules.scanner.base_check import BaseCheck, CheckResult
 
 
@@ -8,16 +10,17 @@ class SqliBooleanIndicatorsCheck(BaseCheck):
     async def run(self, event: dict, request_data: dict) -> list[CheckResult]:
         results = []
         body = event.get("response_body", "") or event.get("body", "") or ""
-        headers = event.get("headers", {}) or {}
-        headers_lower = {k.lower(): str(v) for k, v in headers.items()}
-
+        url = str(event.get("url", ""))
+        request_body = str(event.get("request_body", "") or "")
         if not body:
             return results
+        # A passive finding needs a request input. Without one, the body is
+        # just page copy and strings such as "true/false" mean nothing.
+        if not parse_qs(urlparse(url).query) and not request_body.strip():
+            return results
         patterns = [
-            (r"1=1.*1=2|1=2.*1=1", "Boolean conditional test visible"),
-            (r"' AND \d+=\d+--", "Boolean AND condition in SQL"),
-            (r"' OR \d+=\d+--", "Boolean OR condition in SQL"),
-            (r"true.*false.*true|false.*true.*false", "Boolean flipping pattern"),
+            (r"\b1\s*=\s*1\b[\s\S]{0,200}\b1\s*=\s*2\b|\b1\s*=\s*2\b[\s\S]{0,200}\b1\s*=\s*1\b", "Boolean conditional test visible"),
+            (r"'\s*(?:AND|OR)\s+\d+\s*=\s*\d+\s*(?:--|#)", "Boolean condition with SQL comment"),
         ]
         for pattern, desc in patterns:
             if re.search(pattern, body, re.IGNORECASE):

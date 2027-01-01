@@ -37,7 +37,6 @@ class ActiveAwsKeysCheck(BaseCheck):
                     for pattern, key_type in AWS_KEY_PATTERNS:
                         if re.search(pattern, text):
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Sensitive Key Exposed",
@@ -45,6 +44,7 @@ class ActiveAwsKeysCheck(BaseCheck):
                                 evidence=f"Pattern matched: {key_type}",
                                 remediation="Rotate exposed keys immediately. Remove keys from source code and use env vars or secret managers.",
                                 cwe="CWE-798",
+                                param=param,
                             ))
                             break
                 except Exception:

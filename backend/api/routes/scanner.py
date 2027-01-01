@@ -1,5 +1,3 @@
-from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from api.deps import get_db
@@ -7,15 +5,36 @@ from api.schemas.findings import (
     FindingEvidenceResponse,
     FindingListResponse,
     FindingResponse,
-    FindingRetestRequest,
-    FindingUpdate,
 )
 from core.storage.crud.findings import get_finding, list_findings
 from core.storage.evidence import build_finding_evidence
-from core.storage.models import Request, SeverityEnum
+from core.storage.models import Request
 import uuid
 
 router = APIRouter(prefix="/api/findings", tags=["scanner"])
+
+_passive_scanner = None
+
+
+def init_passive_scanner(scanner) -> None:
+    """Expose the live passive scanner so /passive/stats reports real counters."""
+    global _passive_scanner
+    _passive_scanner = scanner
+
+
+@router.get("/passive/stats")
+async def passive_stats():
+    """Passive scanner throughput: responses analysed, duplicates skipped,
+    checks run/failed, findings emitted. Bounded caches keep memory flat."""
+    if _passive_scanner is None:
+        return {"available": False}
+    return {
+        "available": True,
+        **getattr(_passive_scanner, "stats", {}),
+        "checks": len(getattr(_passive_scanner, "checks", [])),
+        "cached_findings": len(getattr(_passive_scanner, "seen_findings", {})),
+        "cached_responses": len(getattr(_passive_scanner, "_response_fingerprints", {})),
+    }
 
 
 @router.get("", response_model=FindingListResponse)
@@ -43,60 +62,12 @@ async def list_all_findings(
     )
 
 
-@router.patch("/{finding_id}", response_model=FindingResponse)
-async def update_finding(
-    finding_id: uuid.UUID,
-    body: FindingUpdate,
-    db: AsyncSession = Depends(get_db),
-):
-    """Edit triage metadata: severity, CVSS or false-positive state."""
-    finding = await get_finding(db, finding_id)
-    if not finding:
-        raise HTTPException(404, detail="Finding not found")
-    changes = body.model_dump(exclude_unset=True)
-    if changes.get("severity") is not None:
-        finding.severity = SeverityEnum(changes["severity"])
-    if "cvss_score" in changes:
-        finding.cvss_score = changes["cvss_score"]
-    if "cvss_vector" in changes:
-        finding.cvss_vector = changes["cvss_vector"]
-    if changes.get("is_false_positive") is not None:
-        finding.is_false_positive = changes["is_false_positive"]
-    await db.commit()
-    await db.refresh(finding)
-    return FindingResponse.model_validate(finding)
-
-
-@router.post("/{finding_id}/retest", response_model=FindingResponse)
-async def record_retest(
-    finding_id: uuid.UUID,
-    body: FindingRetestRequest,
-    db: AsyncSession = Depends(get_db),
-):
-    """Record a retest outcome and when it happened."""
-    finding = await get_finding(db, finding_id)
-    if not finding:
-        raise HTTPException(404, detail="Finding not found")
-    finding.retest_status = body.status
-    finding.retested_at = datetime.now(timezone.utc)
-    if body.status == "false_positive":
-        finding.is_false_positive = True
-    elif finding.is_false_positive:
-        finding.is_false_positive = False
-    if body.evidence:
-        suffix = f"\nRetest: {body.evidence}"
-        finding.evidence = ((finding.evidence or "") + suffix)[:20000]
-    await db.commit()
-    await db.refresh(finding)
-    return FindingResponse.model_validate(finding)
-
-
 @router.get("/{finding_id}/evidence", response_model=FindingEvidenceResponse)
 async def get_finding_evidence(
     finding_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
-    """Return the captured request/response snapshot and a replay command."""
+    """Return the redacted request/response snapshot and a replay command."""
     finding = await get_finding(db, finding_id)
     if not finding:
         raise HTTPException(404, detail="Finding not found")

@@ -1,6 +1,4 @@
-from typing import Literal
-
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, field_serializer
 import uuid
 from datetime import datetime
 
@@ -19,11 +17,13 @@ class FindingResponse(BaseModel):
     evidence: str | None
     remediation: str | None
     cwe: str | None
+    location: str | None = None
+    param: str | None = None
+    payload: str | None = None
+    confidence: str | None = None
+    evidence_request_id: uuid.UUID | None = None
+    details: dict | None = None
     cvss_score: float | None
-    cvss_vector: str | None = None
-    is_false_positive: bool = False
-    retest_status: str | None = None
-    retested_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -40,23 +40,11 @@ class FindingListResponse(BaseModel):
     per_page: int
 
 
-class FindingUpdate(BaseModel):
-    severity: Literal["info", "low", "medium", "high", "critical"] | None = None
-    cvss_score: float | None = Field(default=None, ge=0, le=10)
-    cvss_vector: str | None = Field(default=None, max_length=64)
-    is_false_positive: bool | None = None
-
-
-class FindingRetestRequest(BaseModel):
-    status: Literal["confirmed", "fixed", "false_positive"]
-    evidence: str | None = Field(default=None, max_length=4096)
-
-
 class EvidenceRequestSnapshot(BaseModel):
-    method: str
-    url: str
+    method: str | None
+    url: str | None
     http_version: str | None = None
-    headers: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str]
     body: str | None = None
     body_truncated: bool = False
 
@@ -64,7 +52,7 @@ class EvidenceRequestSnapshot(BaseModel):
 class EvidenceResponseSnapshot(BaseModel):
     status: int | None = None
     reason: str | None = None
-    headers: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str]
     body: str | None = None
     body_truncated: bool = False
     content_type: str | None = None
@@ -72,18 +60,18 @@ class EvidenceResponseSnapshot(BaseModel):
     time_ms: int | None = None
 
 
-class RepeaterPayload(BaseModel):
+class EvidenceRepeater(BaseModel):
     method: str
     url: str
-    headers: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str]
     body: str | None = None
 
 
 class FindingEvidenceResponse(BaseModel):
     finding_id: uuid.UUID
-    request_id: uuid.UUID | None
-    evidence: str | None
-    request: EvidenceRequestSnapshot | None
-    response: EvidenceResponseSnapshot | None
-    curl: str | None
-    repeater: RepeaterPayload | None
+    request_id: uuid.UUID | None = None
+    evidence: str | None = None
+    request: EvidenceRequestSnapshot | None = None
+    response: EvidenceResponseSnapshot | None = None
+    curl: str | None = None
+    repeater: EvidenceRepeater | None = None

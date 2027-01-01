@@ -195,6 +195,37 @@ describe('Network — BPF protocol checkboxes + advanced mode', () => {
       pcap_path: null,
     })
   })
+
+  it('blocks Start when Advanced BPF is cleared and never posts an empty filter', async () => {
+    render(<Network />)
+    await waitFor(() => screen.getByRole('combobox'))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Advanced BPF' }))
+    const raw = (await screen.findByPlaceholderText(/raw BPF/)) as HTMLInputElement
+    expect(raw.value).toBe('tcp or udp or icmp or arp')
+
+    // Whitespace-only must be treated as empty, not sent as a capture-all filter.
+    fireEvent.change(raw, { target: { value: '   ' } })
+    await waitFor(() =>
+      expect(screen.getByText(/Advanced BPF is empty — Start is disabled/)).not.toBeNull(),
+    )
+    const button = screen.getByText('Start Capture').closest('button') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toContain('Advanced BPF cannot be empty')
+    fireEvent.click(button)
+    expect(apiClient.post).not.toHaveBeenCalled()
+
+    // Typing a real expression re-enables Start and sends exactly that BPF.
+    fireEvent.change(raw, { target: { value: 'udp port 5353' } })
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith('/api/network/capture/start', {
+        interface: 'auto',
+        bpf_filter: 'udp port 5353',
+        pcap_path: null,
+      }),
+    )
+  })
 })
 
 describe('Network — packet detail (double-click, Wireshark-style)', () => {
@@ -345,7 +376,7 @@ describe('Network — MITM stream integration (Proxy link + stream detail)', () 
     // The Proxy chip is a real button — clicking it jumps to the Proxy tab.
     const chip = screen.getByRole('button', { name: /tls → Proxy tab/ })
     fireEvent.click(chip)
-    expect(mockNavigate).toHaveBeenCalledWith('/proxy')
+    expect(mockNavigate).toHaveBeenCalledWith('/workbench?tool=history')
   })
 
   it('double-clicking a stream row opens the frame-by-frame conversation', async () => {
@@ -566,6 +597,34 @@ describe('Network — QUIC connections table', () => {
     expect(screen.queryByText('142.250.184.174:443')).toBeNull()
   })
 
+  it('shows SNI, ALPN and HTTP/3 metadata from decrypted Initial packets', async () => {
+    const rich = [
+      {
+        ...QUIC_CONNS[0],
+        version: 0x6b3343cf,
+        version_name: 'v2',
+        sni: 'h3.example.test',
+        alpn: ['h3', 'h3-29'],
+        tls_versions: ['0x0304'],
+        http3: true,
+        initial_decrypted: true,
+      },
+      QUIC_CONNS[1],
+    ]
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url === '/api/network/status') return { data: { ...STATUS_IDLE, running: true, interface: 'Wi-Fi' } }
+      if (url === '/api/network/interfaces') return { data: INTERFACES }
+      if (url === '/api/network/quic') return { data: rich }
+      return { data: [] }
+    })
+
+    render(<Network />)
+    fireEvent.click(await screen.findByRole('button', { name: /QUIC connections \(2\)/ }))
+    expect(await screen.findByText('h3.example.test')).not.toBeNull()
+    expect(screen.getByText('h3, h3-29')).not.toBeNull()
+    expect(screen.getAllByText('HTTP/3').length).toBeGreaterThan(0)
+  })
+
   it('opens the connection detail modal on double-click of a quic frames row', async () => {
     const QUIC_FRAME = {
       frame_type: 'quic',
@@ -575,6 +634,10 @@ describe('Network — QUIC connections table', () => {
         conn_id: 'aabbccdd11223344',
         dcid: 'aabbccdd11223344',
         version: 1,
+        sni: 'h3.example.test',
+        alpn: ['h3'],
+        tls_versions: ['0x0304'],
+        http3: true,
         packet_count: 3,
         packet_types: { initial: 1, short: 2 },
       },
@@ -603,6 +666,13 @@ describe('Network — QUIC connections table', () => {
     expect(screen.getByText(/192.168.1.59:55000 → 142.250.184.174:443 · UDP/)).not.toBeNull()
     expect(screen.getByText('initial: 1')).not.toBeNull()
     expect(screen.getByText('short: 38')).not.toBeNull()
+    // Initial metadata is visible in the modal (SNI/ALPN/TLS versions/HTTP/3).
+    // The live registry row (QUIC_CONNS[0]) has no SNI, so this value comes
+    // from the frame's Initial metadata.
+    expect(screen.getByText('h3.example.test')).not.toBeNull()
+    expect(screen.getByText('h3')).not.toBeNull()
+    expect(screen.getByText('0x0304')).not.toBeNull()
+    expect(screen.getAllByText('HTTP/3').length).toBeGreaterThan(0)
 
     // Close restores the base view.
     fireEvent.click(dialog)
@@ -688,5 +758,248 @@ describe('Network — offline PCAP import (F-08)', () => {
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith('/api/network/import'))
     await waitFor(() => expect(screen.queryByText(/Offline import:/)).toBeNull())
     expect(screen.getByText(/Capture stopped/)).not.toBeNull()
+  })
+})
+
+describe('Network — stopped capture snapshot (issue #6)', () => {
+  beforeEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows the last-capture metadata and enables Export after Stop', async () => {
+    const STOPPED = {
+      ...STATUS_IDLE,
+      mode: 'stopped',
+      interface: 'Wi-Fi',
+      bpf_filter: 'udp port 5353',
+      packets_buffered: 3,
+      frames_buffered: 2,
+      last_capture: {
+        stopped_at: '2026-08-30T12:00:00Z',
+        packets: 3,
+        frames: 2,
+        interface: 'Wi-Fi',
+        bpf_filter: 'udp port 5353',
+        pcap_path: null,
+      },
+    }
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url === '/api/network/status') return { data: STOPPED }
+      if (url === '/api/network/interfaces') return { data: INTERFACES }
+      if (url === '/api/network/packets') {
+        return {
+          data: [
+            {
+              seq: 1,
+              timestamp: '2026-08-30T11:59:59',
+              length: 74,
+              proto: 'udp',
+              src: '127.0.0.1',
+              dst: '127.0.0.1',
+              sport: 50000,
+              dport: 5353,
+            },
+          ],
+        }
+      }
+      return { data: [] }
+    })
+
+    render(<Network />)
+
+    await waitFor(() =>
+      expect(screen.getByText(/It stays readable and exportable until/)).not.toBeNull(),
+    )
+    expect(screen.getAllByText(/3 packets/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('127.0.0.1').length).toBeGreaterThan(0)
+
+    const exportLink = screen.getByText('Export .pcap').closest('a') as HTMLAnchorElement
+    expect(exportLink.getAttribute('href')).toBe('/api/network/export')
+    expect(exportLink.className).not.toContain('pointer-events-none')
+
+    const exportPcapngLink = screen.getByText('Export .pcapng').closest('a') as HTMLAnchorElement
+    expect(exportPcapngLink.getAttribute('href')).toBe('/api/network/export?format=pcapng')
+    expect(exportPcapngLink.className).not.toContain('pointer-events-none')
+  })
+})
+
+describe('Network — passive LAN capture toggles, preset and visual filter', () => {
+  const NEW_TOGGLES: [string, string][] = [
+    ['IPv6/ICMPv6', 'ip6 or icmp6'],
+    ['DNS', 'udp port 53 or tcp port 53 or udp port 5353 or udp port 5355'],
+    ['DHCP/DHCPv6', 'udp port 67 or udp port 68 or udp port 546 or udp port 547'],
+    ['SMB', 'tcp port 139 or tcp port 445'],
+    ['STP', 'ether[12:2] <= 1500 and ether[14] = 0x42 and ether[15] = 0x42 and ether[16] = 0x03'],
+    ['IGMP', 'igmp'],
+  ]
+
+  const ALL_LABELS = ['TCP', 'UDP', 'ICMP', 'ARP', ...NEW_TOGGLES.map(([label]) => label)]
+  const ALL_BPF = [
+    'tcp',
+    'udp',
+    'icmp',
+    'arp',
+    ...NEW_TOGGLES.map(([, bpf]) => bpf),
+  ].join(' or ')
+
+  const PACKETS = [
+    { seq: 1, timestamp: '2026-12-23T10:00:00', length: 74, proto: 'tcp', src: '10.1.0.1', dst: '93.184.216.34', sport: 50000, dport: 443 },
+    { seq: 2, timestamp: '2026-12-23T10:00:01', length: 80, proto: 'udp', service: 'dns', src: '10.1.0.2', dst: '8.8.8.8', sport: 53000, dport: 53 },
+    { seq: 3, timestamp: '2026-12-23T10:00:02', length: 90, proto: 'udp', service: 'dhcpv6', src: 'fe80::1', dst: 'ff02::1:2', sport: 546, dport: 547 },
+    { seq: 4, timestamp: '2026-12-23T10:00:03', length: 86, proto: 'icmpv6', src: 'fe80::2', dst: 'ff02::1', icmp_type: 134 },
+    { seq: 5, timestamp: '2026-12-23T10:00:04', length: 64, proto: 'stp', src: 'aa:bb:cc:dd:ee:01', dst: '01:80:c2:00:00:00' },
+    { seq: 6, timestamp: '2026-12-23T10:00:05', length: 60, proto: 'igmp', src: '10.1.0.3', dst: '224.0.0.1', igmp_type: 22 },
+  ]
+
+  const FRAMES = [
+    { frame_type: 'dns', timestamp: '2026-12-23T10:00:01', data: { service: 'mdns', questions: [{ name: 'printer.local' }] }, five_tuple: null },
+    { frame_type: 'dhcpv6', timestamp: '2026-12-23T10:00:02', data: { msg_type_name: 'Solicit', transaction_id: 'abcdef', client_duid: '0001000100010001' }, five_tuple: null },
+    { frame_type: 'icmpv6', timestamp: '2026-12-23T10:00:03', data: { type_name: 'Router Advertisement', target: 'fe80::2' }, five_tuple: null },
+    { frame_type: 'stp', timestamp: '2026-12-23T10:00:04', data: { bpdu_type_name: 'configuration', root_bridge_id: '8000.00:11:22:33:44:55', bridge_id: '8000.00:11:22:33:44:66', path_cost: 0, flags: { topology_change: true } }, five_tuple: null },
+    { frame_type: 'igmp', timestamp: '2026-12-23T10:00:05', data: { type_name: 'membership_report_v3', groups: ['239.1.2.3'], records: [{ type: 'is_include' }] }, five_tuple: null },
+    { frame_type: 'smb', timestamp: '2026-12-23T10:00:06', data: { aggregated: true, conn_id: 'conn-1234', dialect: 'SMB 3.1.1', message_count: 3, username: 'alice', shares: ['IPC$'] }, five_tuple: null },
+  ]
+
+  const STREAMS = [
+    {
+      stream_id: 's1',
+      five_tuple: { src_ip: '192.168.1.59', dst_ip: '93.184.216.34', src_port: 54321, dst_port: 443, protocol: 6 },
+      transport: 'tcp', frame_count: 12, start_time: '2026-12-23T10:00:00', last_seen: '2026-12-23T10:00:10', bytes_total: 4096, sni: 'example.com', link: null,
+    },
+    {
+      stream_id: 's2',
+      five_tuple: { src_ip: '192.168.1.59', dst_ip: '10.0.0.9', src_port: 5353, dst_port: 53, protocol: 17 },
+      transport: 'udp', frame_count: 2, start_time: '2026-12-23T10:00:01', last_seen: '2026-12-23T10:00:02', bytes_total: 180, sni: null, link: null,
+    },
+  ]
+
+  function mockLists() {
+    vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
+      if (url === '/api/network/status') return { data: { ...STATUS_IDLE } }
+      if (url === '/api/network/interfaces') return { data: INTERFACES }
+      if (url === '/api/network/packets') return { data: PACKETS }
+      if (url === '/api/network/frames') return { data: FRAMES }
+      if (url === '/api/network/streams') return { data: STREAMS }
+      return { data: [] }
+    })
+  }
+
+  beforeEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    mockDefault()
+  })
+
+  it('keeps the six new LAN toggles off by default and adds each opt-in BPF token', async () => {
+    render(<Network />)
+    await waitFor(() =>
+      expect(screen.getByText(/→ tcp or udp or icmp or arp/)).not.toBeNull(),
+    )
+
+    for (const [label] of NEW_TOGGLES) {
+      expect((screen.getByRole('checkbox', { name: label }) as HTMLInputElement).checked).toBe(false)
+    }
+
+    for (const [label, token] of NEW_TOGGLES) {
+      const checkbox = screen.getByRole('checkbox', { name: label }) as HTMLInputElement
+      fireEvent.click(checkbox)
+      await waitFor(() =>
+        expect(screen.getByText(/→ /).textContent?.trim()).toBe(
+          `→ tcp or udp or icmp or arp or ${token}`,
+        ),
+      )
+      fireEvent.click(checkbox)
+      await waitFor(() =>
+        expect(screen.getByText(/→ /).textContent?.trim()).toBe('→ tcp or udp or icmp or arp'),
+      )
+    }
+  })
+
+  it('LAN protocols preset enables all ten toggles and sends the combined BPF', async () => {
+    render(<Network />)
+    await waitFor(() => screen.getByRole('combobox'))
+
+    // Turn one default toggle off first: the preset must restore it too.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'ICMP' }))
+    fireEvent.click(screen.getByRole('button', { name: 'LAN protocols' }))
+
+    for (const label of ALL_LABELS) {
+      expect((screen.getByRole('checkbox', { name: label }) as HTMLInputElement).checked).toBe(true)
+    }
+    await waitFor(() =>
+      expect(screen.getByText(/→ /).textContent?.trim()).toBe(`→ ${ALL_BPF}`),
+    )
+
+    fireEvent.click(screen.getByText('Start Capture'))
+    expect(apiClient.post).toHaveBeenCalledWith('/api/network/capture/start', {
+      interface: 'auto',
+      bpf_filter: ALL_BPF,
+      pcap_path: null,
+    })
+  })
+
+  it('filters loaded packets and frames by protocol chip without extra API calls', async () => {
+    mockLists()
+    render(<Network />)
+
+    await waitFor(() => expect(screen.getByText('10.1.0.1')).not.toBeNull())
+    await waitFor(() => expect(screen.getByText(/mDNS printer\.local/)).not.toBeNull())
+    expect(screen.getByText(/DHCPv6 Solicit tx=abcdef/)).not.toBeNull()
+    expect(screen.getByText(/ICMPv6 Router Advertisement target fe80::2/)).not.toBeNull()
+    expect(screen.getByText(/STP configuration root 8000/)).not.toBeNull()
+    expect(screen.getByText(/IGMPv3 report 239\.1\.2\.3/)).not.toBeNull()
+    expect(screen.getByText(/SMB conn-1234 · 3 msgs · SMB 3\.1\.1 · alice · IPC\$/)).not.toBeNull()
+    const callsBefore = vi.mocked(apiClient.get).mock.calls.length
+
+    fireEvent.click(screen.getByRole('button', { name: 'dns' }))
+    await waitFor(() => expect(screen.getByText('Packets (1/6)')).not.toBeNull())
+    expect(screen.getByText('Decoded frames (1/6)')).not.toBeNull()
+    expect(screen.getByText('10.1.0.2')).not.toBeNull()
+    expect(screen.queryByText('10.1.0.1')).toBeNull()
+    expect(screen.getByText(/mDNS printer\.local/)).not.toBeNull()
+    expect(screen.queryByText(/ICMPv6 Router Advertisement/)).toBeNull()
+    expect(screen.getByText('Streams (2)')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'dhcp' }))
+    await waitFor(() => expect(screen.getByText('Packets (1/6)')).not.toBeNull())
+    expect(screen.getByText('fe80::1')).not.toBeNull()
+    expect(screen.getByText(/DHCPv6 Solicit tx=abcdef/)).not.toBeNull()
+    expect(screen.queryByText(/mDNS printer\.local/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'smb' }))
+    await waitFor(() => expect(screen.getByText('Packets (0/6)')).not.toBeNull())
+    expect(screen.getByText('No packets match the filter.')).not.toBeNull()
+    expect(screen.getByText('Decoded frames (1/6)')).not.toBeNull()
+    expect(screen.getByText(/SMB conn-1234/)).not.toBeNull()
+
+    // Filtering is purely client-side over the loaded lists.
+    expect(vi.mocked(apiClient.get).mock.calls.length).toBe(callsBefore)
+  })
+
+  it('filters loaded packets, frames and streams by free text; streams by IP or port', async () => {
+    mockLists()
+    render(<Network />)
+
+    await waitFor(() => expect(screen.getByText('10.1.0.1')).not.toBeNull())
+    const input = screen.getByLabelText('Visual filter text')
+
+    fireEvent.change(input, { target: { value: 'fe80::2' } })
+    await waitFor(() => expect(screen.getByText('Packets (1/6)')).not.toBeNull())
+    expect(screen.getByText('Decoded frames (1/6)')).not.toBeNull()
+    expect(screen.getAllByText('fe80::2').length).toBeGreaterThan(0)
+    expect(screen.queryByText('10.1.0.1')).toBeNull()
+
+    fireEvent.change(input, { target: { value: '10.0.0.9:53' } })
+    await waitFor(() => expect(screen.getByText('Streams (1/2)')).not.toBeNull())
+    expect(screen.getByText(/192\.168\.1\.59:5353 → 10\.0\.0\.9:53/)).not.toBeNull()
+    expect(screen.queryByText(/93\.184\.216\.34:443/)).toBeNull()
+    expect(screen.getByText('Packets (0/6)')).not.toBeNull()
+    expect(screen.getByText('Decoded frames (0/6)')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() => expect(screen.getByText('Packets (6)')).not.toBeNull())
+    expect(screen.getByText('Decoded frames (6)')).not.toBeNull()
+    expect(screen.getByText('Streams (2)')).not.toBeNull()
   })
 })

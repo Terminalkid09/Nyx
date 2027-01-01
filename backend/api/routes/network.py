@@ -8,7 +8,7 @@ Endpoints:
   GET  /api/network/frames              — recent protocol frames
   GET  /api/network/streams             — TCP streams + UDP flows
   GET  /api/network/streams/{id}/frames — frames of one stream
-  GET  /api/network/export              — download recent packets as .pcap
+  GET  /api/network/export              — download recent packets as .pcap or .pcapng
   WS   /api/network/ws/live             — live stats + frames
 
 HTTP/TLS streams carry a `link` hint pointing at the Proxy tab: the packet
@@ -22,7 +22,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
 
 from core.network.capture import MAX_SNAPLEN, MIN_SNAPLEN
-from core.network.pcap import PCAPWriter
+from core.network.pcap import PCAPNGWriter, PCAPWriter
 from core.network.protocols.base import FiveTuple
 from core.network.stats import StatsCollector
 
@@ -221,6 +221,7 @@ class NetworkStatus(BaseModel):
     arp_detector: Optional[dict] = None
     # Aggregated QUIC connection summaries (one row per DCID, not per datagram).
     quic_connections: int = 0
+    smb_connections: int = 0
     # "live" | "stopped" | "import" | "idle" — the read endpoints serve the
     # last stopped capture or the import engine while no capture is running.
     mode: str = "idle"
@@ -440,6 +441,7 @@ async def get_status():
             if engine is not None and hasattr(engine, "arp_detector") else None
         ),
         quic_connections=len(getattr(read_engine, "quic_connections", {}) or {}),
+        smb_connections=len(getattr(read_engine, "smb_connections", {}) or {}),
         mode=mode,
         import_file=(_import_meta or {}).get("filename"),
         import_packets=(_import_meta or {}).get("packets", 0),
@@ -454,6 +456,20 @@ async def get_quic_connections():
     if not engine:
         return []
     conns = getattr(engine, "quic_connections", None) or {}
+    return sorted(
+        conns.values(),
+        key=lambda c: c.get("last_seen") or c.get("first_seen") or "",
+        reverse=True,
+    )
+
+
+@router.get("/smb")
+async def get_smb_connections():
+    """Aggregated SMB connection summaries — metadata only, one entry per TCP connection."""
+    engine = _read_engine()
+    if not engine:
+        return []
+    conns = getattr(engine, "smb_connections", None) or {}
     return sorted(
         conns.values(),
         key=lambda c: c.get("last_seen") or c.get("first_seen") or "",
@@ -915,16 +931,17 @@ async def get_stream_frames(
 
 
 @router.get("/export")
-async def export_pcap():
-    """Download the buffered packets as a .pcap file."""
+async def export_pcap(format: Literal["pcap", "pcapng"] = Query("pcap")):
+    """Download the buffered packets as a .pcap or .pcapng file."""
     engine = _read_engine()
     if not engine or not engine.recent_raw_packets:
         raise HTTPException(status_code=404, detail="Nothing to export — start a capture first")
 
-    fd, path = tempfile.mkstemp(suffix=".pcap", prefix="nyx-network-")
+    suffix = ".pcapng" if format == "pcapng" else ".pcap"
+    fd, path = tempfile.mkstemp(suffix=suffix, prefix="nyx-network-")
     os.close(fd)
 
-    writer = PCAPWriter(path)
+    writer = PCAPNGWriter(path) if format == "pcapng" else PCAPWriter(path)
     try:
         writer.open()
         for pkt in engine.recent_raw_packets:
@@ -935,18 +952,26 @@ async def export_pcap():
 
     return FileResponse(
         path,
-        filename="nyx-network-capture.pcap",
-        media_type="application/vnd.tcpdump.pcap",
+        filename=f"nyx-network-capture{suffix}",
+        media_type=(
+            "application/x-pcapng"
+            if format == "pcapng"
+            else "application/vnd.tcpdump.pcap"
+        ),
         background=BackgroundTask(os.unlink, path),
     )
 
 
 @router.websocket("/ws/live")
 async def websocket_live(websocket: WebSocket):
-    from core.api_auth import validate_ws_origin
+    from core.api_auth import validate_ws_origin, validate_ws_token
 
     if not validate_ws_origin(websocket):
         logger.warning("Rejected network WebSocket from foreign origin")
+        await websocket.close(code=1008)
+        return
+    if not validate_ws_token(websocket):
+        logger.warning("Rejected network WebSocket without a valid session token")
         await websocket.close(code=1008)
         return
 

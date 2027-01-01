@@ -10,7 +10,11 @@ import {
   removeUdpRule,
   clearUdpPolicy,
   scanNetwork,
+  scanWifiNetworks,
+  WifiNetwork,
   removeCaFromHost,
+  getCaStatus,
+  CaStatus,
   MitmStatus,
   NetworkDevice,
   UdpRule,
@@ -99,10 +103,30 @@ export function MitmPage() {
   const [udpPort, setUdpPort] = useState('')
   const [udpAction, setUdpAction] = useState<'drop' | 'pass'>('drop')
   const [udpSaving, setUdpSaving] = useState(false)
+  // SSID scan for the AP: clone a network the target already saved.
+  const [ssidOptions, setSsidOptions] = useState<WifiNetwork[]>([])
+  const [ssidScanning, setSsidScanning] = useState(false)
+  const [ssidScanError, setSsidScanError] = useState<string | null>(null)
 
   // CA removal from THIS PC (post-test cleanup)
   const [caRemoving, setCaRemoving] = useState(false)
   const [caRemoveMsg, setCaRemoveMsg] = useState<string | null>(null)
+  // Trust state of the Nyx CA on this machine. `trusted: null` means the
+  // platform could not be queried — never show that as "not installed".
+  const [caStatus, setCaStatus] = useState<CaStatus | null>(null)
+
+  const refreshCaStatus = async () => {
+    try {
+      setCaStatus(await getCaStatus())
+    } catch {
+      setCaStatus(null)
+    }
+  }
+
+  useEffect(() => {
+    refreshCaStatus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // All persistent UI state comes from the store
   const {
@@ -113,6 +137,10 @@ export function MitmPage() {
     spoofMethod,
     arpMode,
     enableWifiAp,
+    wifiApSsid,
+    wifiApPassphrase,
+    wifiApOpen,
+    wifiApAllowedMacs,
     scanning,
     scanAttempted,
     loading,
@@ -129,6 +157,10 @@ export function MitmPage() {
     setSpoofMethod,
     setArpMode,
     setEnableWifiAp,
+    setWifiApSsid,
+    setWifiApPassphrase,
+    setWifiApOpen,
+    setWifiApAllowedMacs,
     setScanning,
     setScanAttempted,
     setLoading,
@@ -149,7 +181,7 @@ export function MitmPage() {
 
   useEffect(() => {
     fetchStatus()
-    const id = setInterval(fetchStatus, 3000)
+    const id = setInterval(() => { if (!document.hidden) fetchStatus() }, 5000)
     return () => clearInterval(id)
   }, [fetchStatus])
 
@@ -200,6 +232,22 @@ export function MitmPage() {
     return e?.response?.data?.detail || e?.message || fallback
   }
 
+  const handleSsidScan = async () => {
+    setSsidScanning(true)
+    setSsidScanError(null)
+    try {
+      const result = await scanWifiNetworks()
+      setSsidOptions(result.networks ?? [])
+      setSsidScanError(result.error)
+    } catch (e: any) {
+      setSsidScanError(
+        e?.response?.data?.detail || e?.message || 'SSID scan failed'
+      )
+    } finally {
+      setSsidScanning(false)
+    }
+  }
+
   const handleStart = async () => {
     if (selectedIps.size === 0) return
     setLoading(true)
@@ -212,6 +260,22 @@ export function MitmPage() {
         spoof_method: spoofMethod as 'auto' | 'arp' | 'dhcp',
         arp_mode: arpMode as 'reactive' | 'active',
         enable_wifi_ap: enableWifiAp,
+        ...(enableWifiAp
+          ? {
+              wifi_ap_ssid: wifiApSsid.trim() || 'Nyx',
+              wifi_ap_passphrase: wifiApOpen ? '' : wifiApPassphrase,
+              wifi_ap_open: wifiApOpen,
+              wifi_ap_captive_portal: true,
+              ...(wifiApAllowedMacs.trim()
+                ? {
+                    wifi_ap_allowed_macs: wifiApAllowedMacs
+                      .split(',')
+                      .map((mac) => mac.trim())
+                      .filter(Boolean),
+                  }
+                : {}),
+            }
+          : {}),
       })
       // MITM traffic is stamped with a dedicated MITM Session (backend).
       // Switch the active session to it so the Proxy tab shows the captured
@@ -346,6 +410,8 @@ export function MitmPage() {
     try {
       const res = await removeCaFromHost()
       setCaRemoveMsg(res.message)
+      // Re-read the stores instead of trusting the removal response alone.
+      await refreshCaStatus()
     } catch (e: any) {
       setCaRemoveMsg(e.response?.data?.detail || e.message || 'Failed to remove the CA')
     } finally {
@@ -449,6 +515,20 @@ export function MitmPage() {
               </span>
             </div>
             <div className="space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-gray-400">Proxy engine</span>
+                <span className={statusColor(status?.state === 'running')}>
+                  {(status?.state || 'stopped').toUpperCase()}
+                  {status?.state === 'running' && status?.last_startup_ms != null
+                    ? ` · ${status.last_startup_ms} ms`
+                    : ''}
+                </span>
+              </div>
+              {status?.state === 'error' && status?.last_error && (
+                <div className="text-[10px] text-red-400 bg-red-500/10 rounded p-1.5 break-words">
+                  {status.last_error}
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-gray-400">MITM transport</span>
                 <span className={transportDegraded ? 'text-amber-400' : statusColor(transportReady)}>
@@ -616,7 +696,7 @@ export function MitmPage() {
                 </div>
               </div>
               <button
-                onClick={() => navigate('/proxy')}
+                onClick={() => navigate('/workbench?tool=history')}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 text-purple-300 text-xs rounded-lg transition-colors"
               >
                 <ExternalLink size={12} />
@@ -672,7 +752,7 @@ export function MitmPage() {
                 className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 disabled:bg-gray-700 text-white text-sm font-medium rounded-lg transition-colors"
               >
                 <Square size={16} />
-                {loading ? 'Stopping...' : 'Stop Interception'}
+                {loading ? 'Stopping…' : 'Stop Interception'}
               </button>
               <a
                 href="/api/ca-certificate"
@@ -683,7 +763,7 @@ export function MitmPage() {
                 Download CA
               </a>
               <a
-                href="/api/requests/export/har"
+                href="/api/workbench/export/har"
                 download
                 className="flex items-center gap-2 px-5 py-2.5 bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm font-medium rounded-lg transition-colors border border-gray-700"
                 title="Export the captured session as HAR (opens in DevTools/Charles)"
@@ -860,7 +940,7 @@ export function MitmPage() {
                 {/* WiFi AP mode — the ultimate bypass */}
                 <div>
                   <label className="block text-xs text-gray-400 mb-1.5">
-                    WiFi AP Mode (zero detection)
+                    WiFi AP Mode (no spoofing)
                   </label>
                   <div className="flex gap-1.5">
                     <button
@@ -885,10 +965,102 @@ export function MitmPage() {
                     </button>
                   </div>
                   <p className="text-[10px] text-gray-500 mt-1">
-                    Turns Nyx into a rogue AP — the target connects to you, you
-                    ARE the gateway. Zero spoofing, zero detection. Requires
-                    driver support.
+                    Turns Nyx into an access point: the target joins your SSID
+                    and you ARE the gateway. No spoofing is sent, so the
+                    network looks like a normal router. A device joins on its
+                    own only if it already saved the SSID you advertise; a
+                    device on another Wi-Fi stays there. Requires Linux and an
+                    adapter that supports AP mode.
                   </p>
+                  {enableWifiAp && (
+                    <div className="mt-3 space-y-2 rounded border border-gray-700 bg-gray-950/60 p-2.5">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-[10px] text-gray-400">
+                          AP SSID (clone one the target knows)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleSsidScan}
+                          disabled={ssidScanning}
+                          className="text-[10px] text-purple-300 hover:text-purple-200 disabled:text-gray-600"
+                        >
+                          {ssidScanning ? 'Scanning…' : 'Scan nearby'}
+                        </button>
+                      </div>
+                      <input
+                        className="w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                        value={wifiApSsid}
+                        maxLength={32}
+                        onChange={(event) => setWifiApSsid(event.target.value)}
+                        placeholder="Nyx"
+                        spellCheck={false}
+                      />
+                      {ssidScanError && (
+                        <p className="text-[10px] text-red-400">
+                          {ssidScanError}
+                        </p>
+                      )}
+                      {ssidOptions.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {ssidOptions.slice(0, 8).map((network) => (
+                            <button
+                              key={network.ssid}
+                              type="button"
+                              onClick={() => setWifiApSsid(network.ssid)}
+                              title={`${network.security} · signal ${network.signal ?? '?'}%`}
+                              className="rounded border border-gray-700 bg-gray-900 px-1.5 py-1 text-[10px] text-gray-300 hover:border-purple-500"
+                            >
+                              {network.security === 'open' ? '○' : '●'}{' '}
+                              {network.ssid}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <label className="flex items-start gap-2 text-[10px] text-gray-400">
+                        <input
+                          type="checkbox"
+                          checked={wifiApOpen}
+                          onChange={(event) => setWifiApOpen(event.target.checked)}
+                          className="mt-0.5 accent-purple-600"
+                        />
+                        <span>
+                          Open network (no password). Use it only to clone an
+                          open SSID the target already saved. Linux only, and
+                          more visible to nearby devices.
+                        </span>
+                      </label>
+                      {!wifiApOpen && (
+                        <label className="block text-[10px] text-gray-400">
+                          WPA passphrase (8-63 characters)
+                          <input
+                            className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                            type="password"
+                            value={wifiApPassphrase}
+                            maxLength={63}
+                            onChange={(event) => setWifiApPassphrase(event.target.value)}
+                            spellCheck={false}
+                          />
+                        </label>
+                      )}
+                      <label className="block text-[10px] text-gray-400">
+                        Allowed MACs (optional, comma-separated)
+                        <input
+                          className="mt-1 w-full bg-gray-900 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200 outline-none focus:border-purple-500"
+                          value={wifiApAllowedMacs}
+                          onChange={(event) => setWifiApAllowedMacs(event.target.value)}
+                          placeholder="AA:BB:CC:DD:EE:FF, ..."
+                          spellCheck={false}
+                        />
+                      </label>
+                      <p className="text-[10px] text-amber-400/90 leading-relaxed">
+                        Auto-join needs the SSID and the same security type the
+                        target already saved (the WPA key, or open + open).
+                        Nyx cannot force a device to join a new network. When a
+                        device joins, the sign-in sheet opens the CA page by
+                        itself. Use this only on an authorized engagement.
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Decrypt HTTPS (TLS MITM) toggle — live, no proxy restart */}
@@ -1308,6 +1480,12 @@ export function MitmPage() {
             Trusting the Nyx CA disables TLS integrity checks for it. Remove it
             from every device that installed it as soon as testing is over.
           </p>
+          <p className="text-xs text-gray-500 mb-3 leading-relaxed">
+            The CA belongs on the <span className="text-gray-300">target</span>:
+            open the portal from the device and install it there. Installing it
+            on this PC is optional (only needed to browse through Nyx from this
+            machine) and is never done automatically by Nyx.
+          </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
             <div className="text-xs text-gray-400 space-y-1.5">
               <p className="text-gray-300 font-medium">Android</p>
@@ -1323,6 +1501,17 @@ export function MitmPage() {
             </div>
             <div className="text-xs text-gray-400 space-y-1.5">
               <p className="text-gray-300 font-medium">This PC</p>
+              <p className="text-[11px]">
+                {caStatus === null
+                  ? 'Checking CA trust on this PC…'
+                  : caStatus.trusted === null
+                    ? 'CA trust on this PC: unknown (stores unreadable)'
+                    : caStatus.trusted
+                      ? `CA installed on this PC — ${Object.entries(caStatus.stores)
+                          .map(([store, count]) => `${store}: ${count}`)
+                          .join(', ')}`
+                      : 'CA not installed on this PC'}
+              </p>
               <button
                 onClick={handleRemoveCa}
                 disabled={caRemoving}
@@ -1342,7 +1531,7 @@ export function MitmPage() {
           <DeployBox
             host={status?.proxy_host || status?.local_ip || ''}
             proxyPort={status?.proxy_port ?? 8080}
-            caPort={18081}
+            caPort={status?.ca_portal_port ?? 18081}
           />
         </div>
 

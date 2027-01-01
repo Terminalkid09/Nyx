@@ -86,7 +86,7 @@ export function TargetPackets({ feed }: { feed: PacketFeedStatus | undefined }) 
       }
     }
     tick()
-    const id = setInterval(tick, 2000)
+    const id = setInterval(() => { if (!document.hidden) tick() }, 5000)
     return () => {
       alive = false
       clearInterval(id)

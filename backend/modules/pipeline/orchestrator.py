@@ -3,7 +3,6 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from core.events.bus import EventBus
-from core.scope import ScopeViolation, make_scope_checker
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +23,12 @@ class ScanPipeline:
     def __init__(self, event_bus: EventBus):
         self.event_bus = event_bus
         self._pipelines: dict[str, dict] = {}
+
+    def _active_scanner(self):
+        """Build the scanner with the pipeline bus so findings are persisted."""
+        from modules.scanner.active.scanner import ActiveScanner
+
+        return ActiveScanner(self.event_bus)
 
     async def start_pipeline(
         self,
@@ -64,27 +69,6 @@ class ScanPipeline:
         target_url = pipeline["target_url"]
         session_id = pipeline["session_id"]
 
-        # A pipeline crawls and then actively probes. Validate the seed before
-        # the crawler starts; otherwise a single out-of-scope target bypasses
-        # the scope rules for every downstream step.
-        scope_checker = make_scope_checker(session_id)
-        try:
-            in_scope, rule_name = await scope_checker(target_url)
-        except Exception as e:
-            pipeline["status"] = "failed"
-            pipeline["errors"].append(f"scope check failed: {e}")
-            pipeline["completed_at"] = datetime.now(timezone.utc).isoformat()
-            await self._publish_progress(pipeline_id)
-            return
-        if not in_scope:
-            pipeline["status"] = "failed"
-            pipeline["errors"].append(
-                f"target out of scope: {target_url} (rule: {rule_name})"
-            )
-            pipeline["completed_at"] = datetime.now(timezone.utc).isoformat()
-            await self._publish_progress(pipeline_id)
-            return
-
         collected_urls = []
         collected_forms = []
         discovered_paths = []
@@ -110,6 +94,7 @@ class ScanPipeline:
                 headers=crawl_config.get("headers", {}),
                 respect_robots_txt=crawl_config.get("respect_robots_txt", True),
                 job_id=pipeline_id + "_crawl",
+                session_id=session_id,
             )
             collected_urls = crawl_result.get("discovered_urls", [])
             collected_forms = crawl_result.get("forms_found", [])
@@ -219,49 +204,25 @@ class ScanPipeline:
             pipeline["steps"]["active_scan"]["status"] = "running"
             await self._publish_progress(pipeline_id)
 
-            from modules.scanner.active.scanner import ActiveScanner
-            active_scanner = ActiveScanner()
+            # Use the pipeline's bus: without it the active step produced
+            # findings that were never persisted or announced.
+            active_scanner = self._active_scanner()
 
             scan_targets = all_urls[:5]
             active_findings = []
-            urls_scanned = 0
-            urls_skipped = 0
-            urls_failed = 0
             for scan_url in scan_targets:
-                try:
-                    in_scope, rule_name = await scope_checker(scan_url)
-                except Exception as e:
-                    logger.warning("Scope check failed for %s: %s", scan_url, e)
-                    urls_failed += 1
-                    continue
-                if not in_scope:
-                    logger.warning(
-                        "Active scan skipped out-of-scope URL %s (rule %s)",
-                        scan_url, rule_name,
-                    )
-                    urls_skipped += 1
-                    continue
-
                 base_req = {"method": "GET", "url": scan_url, "headers": {}, "body": None}
                 try:
                     findings = await active_scanner.run_checks(
-                        base_req,
-                        list(extracted_params.keys())[:3],
-                        scope_checker=scope_checker,
+                        base_req, list(extracted_params.keys())[:3],
+                        event={"session_id": pipeline.get("session_id")},
                     )
-                    urls_scanned += 1
                     active_findings.extend(findings)
-                except ScopeViolation as e:
-                    logger.warning("Active scan blocked by scope: %s", e)
-                    urls_skipped += 1
                 except Exception as e:
                     logger.warning("Active scan of %s failed: %s", scan_url, e)
-                    urls_failed += 1
 
             pipeline["results"]["active_scan"] = {
-                "urls_scanned": urls_scanned,
-                "urls_skipped_out_of_scope": urls_skipped,
-                "urls_failed": urls_failed,
+                "urls_scanned": len(scan_targets),
                 "findings_count": len(active_findings),
             }
             pipeline["steps"]["active_scan"]["status"] = "completed"

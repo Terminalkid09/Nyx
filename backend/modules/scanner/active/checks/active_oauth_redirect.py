@@ -15,7 +15,6 @@ class ActiveOauthRedirectCheck(BaseCheck):
             for param in ['redirect_uri', 'redirect', 'callback']:
                 if param in params:
                     results.append(CheckResult(
-                        param=param,
                         triggered=True,
                         severity="high",
                         title="OAuth Redirect URI Parameter Detected",
@@ -23,5 +22,6 @@ class ActiveOauthRedirectCheck(BaseCheck):
                         evidence=f"Parameter: {param}, Value: {params[param][0]}",
                         remediation="Strictly validate redirect_uri against a whitelist. Do not accept wildcard or open redirect patterns.",
                         cwe="CWE-601",
+                        param=param,
                     ))
         return results

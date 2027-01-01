@@ -21,7 +21,6 @@ class ActiveXpathHeadersCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
-                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title="XPath Injection in Custom Headers",
@@ -29,11 +28,11 @@ class ActiveXpathHeadersCheck(BaseCheck):
                                     evidence=f"Payload: {payload}\nResponse snippet: {resp.text[:300]}",
                                     remediation="Use parameterised XPath. Validate and sanitize all header input. Encode special characters.",
                                     cwe="CWE-643",
+                                    param=param,
                                 ))
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
-                            param=param,
                             triggered=True,
                             severity="high",
                             title="XPath Injection in Custom Headers (Timeout)",
@@ -41,6 +40,7 @@ class ActiveXpathHeadersCheck(BaseCheck):
                             evidence=f"Payload: {payload}",
                             remediation="Use parameterised XPath. Validate and sanitize all header input. Encode special characters.",
                             cwe="CWE-643",
+                            param=param,
                         ))
                     except Exception:
                         continue

@@ -1,0 +1,53 @@
+name: Dependency audit
+
+on:
+  pull_request:
+    paths:
+      - 'backend/requirements*.txt'
+      - 'frontend/package-lock.json'
+      - 'desktop/package-lock.json'
+      - '.github/workflows/security.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Production dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+
+      - name: Install production backend dependencies
+        run: |
+          python backend/scripts/install_deps.py --no-dev
+          pip install pip-audit
+
+      - name: Audit Python dependencies
+        run: pip-audit
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Audit frontend production dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev
+
+      - name: Audit desktop production dependencies
+        working-directory: desktop
+        run: npm audit --omit=dev

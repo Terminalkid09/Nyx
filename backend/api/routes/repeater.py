@@ -1,5 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from api.deps import ensure_authorized
+from core.authorization import authorize
 from modules.repeater.service import RepeaterService
 
 router = APIRouter(prefix="/api/repeater", tags=["repeater"])
@@ -12,13 +14,35 @@ class RepeaterRequest(BaseModel):
     url: str
     headers: dict = {}
     body: str | None = None
+    # Required: sending from Repeater is an active request to the target.
+    session_id: str
+    http_version: str = "auto"
+    follow_redirects: bool = False
+    verify_tls: bool = False
+    timeout: float = 30.0
+    proxy: str | None = None
+    impersonate: str | None = None
+    parent_id: str | None = None
+    use_cookies: bool = True
+    stealth: bool = False
 
 
 class RepeaterResponse(BaseModel):
-    status: int
+    status: int | None
     headers: dict
     body: str | None
     time_ms: int
+    http_version: str | None = None
+    redirect_chain: list = []
+    set_cookie: list = []
+    cookies: dict = {}
+    timing: dict = {}
+    error: str | None = None
+    error_kind: str | None = None
+    backend: str | None = None
+    raw_request: str | None = None
+    raw_response: str | None = None
+    record_id: str | None = None
 
 
 class TabCreate(BaseModel):
@@ -45,10 +69,32 @@ class HistoryEntry(BaseModel):
     timestamp: str
 
 
+async def _authorize_request(req: RepeaterRequest) -> None:
+    decision = await authorize(req.session_id, req.url, require_session=True)
+    ensure_authorized(*decision)
+
+
 @router.post("/send", response_model=RepeaterResponse)
 async def send_request(req: RepeaterRequest):
+    await _authorize_request(req)
     tab = service.create_tab(name="Direct", request_data=req.model_dump())
-    result = await service.send_request(tab.id, req.method, req.url, req.headers, req.body)
+    result = await service.send_request(
+        tab.id,
+        req.method,
+        req.url,
+        req.headers,
+        req.body,
+        http_version=req.http_version,
+        follow_redirects=req.follow_redirects,
+        verify_tls=req.verify_tls,
+        timeout=req.timeout,
+        proxy=req.proxy,
+        impersonate=req.impersonate,
+        session_id=req.session_id,
+        parent_id=req.parent_id,
+        use_cookies=req.use_cookies,
+        stealth=req.stealth,
+    )
     if not result:
         raise HTTPException(500, detail="Failed to send request")
     service.close_tab(tab.id)
@@ -56,7 +102,24 @@ async def send_request(req: RepeaterRequest):
 
 @router.post("/tabs/{tab_id}/send", response_model=RepeaterResponse)
 async def send_tab_request(tab_id: str, req: RepeaterRequest):
-    result = await service.send_request(tab_id, req.method, req.url, req.headers, req.body)
+    await _authorize_request(req)
+    result = await service.send_request(
+        tab_id,
+        req.method,
+        req.url,
+        req.headers,
+        req.body,
+        http_version=req.http_version,
+        follow_redirects=req.follow_redirects,
+        verify_tls=req.verify_tls,
+        timeout=req.timeout,
+        proxy=req.proxy,
+        impersonate=req.impersonate,
+        session_id=req.session_id,
+        parent_id=req.parent_id,
+        use_cookies=req.use_cookies,
+        stealth=req.stealth,
+    )
     if not result:
         raise HTTPException(500, detail="Failed to send request")
     return result

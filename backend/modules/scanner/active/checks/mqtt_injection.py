@@ -20,7 +20,6 @@ class MqttInjectionCheck(BaseCheck):
                             for ind in error_indicators:
                                 if ind in resp.text.lower():
                                     results.append(CheckResult(
-                                        param=param,
                                         triggered=True,
                                         severity="high",
                                         title="MQTT injection detected",
@@ -28,6 +27,7 @@ class MqttInjectionCheck(BaseCheck):
                                         evidence=f"Payload: {payload}\nStatus: {resp.status_code}",
                                         remediation="Sanitize all input used in MQTT topic filters. Avoid concatenating user input into topic strings.",
                                         cwe="CWE-77",
+                                        param=param,
                                     ))
                                     break
                     except Exception:

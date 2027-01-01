@@ -26,7 +26,6 @@ class SstiInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if indicator in resp.text:
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="SSTI injection detected",
@@ -34,6 +33,7 @@ class SstiInjectionCheck(BaseCheck):
                                 evidence=f"Payload: {payload}\nIndicator: {indicator}",
                                 remediation="Do not render user input as templates. Use sandboxed template engines.",
                                 cwe="CWE-1336",
+                                param=param,
                             ))
                     except Exception:
                         continue

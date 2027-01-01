@@ -16,9 +16,9 @@ class TestActiveCheckBasics:
             lfi, xss, sqli, ssrf, xxe,
             cache_deception, cors_misconfig_active, csrf_active,
             host_header_injection, hpp, idor, jwt_none_active,
-            ldap_injection, nosqli, oauth_misconfig, open_redirect,
-            parameter_pollution, race_condition, request_smuggling,
-            session_fixation, ssti, xpath_injection, xst,
+            ldap_injection_active, nosqli, oauth_misconfig, open_redirect,
+            race_condition, request_smuggling,
+            session_fixation, ssti, xpath_injection_active, xst,
         )
         checks = [
             lfi.LfiCheck(),
@@ -33,16 +33,15 @@ class TestActiveCheckBasics:
             hpp.HppCheck(),
             idor.IdorCheck(),
             jwt_none_active.JwtNoneActiveCheck(),
-            ldap_injection.LdapInjectionCheck(),
+            ldap_injection_active.LdapInjectionActiveCheck(),
             nosqli.NoSqlInjectionCheck(),
             oauth_misconfig.OAuthMisconfigCheck(),
             open_redirect.OpenRedirectCheck(),
-            parameter_pollution.ParameterPollutionCheck(),
             race_condition.RaceConditionCheck(),
             request_smuggling.RequestSmugglingCheck(),
             session_fixation.SessionFixationCheck(),
             ssti.SstiCheck(),
-            xpath_injection.XPathInjectionCheck(),
+            xpath_injection_active.XPathInjectionActiveCheck(),
             xst.XstCheck(),
         ]
         for c in checks:
@@ -72,6 +71,34 @@ class TestLfiCheck:
             assert len(results) >= 1
             assert "LFI" in results[0].title or "lfi" in results[0].title.lower()
             assert results[0].severity == "high"
+
+    @pytest.mark.asyncio
+    async def test_lfi_detects_a_file_ten_levels_above_the_workdir(self, check):
+        from urllib.parse import unquote
+
+        sent = []
+
+        async def request(**kwargs):
+            decoded = unquote(kwargs["url"])
+            sent.append(decoded)
+            response = AsyncMock()
+            available = "../" * 10 in decoded and "win.ini" in decoded
+            response.text = "[fonts]\n[extensions]\n" if available else "not found"
+            response.status_code = 200
+            return response
+
+        mock_client = AsyncMock()
+        mock_client.__aenter__.return_value = mock_client
+        mock_client.request.side_effect = request
+
+        with patch("httpx.AsyncClient", return_value=mock_client):
+            results = await check.run(BASE_REQUEST, ["foo"])
+
+        assert len(results) == 1
+        assert results[0].cwe == "CWE-98"
+        assert any("../" * 10 in url for url in sent), (
+            "no payload deep enough to leave a packaged working directory"
+        )
 
     @pytest.mark.asyncio
     async def test_lfi_not_detected(self, check):
@@ -163,13 +190,21 @@ class TestSQLiCheck:
 
     @pytest.mark.asyncio
     async def test_sqli_detected(self, check):
-        mock_response = AsyncMock()
-        mock_response.text = "You have an error in your SQL syntax"
-        mock_response.status_code = 200
+        def respond(**kwargs):
+            response = AsyncMock()
+            response.status_code = 200
+            # The control must not already contain the database signature;
+            # otherwise the probe is not evidence (OWASP BenchmarkTest00052).
+            response.text = (
+                "normal page"
+                if "nyxcontrol" in kwargs.get("url", "")
+                else "You have an error in your SQL syntax"
+            )
+            return response
 
         mock_client = AsyncMock()
         mock_client.__aenter__.return_value = mock_client
-        mock_client.request.return_value = mock_response
+        mock_client.request.side_effect = respond
 
         with patch("httpx.AsyncClient", return_value=mock_client):
             results = await check.run(BASE_REQUEST, ["foo"])
@@ -178,7 +213,9 @@ class TestSQLiCheck:
             assert results[0].severity == "high"
 
     @pytest.mark.asyncio
-    async def test_sqli_timeout_blind(self, check):
+    async def test_sqli_timeout_is_not_a_finding(self, check):
+        # A slow endpoint is not evidence of SQLi: time-blind detection lives
+        # in active_time_blind, which calibrates a baseline first.
         mock_client = AsyncMock()
         mock_client.__aenter__.return_value = mock_client
         mock_client.request.side_effect = __import__("httpx").TimeoutException(
@@ -187,8 +224,7 @@ class TestSQLiCheck:
 
         with patch("httpx.AsyncClient", return_value=mock_client):
             results = await check.run(BASE_REQUEST, ["foo"])
-            blind = [r for r in results if "blind" in r.title.lower()]
-            assert len(blind) >= 1
+            assert results == []
 
     @pytest.mark.asyncio
     async def test_no_sqli(self, check):

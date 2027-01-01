@@ -24,7 +24,6 @@ class SstiCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if indicator in resp.text:
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Server-Side Template Injection detected",
@@ -32,6 +31,7 @@ class SstiCheck(BaseCheck):
                                 evidence=f"Payload: {payload}\nIndicator: {indicator}",
                                 remediation="Do not render user input as templates. Use sandboxed template engines if dynamic templates are required.",
                                 cwe="CWE-1336",
+                                param=param,
                             ))
                     except Exception:
                         continue

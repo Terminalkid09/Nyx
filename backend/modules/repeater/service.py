@@ -1,24 +1,47 @@
-import uuid
-import time
-import json
 import asyncio
+import json
+import logging
 import re
-import httpx
+import time
+import uuid
 from typing import Optional
 
-import logging
-
-from core.utils.text import safe_decode
-from core.storage.database import AsyncSessionLocal
-from core.storage.models import RepeaterTab as RepeaterTabModel, RepeaterHistory as RepeaterHistoryModel
 from sqlalchemy import select
+
+from core.http.executor import ExecutorConfigError, HttpExecutor, RequestSpec
+from core.storage.database import AsyncSessionLocal
+from core.storage.models import RepeaterHistory as RepeaterHistoryModel
+from core.storage.models import RepeaterTab as RepeaterTabModel
+from core.workbench.records import save_execution
 
 logger = logging.getLogger(__name__)
 
 
 class RequestEntry:
-    def __init__(self, method, url, headers, body=None, response_status=None,
-                 response_headers=None, response_body=None, time_ms=None, timestamp=None):
+    def __init__(
+        self,
+        method,
+        url,
+        headers,
+        body=None,
+        response_status=None,
+        response_headers=None,
+        response_body=None,
+        time_ms=None,
+        timestamp=None,
+        *,
+        http_version=None,
+        redirect_chain=None,
+        set_cookie=None,
+        cookies=None,
+        timing=None,
+        error=None,
+        error_kind=None,
+        backend=None,
+        raw_request=None,
+        raw_response=None,
+        record_id=None,
+    ):
         self.method = method
         self.url = url
         self.headers = headers
@@ -28,6 +51,17 @@ class RequestEntry:
         self.response_body = response_body
         self.time_ms = time_ms
         self.timestamp = timestamp or time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        self.http_version = http_version
+        self.redirect_chain = redirect_chain or []
+        self.set_cookie = set_cookie or []
+        self.cookies = cookies or {}
+        self.timing = timing or {}
+        self.error = error
+        self.error_kind = error_kind
+        self.backend = backend
+        self.raw_request = raw_request
+        self.raw_response = raw_response
+        self.record_id = record_id
 
 
 class RepeaterTab:
@@ -35,11 +69,15 @@ class RepeaterTab:
         self.id = id
         self.name = name
         self.request_history = []
+        # Cookies belong to the tab, not to one request: a login in Repeater
+        # must be usable on the next send without the operator copying headers.
+        self.cookie_jar: dict[str, str] = {}
 
 
 class RepeaterService:
-    def __init__(self):
+    def __init__(self, executor: HttpExecutor | None = None):
         self._tabs: dict[str, RepeaterTab] = {}
+        self.executor = executor or HttpExecutor()
 
     async def startup(self):
         try:
@@ -98,18 +136,20 @@ class RepeaterService:
     async def _save_history(self, tab_id: str, entry: RequestEntry):
         try:
             async with AsyncSessionLocal() as session:
-                session.add(RepeaterHistoryModel(
-                    tab_id=tab_id,
-                    method=entry.method,
-                    url=entry.url,
-                    headers=entry.headers,
-                    body=entry.body,
-                    response_status=entry.response_status,
-                    response_headers=entry.response_headers,
-                    response_body=entry.response_body,
-                    time_ms=entry.time_ms,
-                    timestamp=entry.timestamp,
-                ))
+                session.add(
+                    RepeaterHistoryModel(
+                        tab_id=tab_id,
+                        method=entry.method,
+                        url=entry.url,
+                        headers=entry.headers,
+                        body=entry.body,
+                        response_status=entry.response_status,
+                        response_headers=entry.response_headers,
+                        response_body=entry.response_body,
+                        time_ms=entry.time_ms,
+                        timestamp=entry.timestamp,
+                    )
+                )
                 await session.commit()
         except Exception as e:
             logger.exception("Repeater: failed to save history for tab %s: %s", tab_id, e)
@@ -154,42 +194,145 @@ class RepeaterService:
             return []
         return tab.request_history
 
-    async def send_request(self, tab_id: str, method: str, url: str, headers: dict, body: Optional[str]) -> Optional[dict]:
+    @staticmethod
+    def _cookie_header(tab: RepeaterTab) -> str:
+        return "; ".join(f"{name}={value}" for name, value in tab.cookie_jar.items())
+
+    @staticmethod
+    def _merge_cookies(tab: RepeaterTab, cookies: dict) -> None:
+        for name, value in (cookies or {}).items():
+            if value:
+                tab.cookie_jar[str(name)] = str(value)
+
+    async def send_request(
+        self,
+        tab_id: str,
+        method: str,
+        url: str,
+        headers: dict,
+        body: Optional[str],
+        *,
+        http_version: str = "auto",
+        follow_redirects: bool = False,
+        verify_tls: bool = False,
+        timeout: float = 30.0,
+        proxy: str | None = None,
+        impersonate: str | None = None,
+        session_id: str | None = None,
+        parent_id: str | None = None,
+        use_cookies: bool = True,
+        stealth: bool = False,
+    ) -> Optional[dict]:
         if not self._tabs:
             await self._load_tabs()
         tab = self._tabs.get(tab_id)
         if not tab:
             return None
-        entry = RequestEntry(method=method, url=url, headers=headers, body=body)
-        async with httpx.AsyncClient(verify=False, timeout=30) as client:
-            try:
-                resp = await client.request(method=method, url=url, headers=headers, content=body)
-                entry.response_status = resp.status_code
-                entry.response_headers = dict(resp.headers)
-                # Decode with safe_decode: text bodies stay readable, binary
-                # bodies (video/images/files) become hex instead of garbage —
-                # resp.text rendered binary payloads as UTF-8 replacement
-                # chars ("caratteri stranissimi" in the Repeater UI).
-                ct = resp.headers.get("content-type", "")
-                entry.response_body = safe_decode(resp.content, ct)
-                entry.time_ms = int(resp.elapsed.total_seconds() * 1000)
-            except httpx.TimeoutException:
-                entry.response_status = 504
-                entry.response_headers = {}
-                entry.response_body = "Request timed out"
-                entry.time_ms = 30000
-            except Exception as e:
-                entry.response_status = 0
-                entry.response_headers = {}
-                entry.response_body = str(e)
-                entry.time_ms = 0
+
+        request_headers = dict(headers or {})
+        has_cookie_header = any(key.lower() == "cookie" for key in request_headers)
+        if use_cookies and tab.cookie_jar and not has_cookie_header:
+            request_headers["Cookie"] = self._cookie_header(tab)
+
+        entry = RequestEntry(
+            method=method,
+            url=url,
+            headers=request_headers,
+            body=body,
+            http_version=http_version,
+        )
+        try:
+            spec = RequestSpec(
+                method=method,
+                url=url,
+                headers=request_headers,
+                body=body,
+                http_version=http_version if http_version in {"auto", "1.1", "2"} else "auto",
+                follow_redirects=follow_redirects,
+                verify_tls=verify_tls,
+                timeout=timeout,
+                proxy=proxy,
+                impersonate=impersonate,
+                cookies=dict(tab.cookie_jar) if use_cookies else None,
+                stealth=stealth,
+                source="repeater",
+                parent_id=parent_id,
+            ).normalized()
+            result = await self.executor.execute(spec)
+        except ExecutorConfigError as exc:
+            entry.response_status = 0
+            entry.response_headers = {}
+            entry.response_body = str(exc)
+            entry.error = str(exc)
+            entry.error_kind = "config"
+            entry.time_ms = 0
+            tab.request_history.append(entry)
+            await self._save_history(tab_id, entry)
+            return self._payload(entry)
+
+        entry.backend = result.backend
+        entry.raw_request = result.raw_request
+        entry.raw_response = result.raw_response
+        entry.timing = result.timing
+        entry.time_ms = result.timing.get("total_ms", 0)
+        entry.http_version = (
+            result.response.http_version
+            if result.response is not None
+            else entry.http_version
+        )
+
+        if result.response is not None:
+            response = result.response
+            entry.response_status = response.status
+            entry.response_headers = response.headers
+            entry.response_body = response.body_text
+            entry.redirect_chain = response.redirect_chain
+            entry.set_cookie = response.set_cookie
+            entry.cookies = response.cookies
+            entry.time_ms = response.elapsed_ms or entry.time_ms
+            self._merge_cookies(tab, response.cookies)
+        else:
+            entry.response_status = 504 if result.error_kind == "timeout" else 0
+            entry.response_headers = {}
+            entry.response_body = result.error or "Request failed"
+            entry.error = result.error
+            entry.error_kind = result.error_kind
+
         tab.request_history.append(entry)
         await self._save_history(tab_id, entry)
+
+        if session_id:
+            saved = await save_execution(
+                None,
+                session_id,
+                spec,
+                result,
+                source="repeater",
+                parent_id=parent_id,
+            )
+            if saved is not None:
+                entry.record_id = saved.id
+
+        return self._payload(entry)
+
+    @staticmethod
+    def _payload(entry: RequestEntry) -> dict:
         return {
             "status": entry.response_status,
-            "headers": entry.response_headers,
+            "headers": entry.response_headers or {},
             "body": entry.response_body,
-            "time_ms": entry.time_ms,
+            "time_ms": entry.time_ms or 0,
+            "http_version": entry.http_version,
+            "redirect_chain": entry.redirect_chain,
+            "set_cookie": entry.set_cookie,
+            "cookies": entry.cookies,
+            "timing": entry.timing,
+            "error": entry.error,
+            "error_kind": entry.error_kind,
+            "backend": entry.backend,
+            "raw_request": entry.raw_request,
+            "raw_response": entry.raw_response,
+            "record_id": entry.record_id,
         }
 
     @staticmethod
@@ -207,7 +350,7 @@ class RepeaterService:
                     pass
             elif "html" in ct:
                 indent = 0
-                parts = re.split(r'(</?[^>]+>)', body_text)
+                parts = re.split(r"(</?[^>]+>)", body_text)
                 result_parts = []
                 for part in parts:
                     if not part:
@@ -215,7 +358,11 @@ class RepeaterService:
                     if part.startswith("</") and part.endswith(">"):
                         indent = max(0, indent - 1)
                         result_parts.append("\n" + "  " * indent + part)
-                    elif part.startswith("<") and not part.startswith("</") and not part.startswith("<!"):
+                    elif (
+                        part.startswith("<")
+                        and not part.startswith("</")
+                        and not part.startswith("<!")
+                    ):
                         result_parts.append("\n" + "  " * indent + part)
                         if not part.endswith("/>"):
                             indent += 1

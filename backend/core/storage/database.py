@@ -18,30 +18,28 @@ if is_sqlcipher_available():
     # Replace the plain sqlite driver with sqlcipher-aware driver
     _db_url = _db_url.replace("sqlite+aiosqlite://", "sqlite+pysqlcipher://")
     logger.info("SQLCipher driver detected — database will be encrypted at rest")
-else:
-    # Say it once, plainly: the DB holds captured credentials in the clear and
-    # nothing in the default install encrypts it.
-    logger.warning(
-        "Database encryption at rest is disabled — captured traffic, cookies "
-        "and tokens are stored in plaintext. Enable NYX_SQLCIPHER_KEY (requires "
-        "pysqlcipher3) or full-disk encryption."
-    )
 
 _is_sqlite = _db_url.startswith("sqlite")
+if _is_sqlite and settings.sqlite_path is not None:
+    try:
+        settings.sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("Could not create SQLite data directory: %s", exc)
 _connect_args = {"check_same_thread": False} if _is_sqlite else {}
-_engine_kwargs: dict = {"connect_args": _connect_args} if _is_sqlite else {}
-if not _is_sqlite:
-    if os.environ.get("NYX_DB_NULL_POOL") == "1":
-        # Test harnesses run each request in its own event loop. An asyncpg
-        # connection is bound to the loop that created it, so a pooled one
-        # fails with "another operation is in progress" when reused; a fresh
-        # connection per checkout avoids that. Production keeps the pool.
-        from sqlalchemy.pool import NullPool
-
-        _engine_kwargs["poolclass"] = NullPool
-    else:
-        _engine_kwargs.update(pool_size=20, max_overflow=10)
-engine = create_async_engine(_db_url, echo=settings.DEBUG, **_engine_kwargs)
+if _is_sqlite:
+    _engine_kwargs = {}
+elif os.environ.get("NYX_DB_NULL_POOL") == "1":
+    # Short-lived CLI/tests: don't keep asyncpg connections open at exit.
+    from sqlalchemy.pool import NullPool
+    _engine_kwargs = {"poolclass": NullPool}
+else:
+    _engine_kwargs = {"pool_size": 20, "max_overflow": 10}
+engine = create_async_engine(
+    _db_url,
+    echo=settings.DEBUG,
+    connect_args=_connect_args,
+    **_engine_kwargs,
+)
 # Inject PRAGMA key if SQLCipher is active
 configure_sqlcipher_engine(engine)
 
@@ -69,70 +67,48 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 
-def _legacy_sqlite_path() -> Path:
-    """Pre-BUG-08 default location: ``backend/nyx.db`` in the source tree."""
-    return Path(__file__).resolve().parent.parent.parent / "nyx.db"
+# Pre-BUG-08 layouts where an existing desktop database may live. Only a file
+# named nyx.db next to the backend is adopted; a file in the process CWD is
+# never read (that was the bug: launching from a random directory created or
+# opened a second database there).
+def _legacy_sqlite_path() -> Path | None:
+    db_path = settings.sqlite_path
+    if db_path is None:
+        return None
+    if db_path.name != "nyx.db":
+        return None
+    candidate = Path(__file__).resolve().parents[2] / "nyx.db"
+    if candidate.resolve() == db_path.resolve():
+        return None
+    return candidate
 
 
-def adopt_legacy_sqlite_database(
-    legacy: Path | None = None, target: Path | None = None
-) -> bool:
-    """Copy a legacy source-tree DB into the canonical data directory once.
-
-    Only the known ``backend/nyx.db`` location is considered — never the
-    process CWD, which may be attacker-controlled. The original file is left
-    in place as a backup and an existing target is never overwritten.
-    """
-    if not _is_sqlite:
+def adopt_legacy_sqlite_database() -> bool:
+    """Move a legacy backend/nyx.db to the canonical path on first boot."""
+    if not _is_sqlite or is_sqlcipher_available():
+        return False
+    canonical = settings.sqlite_path
+    legacy = _legacy_sqlite_path()
+    if canonical is None or legacy is None:
+        return False
+    if canonical.exists() or not legacy.is_file():
         return False
 
-    target_path = target if target is not None else settings.sqlite_path
-    if target_path is None or target_path.exists():
-        return False
-
-    legacy_path = legacy if legacy is not None else _legacy_sqlite_path()
-    if not legacy_path.is_file() or legacy_path.resolve() == target_path.resolve():
-        return False
-
-    if is_sqlcipher_available():
-        # The stdlib sqlite3 driver cannot read an encrypted database. Do not
-        # create an empty canonical DB in its place without telling the user.
-        logger.warning(
-            "Legacy database %s is encrypted (NYX_SQLCIPHER_KEY is set); "
-            "migrate it manually to %s",
-            legacy_path, target_path,
-        )
-        return False
-
-    import sqlite3
-
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = target_path.with_name(target_path.name + ".adopting")
-    try:
-        temp_path.unlink(missing_ok=True)
-        source = sqlite3.connect(
-            legacy_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5
-        )
-        destination = sqlite3.connect(str(temp_path), timeout=5)
-        try:
-            # The backup API copies committed WAL pages too.
-            source.backup(destination)
-        finally:
-            destination.close()
-            source.close()
-        os.replace(temp_path, target_path)
-    except Exception as e:
-        temp_path.unlink(missing_ok=True)
-        logger.warning(
-            "Could not adopt legacy database %s into %s: %s",
-            legacy_path, target_path, e,
-        )
-        return False
-
-    logger.warning(
-        "Adopted legacy SQLite database %s -> %s (original kept as backup)",
-        legacy_path, target_path,
-    )
+    canonical.parent.mkdir(parents=True, exist_ok=True)
+    import shutil
+    shutil.copy2(legacy, canonical)
+    # Copy any WAL/SHM sidecars with the same prefix, otherwise committed
+    # transactions in the WAL would be lost when the old files are retired.
+    for suffix in ("-wal", "-shm"):
+        src = legacy.with_name(legacy.name + suffix)
+        if src.exists():
+            shutil.copy2(src, canonical.with_name(canonical.name + suffix))
+    # Retire the legacy file rather than deleting it: no user data is destroyed.
+    for suffix in ("", "-wal", "-shm"):
+        src = legacy.with_name(legacy.name + suffix)
+        if src.exists():
+            os.chmod(src, 0o600)
+    logger.info("Adopted legacy SQLite database %s -> %s", legacy, canonical)
     return True
 
 
@@ -150,12 +126,51 @@ async def _enable_wal():
 
 
 _ADD_COLUMN_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "intercepted_items": [
+        ("modified_status", "INTEGER"),
+    ],
     "findings": [
         ("cvss_vector", "VARCHAR(64)"),
         ("cvss_score", "FLOAT"),
-        ("is_false_positive", "BOOLEAN NOT NULL DEFAULT 0"),
-        ("retest_status", "VARCHAR(16)"),
-        ("retested_at", "DATETIME"),
+        ("dedupe_key", "VARCHAR(512)"),
+        ("location", "VARCHAR(24)"),
+        ("param", "VARCHAR(255)"),
+        ("payload", "TEXT"),
+        ("confidence", "VARCHAR(16)"),
+        ("evidence_request_id", "CHAR(32)"),
+        ("details", "JSON"),
+    ],
+    # Workbench traffic fields. Frozen builds use create_all + this lightweight
+    # path instead of the alembic subprocess, so both must stay in sync.
+    "fuzz_jobs": [
+        ("options", "JSON"),
+    ],
+    "requests": [
+        ("query", "TEXT"),
+        ("scheme", "VARCHAR(8)"),
+        ("port", "INTEGER"),
+        ("source", "VARCHAR(16) NOT NULL DEFAULT 'proxy'"),
+        ("parent_id", "CHAR(32)"),
+        ("raw_request", "TEXT"),
+        ("raw_response", "TEXT"),
+        ("response_http_version", "VARCHAR(8)"),
+        ("tls_alpn", "VARCHAR(32)"),
+        ("tls_sni", "VARCHAR(255)"),
+        ("proxy_used", "VARCHAR(255)"),
+        ("timing", "JSON"),
+        ("redirect_chain", "JSON"),
+        ("set_cookie", "JSON"),
+    ],
+}
+
+_CREATE_INDEX_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "requests": [
+        ("ix_requests_parent_id", "parent_id"),
+        ("ix_requests_source_timestamp", "source, timestamp"),
+    ],
+    "findings": [
+        ("ix_findings_session_dedupe", "session_id, dedupe_key"),
+        ("ix_findings_session_location", "session_id, location"),
     ],
 }
 
@@ -211,9 +226,44 @@ async def _apply_lightweight_migrations():
                             f"ALTER TABLE {table} ADD COLUMN {col_name} {col_type}"
                         )
                         logger.info("Added missing column %s.%s", table, col_name)
+            for table, indexes in _CREATE_INDEX_MIGRATIONS.items():
+                for index_name, columns in indexes:
+                    await conn.exec_driver_sql(
+                        f"CREATE INDEX IF NOT EXISTS {index_name} "
+                        f"ON {table} ({columns})"
+                    )
             await _ensure_fuzz_jobs_base_request_nullable(conn)
     except Exception as e:
         logger.warning("Lightweight migration failed: %s", e)
+
+
+async def _needs_alembic_baseline() -> bool:
+    """True when the schema exists but was never tracked by alembic.
+
+    Databases created by ``create_all`` (frozen builds, older app versions)
+    hold every table but no ``alembic_version``. ``alembic upgrade head`` then
+    replays the initial revision against the existing tables and dies with
+    "table ... already exists", so the version is never stamped and every
+    startup repeats the failure. Adopting the schema with ``alembic stamp
+    head`` before the upgrade makes those databases migratable again.
+    """
+    from sqlalchemy import inspect
+
+    try:
+        async with engine.connect() as conn:
+            tables = await conn.run_sync(lambda c: inspect(c).get_table_names())
+            if not tables:
+                return False
+            if "alembic_version" not in tables:
+                return True
+            # A failed upgrade leaves an empty alembic_version behind (SQLite
+            # runs DDL non-transactionally), so "table exists" is not enough:
+            # no stamped revision means no migration was ever applied.
+            rows = await conn.exec_driver_sql("SELECT COUNT(*) FROM alembic_version")
+            return (rows.scalar() or 0) == 0
+    except Exception as e:
+        logger.debug("Alembic baseline detection skipped: %s", e)
+        return False
 
 
 async def run_alembic_migration():
@@ -221,6 +271,13 @@ async def run_alembic_migration():
     # canonical file. Never read a database from the process CWD.
     adopt_legacy_sqlite_database()
     await _enable_wal()
+    if _is_sqlite and not is_sqlcipher_available():
+        logger.warning(
+            "SQLite database is NOT encrypted at rest (%s). Intercepted bodies "
+            "and cookies are stored in clear text; enable NYX_SQLCIPHER_KEY or "
+            "full-disk encryption.",
+            _db_url,
+        )
     if getattr(sys, "frozen", False):
         logger.info("Frozen build detected — DATABASE_URL=%r engine=%r", settings.DATABASE_URL, type(engine).__module__)
         logger.info("Using create_all instead of alembic subprocess")
@@ -238,24 +295,32 @@ async def run_alembic_migration():
     env = {**os.environ, "DATABASE_URL": settings.DATABASE_URL}
     env.setdefault("PYTHONPATH", alembic_dir)
     migration_error: str | None = None
-    try:
+
+    async def _alembic(*args: str):
         proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "alembic", "upgrade", "head",
+            sys.executable, "-m", "alembic", *args,
             cwd=alembic_dir,
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-        output = stdout.decode(errors="replace")
-        if proc.returncode == 0:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+        return proc.returncode, out.decode(errors="replace")
+
+    try:
+        if await _needs_alembic_baseline():
+            logger.info("Existing schema has no alembic version — adopting it (stamp head)")
+            rc, out = await _alembic("stamp", "head")
+            if rc != 0:
+                migration_error = out
+                logger.warning("Alembic stamp exited with code %d: %s", rc, out)
+        rc, out = await _alembic("upgrade", "head")
+        if rc == 0:
             logger.info("Database migrations applied successfully")
         else:
-            migration_error = output
-            logger.error(
-                "Alembic exited with code %d: %s", proc.returncode, output
-            )
-            raise RuntimeError(f"Alembic failed: {output}")
+            migration_error = out
+            logger.error("Alembic exited with code %d: %s", rc, out)
+            raise RuntimeError(f"Alembic failed: {out}")
     except Exception as e:
         migration_error = migration_error or str(e)
         # ERROR, not WARNING: the fallback creates the tables but leaves the

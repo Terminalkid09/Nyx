@@ -24,7 +24,6 @@ class SpelInjectionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if indicator in resp.text:
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="SpEL injection detected",
@@ -32,6 +31,7 @@ class SpelInjectionCheck(BaseCheck):
                                 evidence=f"Payload: {payload}\nIndicator: {indicator}",
                                 remediation="Do not evaluate user input as SpEL expressions. Use SimpleEvaluationContext.",
                                 cwe="CWE-917",
+                                param=param,
                             ))
                     except Exception:
                         continue

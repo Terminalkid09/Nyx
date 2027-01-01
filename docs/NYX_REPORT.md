@@ -1,8 +1,15 @@
 # Nyx — Automated Web Security Testing Suite
 
-**Version:** 0.1.x  
-**Project Root:** `C:\Users\ilysm\Desktop\GitHub\nyx\`  
-**Blueprint:** `NYX_BLUEPRINT_V2.md` (3321 lines, Phase 1-5)  
+> **Historical snapshot.** This document describes the 0.1.x architecture and
+> is kept for context only. For the current state use [`README.md`](../README.md),
+> [`CHANGELOG.md`](../CHANGELOG.md), [`NYX_LIVE_TEST_REPORT.md`](NYX_LIVE_TEST_REPORT.md)
+> (2.0.0 evidence), [`NYX_TEST_MATRIX.md`](NYX_TEST_MATRIX.md) (API coverage) and
+> [`NYX_USER_GUIDE.md`](NYX_USER_GUIDE.md) (usage). Numbers and file paths
+> below may no longer match the tree.
+
+**Version:** 0.1.x (archived)  
+**Project Root:** `C:\Users\ilysm\Desktop\GitHub\nyx\` (historical path)  
+**Blueprint:** `NYX_BLUEPRINT_V2.md` (3321 lines, Phase 1-5, not in this repo)  
 **Architecture:** Python (FastAPI + mitmproxy) backend + React/TypeScript frontend + Postgres (optionally Go collaborator)
 
 ---
@@ -105,7 +112,6 @@ nyx/
 | Target Scope | Done | ~100 | URL inclusion/exclusion rules |
 | Upstream Proxy | Done | ~150 | Proxy config with global cache + test connection |
 | Dashboard | Done | ~300 | Stats, quick actions, active pipelines, findings |
-| Onboarding | Done | ~200 | 7-step wizard (localStorage-backed) |
 | Unified Progress | Done | ~100 | Multi-step progress bar with color segments |
 | Reporter | MVP | ~150 | HTML/JSON report generation |
 
@@ -132,7 +138,6 @@ nyx/
 | TargetScope | Done | Include/exclude URL rule management |
 | ProxyConfig | Done | Proxy CRUD with test connection |
 | PipelineConfig | Done | 6-step config, progress display |
-| OnboardingWizard | Done | 7-step modal overlay tour |
 | AuthTester/ScanJobs | Done | Authentication testing, job management |
 | GlobalSearch | Done | Cross-module search |
 | WebSocketViewer | Done | WS message stream display |
@@ -238,6 +243,9 @@ nyx/
 
 ```bash
 cp .env.example .env
+# Generate both secrets; startup rejects example placeholders.
+export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+export COLLAB_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 docker compose up --build -d
 ```
 
@@ -262,7 +270,6 @@ python -m pytest tests/ -v
 2. **Alembic via subprocess** — `init_db()` calls `alembic upgrade head` with `PYTHONPATH=/app`
 3. **Global proxy config hub** — `core/proxy_utils.py` centralizes httpx/playwright proxy configuration
 4. **Fire-and-forget events** — EventBus uses `asyncio.create_task` with task tracking set
-5. **Onboarding in localStorage** — no backend needed, flag `nyx_onboarding_complete`
 6. **Dashboard as landing page** — replaces `/` redirect to `/proxy`
 
 ---

@@ -34,7 +34,6 @@ class SsrfVariantsCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code == 200 and ("root" in resp.text or "localhost" in resp.text or "meta-data" in resp.text):
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="SSRF variant detected",
@@ -42,6 +41,7 @@ class SsrfVariantsCheck(BaseCheck):
                                 evidence=f"Payload: {payload}\nStatus: {resp.status_code}",
                                 remediation="Validate and restrict outbound URLs. Block access to internal IP ranges.",
                                 cwe="CWE-918",
+                                param=param,
                             ))
                     except Exception:
                         continue

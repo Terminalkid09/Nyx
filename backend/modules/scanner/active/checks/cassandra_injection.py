@@ -20,7 +20,6 @@ class CassandraInjectionCheck(BaseCheck):
                         for pattern in error_patterns:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
-                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title="Cassandra injection detected",
@@ -28,6 +27,7 @@ class CassandraInjectionCheck(BaseCheck):
                                     evidence=f"Payload: {payload}\nError pattern: {pattern}",
                                     remediation="Use parameterised CQL queries (PreparedStatement). Avoid string concatenation in CQL queries.",
                                     cwe="CWE-943",
+                                    param=param,
                                 ))
                                 break
                     except Exception:

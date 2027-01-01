@@ -58,7 +58,6 @@ class HppCheck(BaseCheck):
 
                             if test_vals:
                                 results.append(CheckResult(
-                                    param=param,
                                     triggered=True,
                                     severity="medium",
                                     title=f"HTTP Parameter Pollution possible: '{param}'",
@@ -69,6 +68,7 @@ class HppCheck(BaseCheck):
                                     remediation="Use the last or first occurrence of duplicate parameters consistently. "
                                                 "Validate and reject requests with duplicate parameters.",
                                     cwe="CWE-235",
+                                    param=param,
                                 ))
                     except Exception:
                         continue

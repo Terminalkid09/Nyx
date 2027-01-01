@@ -20,11 +20,11 @@ class CacheStaticDynamicCheck(BaseCheck):
             if re.search(pattern, body, re.IGNORECASE):
                 results.append(CheckResult(
                     triggered=True,
-                    severity="medium",
-                    title="Mixed Static/Dynamic Content Cached Together",
-                    description="Static asset endpoints return dynamic content (different responses for same URL). This can cause cache poisoning if dynamic content is cached as static.",
+                    severity="info",
+                    title="Static assets use cache-busting query strings",
+                    description="The page references static assets with cache-busting query parameters. This is a normal cache strategy, not evidence of cache poisoning by itself.",
                     evidence=f"Pattern: {pattern}\nBody snippet: {body[:500]}",
-                    remediation="Separate static and dynamic content using different URL paths or subdomains. Use Cache-Control headers appropriately for each content type.",
+                    remediation="No action required by itself; verify the Cache-Control policy for each static asset.",
                     cwe="CWE-525",
                 ))
                 break

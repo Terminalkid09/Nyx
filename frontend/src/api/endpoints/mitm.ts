@@ -22,12 +22,21 @@ export interface MitmStatus {
   gateway_ip: string | null
   admin_mode: boolean
   proxy_mode?: string | null
+  // Explicit proxy engine lifecycle and last measured startup time.
+  state?: 'stopped' | 'starting' | 'running' | 'stopping' | 'error'
+  state_changed_at?: number
+  last_startup_ms?: number | null
+  started_at?: number | null
+  last_error?: string | null
   redirect_active?: boolean
   captured_flows?: number
   last_traffic_seen?: string | null
   local_ip?: string | null
   proxy_host?: string | null
   proxy_port?: number | null
+  // Portal moves off 18081 when that port is taken.
+  ca_portal_port?: number
+  ca_portal_url?: string | null
   tls_mitm?: boolean
   quic_blocked_packets?: number
   // "drop" (force TCP fallback, default) | "allow" (QUIC passes through)
@@ -89,6 +98,30 @@ export interface MitmStartRequest {
   spoof_method?: 'auto' | 'arp' | 'dhcp'
   arp_mode?: 'reactive' | 'active'
   enable_wifi_ap?: boolean
+  wifi_ap_ssid?: string
+  wifi_ap_passphrase?: string
+  /** Clone an open SSID the target already saved (Linux/hostapd only). */
+  wifi_ap_open?: boolean
+  /** Serve the sign-in page on the AP gateway (default true). */
+  wifi_ap_captive_portal?: boolean
+  wifi_ap_allowed_macs?: string[]
+}
+
+export interface WifiNetwork {
+  ssid: string
+  security: 'open' | 'wep' | 'wpa' | 'wpa2' | 'wpa3' | string
+  signal: number | null
+}
+
+export interface WifiScanResult {
+  networks: WifiNetwork[]
+  interface: string | null
+  error: string | null
+}
+
+export async function scanWifiNetworks(): Promise<WifiScanResult> {
+  const { data } = await apiClient.get<WifiScanResult>('/api/mitm/wifi/networks')
+  return data
 }
 
 export async function getMitmStatus(): Promise<MitmStatus> {
@@ -156,6 +189,33 @@ export async function getCaCertUrl(): Promise<string> {
   return '/api/ca-certificate'
 }
 
+export interface CaStatus {
+  platform: string
+  trusted: boolean | null
+  inconclusive: boolean
+  stores: Record<string, number>
+  detail: string
+  certificate: string | null
+}
+
+export async function getCaStatus(): Promise<CaStatus> {
+  const { data } = await apiClient.get<CaStatus>('/api/ca/status')
+  return data
+}
+
+export interface CaRemovalResult {
+  status: string
+  message: string
+  removed: boolean
+  still_present: string[]
+  stores: Record<string, { before?: number | null; after?: number | null }>
+}
+
+export async function removeCaFromHost(): Promise<CaRemovalResult> {
+  const { data } = await apiClient.post<CaRemovalResult>('/api/ca/remove')
+  return data
+}
+
 export async function getMitmPackets(limit = 120): Promise<MitmPacket[]> {
   const { data } = await apiClient.get('/api/mitm/packets', { params: { limit } })
   return Array.isArray(data) ? data : []
@@ -175,10 +235,5 @@ export interface MitmPacketDetail {
 
 export async function getMitmPacketDetail(seq: number): Promise<MitmPacketDetail> {
   const { data } = await apiClient.get(`/api/mitm/packets/${seq}`)
-  return data
-}
-
-export async function removeCaFromHost(): Promise<{ status: string; message: string }> {
-  const { data } = await apiClient.post('/api/ca/remove')
   return data
 }

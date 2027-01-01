@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, Request, Query
 from sqlalchemy import select, desc, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from api.deps import get_db
-from core.storage.models import CollaboratorInteraction, InteractionTypeEnum
+from core.storage.models import CollaboratorInteraction
 from core.events.schemas import CollaboratorHitEvent
 from core.config import settings
+from modules.collaborator.service import record_interaction
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/collaborator", tags=["collaborator"])
@@ -82,26 +83,21 @@ def _broadcast_collaborator_hit(request: Request, token: str, interaction_type: 
 async def receive_interaction(
     request: Request,
     payload: CollaboratorWebhookPayload,
-    db: AsyncSession = Depends(get_db),
 ):
-    interaction = CollaboratorInteraction(
+    interaction_id = await record_interaction(
         token=payload.token,
         interaction_type=payload.type,
         source_ip=payload.source_ip,
         raw_payload=payload.raw,
     )
-    db.add(interaction)
-    await db.commit()
-    await db.refresh(interaction)
     _broadcast_collaborator_hit(request, payload.token, payload.type, payload.source_ip)
-    return {"status": "ok", "id": str(interaction.id)}
+    return {"status": "ok", "id": interaction_id}
 
 
 @router.api_route("/callback/{token:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"], include_in_schema=False)
 async def collaborator_callback(
     token: str,
     request: Request,
-    db: AsyncSession = Depends(get_db),
 ):
     body_bytes = await request.body()
     body_str = body_bytes.decode("utf-8", errors="replace") if body_bytes else None
@@ -109,9 +105,9 @@ async def collaborator_callback(
     source_ip = request.client.host if request.client else "unknown"
     ua = headers.get("user-agent", "")
 
-    interaction = CollaboratorInteraction(
+    interaction_id = await record_interaction(
         token=token,
-        interaction_type=InteractionTypeEnum.HTTP,
+        interaction_type="http",
         source_ip=source_ip,
         raw_payload=body_str[:10000] if body_str else "",
         method=request.method,
@@ -120,11 +116,8 @@ async def collaborator_callback(
         body=body_str[:50000] if body_str else None,
         user_agent=ua,
     )
-    db.add(interaction)
-    await db.commit()
-    await db.refresh(interaction)
     _broadcast_collaborator_hit(request, token, "http", source_ip)
-    return {"status": "ok", "id": str(interaction.id)}
+    return {"status": "ok", "id": interaction_id}
 
 
 @router.get("/generate-token", response_model=TokenResponse)
@@ -169,5 +162,7 @@ async def list_interactions(
 
 
 @router.get("/health")
-async def collaborator_health():
-    return {"status": "ok", "service": "collaborator", "mode": "embedded"}
+async def collaborator_health(request: Request):
+    listener = getattr(request.app.state, "collaborator", None)
+    status = listener.status() if listener is not None else {}
+    return {"status": "ok", "service": "collaborator", "mode": "embedded", **status}

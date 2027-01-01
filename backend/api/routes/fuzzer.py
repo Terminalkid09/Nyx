@@ -1,15 +1,14 @@
 import asyncio
-import re
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select
+from sqlalchemy import select
 from api.deps import get_db
 from core.storage.models import FuzzJob, FuzzResult
 from core.events.bus import EventBus
-from modules.fuzzer.service import FuzzerService, MAX_PAYLOADS_PER_JOB
-from pydantic import BaseModel, Field, model_validator
+from modules.fuzzer.service import FuzzerService
+from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/fuzzer", tags=["fuzzer"])
 
@@ -25,44 +24,25 @@ class GrepMatchConfig(BaseModel):
     pattern: str
     is_regex: bool = False
 
-    @model_validator(mode="after")
-    def _validate_regex(self):
-        """Reject an invalid regex at creation instead of on every response.
-
-        These patterns run against target-controlled bodies; a bad one used
-        to abort the whole result loop and turn every request into an error.
-        """
-        if self.is_regex:
-            try:
-                re.compile(self.pattern)
-            except re.error as exc:
-                raise ValueError(f"Invalid grep regex: {exc}") from exc
-        return self
-
 
 class ExtractorConfig(BaseModel):
     name: str
     pattern: str
     is_regex: bool = False
-    # Group 0 is the full match. Negative values reached m.group(-1) and
-    # raised IndexError; groups beyond the pattern silently returned the
-    # whole match (BUG-12).
-    group: int = Field(default=0, ge=0)
+    group: int = 0
 
-    @model_validator(mode="after")
-    def _validate_group(self):
-        if not self.is_regex:
-            return self
-        try:
-            compiled = re.compile(self.pattern)
-        except re.error as exc:
-            raise ValueError(f"Invalid extractor regex: {exc}") from exc
-        if self.group > compiled.groups:
-            raise ValueError(
-                f"Group {self.group} does not exist in a pattern with "
-                f"{compiled.groups} group(s)"
-            )
-        return self
+
+class FuzzOptions(BaseModel):
+    follow_redirects: bool = False
+    verify_tls: bool = False
+    http_version: str = "auto"
+    timeout: float = 15.0
+    proxy: str | None = None
+    stealth: bool = True
+    use_cookies: bool = True
+    concurrency: int = 20
+    jitter_ms: int = 0
+    stop_on_match: bool = False
 
 
 class FuzzCreateRequest(BaseModel):
@@ -70,12 +50,11 @@ class FuzzCreateRequest(BaseModel):
     base_request_id: uuid.UUID
     request_template: str
     attack_type: str = "sniper"
-    positions: list[PositionConfig] = Field(default_factory=list, max_length=20)
-    grep_matches: list[GrepMatchConfig] = Field(default_factory=list, max_length=100)
-    extractors: list[ExtractorConfig] = Field(default_factory=list, max_length=100)
-    # A positive, bounded rate prevents a single job from opening unbounded
-    # concurrent requests or stalling on a zero-rate token bucket.
-    rate_limit_rps: int = Field(default=10, ge=1, le=100)
+    positions: list[PositionConfig] = []
+    grep_matches: list[GrepMatchConfig] = []
+    extractors: list[ExtractorConfig] = []
+    rate_limit_rps: int = 10
+    options: FuzzOptions = FuzzOptions()
 
 
 class PreviewRequest(BaseModel):
@@ -98,8 +77,9 @@ class JobResponse(BaseModel):
     positions: list[dict] = []
     grep_matches: list[dict] = []
     extractors: list[dict] = []
+    options: dict | None = None
     request_template: str = ""
-    result_count: int = 0
+    results: list[dict] = []
 
     model_config = {"from_attributes": True}
 
@@ -109,6 +89,9 @@ _fuzzer_service_instance: FuzzerService | None = None
 
 def get_fuzzer_service(request: Request) -> FuzzerService:
     global _fuzzer_service_instance
+    existing = getattr(request.app.state, "fuzzer_service", None)
+    if existing is not None:
+        return existing
     if _fuzzer_service_instance is None:
         event_bus = getattr(request.app.state, 'event_bus', None)
         if not event_bus:
@@ -120,32 +103,6 @@ def get_fuzzer_service(request: Request) -> FuzzerService:
     return _fuzzer_service_instance
 
 
-async def _result_count(db: AsyncSession, job: FuzzJob) -> int:
-    count = await db.scalar(
-        select(func.count(FuzzResult.id)).where(FuzzResult.job_id == job.id)
-    )
-    if count:
-        return int(count)
-    return len(job.results or [])
-
-
-def _serialize_result(result: FuzzResult) -> dict:
-    return {
-        "payload": result.payload,
-        "status": result.status,
-        "size": result.size,
-        "time_ms": result.time_ms,
-        "error": result.error,
-        "waf_detected": result.waf_detected,
-        "grep_results": result.grep_results,
-        "extracted": result.extracted,
-        "request": result.request_preview,
-        "response": result.response_preview,
-        "body_truncated": result.body_truncated,
-        "body_sha256": result.body_sha256,
-    }
-
-
 @router.get("/jobs", response_model=list[JobResponse])
 async def list_jobs(session_id: uuid.UUID | None = None, db: AsyncSession = Depends(get_db)):
     query = select(FuzzJob)
@@ -153,23 +110,7 @@ async def list_jobs(session_id: uuid.UUID | None = None, db: AsyncSession = Depe
         query = query.where(FuzzJob.session_id == session_id)
     query = query.order_by(FuzzJob.created_at.desc())
     result = await db.execute(query)
-    jobs = list(result.scalars().all())
-
-    counts: dict[uuid.UUID, int] = {}
-    if jobs:
-        rows = await db.execute(
-            select(FuzzResult.job_id, func.count(FuzzResult.id))
-            .where(FuzzResult.job_id.in_([job.id for job in jobs]))
-            .group_by(FuzzResult.job_id)
-        )
-        counts = {job_id: count for job_id, count in rows.all()}
-
-    responses = []
-    for job in jobs:
-        response = JobResponse.model_validate(job)
-        response.result_count = counts.get(job.id, 0) or len(job.results or [])
-        responses.append(response)
-    return responses
+    return [JobResponse.model_validate(j) for j in result.scalars().all()]
 
 
 @router.post("/jobs", response_model=JobResponse, status_code=201)
@@ -189,16 +130,9 @@ async def create_job(body: FuzzCreateRequest, request: Request, db: AsyncSession
 
     payload_mappings = service.generate_payloads(positions_data, wordlists, body.attack_type)
     total = len(payload_mappings)
-    if total > MAX_PAYLOADS_PER_JOB:
-        raise HTTPException(
-            400,
-            detail=(
-                f"Job would send {total} requests; the limit is "
-                f"{MAX_PAYLOADS_PER_JOB}. Reduce wordlists or positions."
-            ),
-        )
 
     wordlist_name = body.positions[0].wordlist_path if body.positions else ""
+    options_data = body.options.model_dump()
 
     job = FuzzJob(
         session_id=body.session_id,
@@ -209,6 +143,7 @@ async def create_job(body: FuzzCreateRequest, request: Request, db: AsyncSession
         positions=positions_data,
         grep_matches=grep_data,
         extractors=ext_data,
+        options=options_data,
         status="pending",
         total_requests=total,
         rate_limit_rps=body.rate_limit_rps,
@@ -227,6 +162,7 @@ async def create_job(body: FuzzCreateRequest, request: Request, db: AsyncSession
         grep_matches=grep_data,
         extractors=ext_data,
         rate_limit_rps=body.rate_limit_rps,
+        options=options_data,
     ))
 
     return JobResponse.model_validate(job)
@@ -238,16 +174,33 @@ async def get_job(job_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
     job = result.scalar_one_or_none()
     if not job:
         raise HTTPException(404, detail="Job not found")
-    response = JobResponse.model_validate(job)
-    response.result_count = await _result_count(db, job)
-    return response
+    return JobResponse.model_validate(job)
+
+
+def _result_dict(row: FuzzResult) -> dict:
+    """Serialise a ``fuzz_results`` row in the shape the UI already uses."""
+    return {
+        "id": str(row.id),
+        "seq": row.seq,
+        "payload": row.payload or {},
+        "status": row.status,
+        "size": row.size,
+        "time_ms": row.time_ms,
+        "error": row.error,
+        "waf_detected": row.waf_detected,
+        "grep_results": row.grep_results or {},
+        "extracted": row.extracted or {},
+        "request": row.request,
+        "response": row.response,
+        "truncated": row.truncated,
+    }
 
 
 @router.get("/jobs/{job_id}/results")
 async def get_job_results(
     job_id: uuid.UUID,
     status_filter: int | None = None,
-    limit: int = Query(100, ge=1, le=1000),
+    limit: int = Query(2000, ge=1, le=10000),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
@@ -256,26 +209,19 @@ async def get_job_results(
     if not job:
         raise HTTPException(404, detail="Job not found")
 
-    count = await db.scalar(
-        select(func.count(FuzzResult.id)).where(FuzzResult.job_id == job_id)
-    )
-    if count:
-        query = select(FuzzResult).where(FuzzResult.job_id == job_id)
-        if status_filter is not None:
-            query = query.where(FuzzResult.status == status_filter)
-        query = (
-            query.order_by(FuzzResult.created_at, FuzzResult.id)
-            .offset(offset)
-            .limit(limit)
-        )
-        rows = await db.execute(query)
-        return [_serialize_result(row) for row in rows.scalars().all()]
-
-    # Legacy jobs stored all results in the fuzz_jobs JSON column.
-    results_list = job.results or []
+    query = select(FuzzResult).where(FuzzResult.job_id == job_id).order_by(FuzzResult.seq)
     if status_filter is not None:
-        results_list = [r for r in results_list if r.get("status") == status_filter]
-    return results_list[offset:offset + limit]
+        query = query.where(FuzzResult.status == status_filter)
+    rows = (await db.execute(query.offset(offset).limit(limit))).scalars().all()
+    if rows:
+        return [_result_dict(r) for r in rows]
+
+    # Jobs created before BUG-04 fase B kept every result in the job's JSON
+    # column; keep serving them from there so old runs stay readable.
+    legacy = job.results or []
+    if status_filter is not None:
+        legacy = [r for r in legacy if r.get("status") == status_filter]
+    return legacy[offset:offset + limit]
 
 
 @router.post("/jobs/{job_id}/cancel")
@@ -290,6 +236,42 @@ async def cancel_job(job_id: uuid.UUID, request: Request, db: AsyncSession = Dep
         job.status = "cancelled"
         await db.commit()
     return {"detail": "Job cancelled"}
+
+
+@router.post("/jobs/{job_id}/pause")
+async def pause_job(job_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(FuzzJob).where(FuzzJob.id == job_id))
+    job = result.scalar_one_or_none()
+    if not job:
+        raise HTTPException(404, detail="Job not found")
+    service = get_fuzzer_service(request)
+    if not service.pause_job(job_id):
+        raise HTTPException(409, detail="Job is not running")
+    job.status = "paused"
+    await db.commit()
+    return {"detail": "Job paused", "status": "paused"}
+
+
+@router.post("/jobs/{job_id}/resume")
+async def resume_job(job_id: uuid.UUID, request: Request, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(FuzzJob).where(FuzzJob.id == job_id))
+    job = result.scalar_one_or_none()
+    if not job:
+        raise HTTPException(404, detail="Job not found")
+    service = get_fuzzer_service(request)
+    if service.resume_job(job_id):
+        job.status = "running"
+        await db.commit()
+        return {"detail": "Job resumed", "status": "running"}
+
+    # No in-memory pause event: the backend restarted or the job never had a
+    # task in this process. Resume from the persisted cursor instead.
+    try:
+        await service.start_job_from_db(job_id)
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    await db.refresh(job)
+    return {"detail": "Job resumed", "status": job.status}
 
 
 @router.get("/wordlists")

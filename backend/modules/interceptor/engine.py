@@ -1,74 +1,67 @@
 import asyncio
-import logging
+import uuid
 import re
 import threading
-import uuid
-from datetime import datetime, timedelta, timezone
+import logging
+from datetime import datetime, timezone
 
 from mitmproxy import http
 from sqlalchemy import select
 
 from core.config import settings
 from core.events.bus import EventBus
-from core.storage.database import AsyncSessionLocal
 from core.storage.models import InterceptorRule, InterceptedItem
 from core.utils.text import safe_decode
+from core.storage.database import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
 
-class InvalidModificationError(ValueError):
-    """Raised when a forward request contains modifications that cannot be applied."""
-
-
 class InterceptorEngine:
-    """Intercepts and pauses matching HTTP flows based on configurable rules.
-
-    A paused flow holds a live client connection and mitmproxy state. To keep a
-    target that emits many matching requests from exhausting memory, sockets or
-    the operator's attention, pauses are bounded twice:
-
-    * at most ``INTERCEPTOR_MAX_PAUSED_FLOWS`` flows may be paused; the oldest
-      one is evicted (killed, never forwarded) to make room for a new one;
-    * every pause expires after ``INTERCEPTOR_PAUSE_TTL_SECONDS`` and is killed.
-
-    Expired and evicted flows are never forwarded: releasing unreviewed traffic
-    would turn the interceptor into a bypass.
-    """
-
-    def __init__(
-        self,
-        event_bus: EventBus,
-        proxy_engine,
-        *,
-        pause_ttl_seconds: float | None = None,
-        max_paused_flows: int | None = None,
-    ):
+    """Intercepts and pauses matching HTTP flows based on configurable rules."""
+    def __init__(self, event_bus: EventBus, proxy_engine):
         """Initialise the interceptor with event bus and proxy engine reference."""
         self.event_bus = event_bus
         self.proxy_engine = proxy_engine
         self.enabled = False
-        configured_ttl = (
-            settings.INTERCEPTOR_PAUSE_TTL_SECONDS
-            if pause_ttl_seconds is None
-            else pause_ttl_seconds
-        )
-        configured_max = (
-            settings.INTERCEPTOR_MAX_PAUSED_FLOWS
-            if max_paused_flows is None
-            else max_paused_flows
-        )
-        # Never allow either safeguard to be disabled by a zero/negative env
-        # value: that would reintroduce the unbounded pause behaviour.
-        self.pause_ttl_seconds = max(0.01, float(configured_ttl))
-        self.max_paused_flows = max(1, int(configured_max))
         self._lock = threading.Lock()
         self._paused_flows: dict[str, http.HTTPFlow] = {}
+        # WebSocket frames have their own pause state. mitmproxy's WS layer
+        # does not wait on HTTPFlow.intercept() for individual frames, so a
+        # paused frame is dropped and re-injected on forward (see
+        # _inject_ws_message). Killing the HTTP flow would tear down the whole
+        # socket instead of releasing one message.
+        self._paused_ws: dict[str, dict] = {}
         self.paused_items: dict[str, dict] = {}
-        self._expiry_timers: dict[str, threading.Timer] = {}
+        self.ws_enabled = False
+        self.ws_url_pattern = ""
         self._mitmproxy_loop: asyncio.AbstractEventLoop | None = None
         self._rules_cache: list[dict] = []
         self._cache_lock = threading.Lock()
+
+    def _ensure_loop(self) -> None:
+        """Capture the running mitmproxy loop without assuming one exists.
+
+        Tests and CLI callers run these hooks synchronously; ``get_event_loop``
+        raises on Python 3.15 when the thread has no loop, which would turn a
+        diagnostic path into a 500. A missing loop only means the API cannot
+        resume asynchronously, so the caller falls back to a direct resume.
+        """
+        if self._mitmproxy_loop is not None:
+            return
+        try:
+            self._mitmproxy_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._mitmproxy_loop = None
+
+    def _resume(self, flow: http.HTTPFlow) -> None:
+        if self._mitmproxy_loop is not None:
+            try:
+                self._mitmproxy_loop.call_soon_threadsafe(flow.resume)
+                return
+            except Exception:
+                pass
+        flow.resume()
 
     # --- mitmproxy addon hooks ---
 
@@ -76,17 +69,107 @@ class InterceptorEngine:
         """mitmproxy hook called on each request — checks interception rules."""
         if not self.enabled:
             return
-        if self._mitmproxy_loop is None:
-            self._mitmproxy_loop = asyncio.get_event_loop()
+        self._ensure_loop()
         self._check_flow(flow, "request")
 
     def response(self, flow: http.HTTPFlow):
         """mitmproxy hook called on each response — checks interception rules."""
         if not self.enabled:
             return
-        if self._mitmproxy_loop is None:
-            self._mitmproxy_loop = asyncio.get_event_loop()
+        self._ensure_loop()
         self._check_flow(flow, "response")
+
+    def websocket_message(self, flow: http.HTTPFlow):
+        """Pause one WebSocket frame for edit/forward/drop.
+
+        mitmproxy runs this hook after the frame has been read and before it is
+        forwarded. Calling ``flow.intercept()`` here holds that frame; the API
+        resumes the flow after applying the operator's edit or calls drop() on
+        the frame.
+        """
+        # WebSocket pausing has its own toggle in the UI. Requiring the HTTP
+        # interceptor to be on as well made the "Pausing frames" switch a no-op
+        # whenever the operator only wanted to inspect WS traffic.
+        if not self.ws_enabled:
+            return
+        if not flow.websocket or not flow.websocket.messages:
+            return
+        self._ensure_loop()
+
+        url = flow.request.pretty_url
+        pattern = (self.ws_url_pattern or "").strip()
+        if pattern:
+            try:
+                if not re.search(pattern, url):
+                    return
+            except re.error:
+                logger.warning("Invalid WebSocket interception pattern: %r", pattern)
+                return
+
+        message = flow.websocket.messages[-1]
+        # An injected replacement (below) must flow through untouched,
+        # otherwise forwarding would immediately pause its own edit again.
+        if getattr(message, "injected", False):
+            return
+
+        item_id = str(uuid.uuid4())
+        is_binary = not message.is_text
+        content = message.content or b""
+        if is_binary:
+            payload = content.hex()
+        else:
+            payload = content.decode("utf-8", errors="replace")
+
+        # mitmproxy relays a WebSocket message immediately after this hook; it
+        # does not wait for HTTPFlow.resume(). Holding the frame therefore means
+        # dropping the original and injecting the (possibly edited) copy when
+        # the operator forwards it.
+        message.drop()
+        snapshot = {
+            "id": item_id,
+            "kind": "websocket",
+            "direction": "ws_sent" if message.from_client else "ws_received",
+            "status": "paused",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "method": "WS",
+            "url": url,
+            "host": flow.request.pretty_host,
+            "path": flow.request.path,
+            "http_version": flow.request.http_version,
+            "headers": {},
+            "body": payload,
+            "payload": payload,
+            "payload_size": len(content),
+            "is_binary": is_binary,
+            "body_encoding": "hex" if is_binary else "text",
+            "ws_message_index": len(flow.websocket.messages) - 1,
+        }
+        timer = None
+        ttl = int(settings.INTERCEPTOR_PAUSE_TTL_SECONDS or 0)
+        if ttl > 0:
+            timer = threading.Timer(ttl, self._expire_ws_item, args=(item_id,))
+            timer.daemon = True
+            timer.start()
+
+        with self._lock:
+            self._paused_ws[item_id] = {
+                "flow": flow,
+                "index": len(flow.websocket.messages) - 1,
+                "timer": timer,
+                "direction": snapshot["direction"],
+                "content": content,
+                "from_client": message.from_client,
+                "is_binary": is_binary,
+            }
+            self.paused_items[item_id] = snapshot
+
+        self._publish_threadsafe({
+            "type": "interceptor.websocket.paused",
+            "item_id": item_id,
+            "direction": snapshot["direction"],
+            "url": url,
+            "is_binary": is_binary,
+        })
 
     # --- core interception logic ---
 
@@ -96,220 +179,121 @@ class InterceptorEngine:
         for rule in rules:
             if self._match_rule(flow, rule, direction):
                 if rule["intercept_on_match"]:
-                    self._pause_flow(flow, direction)
+                    item_id = str(uuid.uuid4())
+                    flow.intercept()
+                    flow.metadata["intercepted"] = True
+
+                    snapshot = {
+                        "method": flow.request.method,
+                        "url": flow.request.pretty_url,
+                        "headers": dict(flow.request.headers),
+                        "body": self._safe_decode(flow.request.content),
+                        "host": flow.request.pretty_host,
+                        "path": flow.request.path,
+                        "http_version": flow.request.http_version,
+                    }
+                    if direction == "response":
+                        if flow.response is not None:
+                            snapshot["status_code"] = flow.response.status_code
+                            snapshot["reason"] = flow.response.reason
+                            snapshot["response_headers"] = dict(flow.response.headers)
+                            snapshot["response_body"] = self._safe_decode(flow.response.content)
+                        else:
+                            snapshot["status_code"] = None
+
+                    item_info = {
+                        "id": item_id,
+                        "direction": direction,
+                        "status": "paused",
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                        **snapshot,
+                    }
+                    with self._lock:
+                        self._paused_flows[item_id] = flow
+                        self.paused_items[item_id] = item_info
+
+                    if self.proxy_engine and self.proxy_engine.fastapi_loop:
+                        future = asyncio.run_coroutine_threadsafe(
+                            self._db_save_intercepted(item_id, flow, direction),
+                            self.proxy_engine.fastapi_loop,
+                        )
+                        future.add_done_callback(
+                            lambda f: logger.error("DB save failed: %s", f.exception()) if f.exception() else None
+                        )
                 break
 
-    def _pause_flow(self, flow: http.HTTPFlow, direction: str):
-        """Pause a matching flow, enforcing the cap and starting its TTL timer."""
-        with self._lock:
-            if not self.enabled:
-                return
-        item_id = str(uuid.uuid4())
-        created_at = datetime.now(timezone.utc)
-        snapshot = {
-            "method": flow.request.method,
-            "url": flow.request.pretty_url,
-            "headers": dict(flow.request.headers),
-            "body": self._safe_decode(flow.request.content),
-            "host": flow.request.pretty_host,
-            "path": flow.request.path,
-            "http_version": flow.request.http_version,
-        }
-        if direction == "response":
-            if flow.response is not None:
-                snapshot["status_code"] = flow.response.status_code
-                snapshot["reason"] = flow.response.reason
-                snapshot["response_headers"] = dict(flow.response.headers)
-                snapshot["response_body"] = self._safe_decode(flow.response.content)
-            else:
-                snapshot["status_code"] = None
-
-        item_info = {
-            "id": item_id,
-            "direction": direction,
-            "status": "paused",
-            "created_at": created_at.isoformat(),
-            "expires_at": (
-                created_at + timedelta(seconds=self.pause_ttl_seconds)
-            ).isoformat(),
-            **snapshot,
-        }
-
-        evicted: tuple[str, http.HTTPFlow] | None = None
-        with self._lock:
-            # Re-check under the lock: a concurrent toggle/clear may have
-            # disabled interception after the hook entry check. Holding the
-            # lock through intercept+install also prevents clear_paused_flows
-            # from racing past an intercepted-but-not-yet-tracked flow.
-            if not self.enabled:
-                return
-            if len(self._paused_flows) >= self.max_paused_flows:
-                evicted = self._evict_oldest_locked()
-            flow.intercept()
-            flow.metadata["intercepted"] = True
-            self._paused_flows[item_id] = flow
-            self.paused_items[item_id] = item_info
-            timer = threading.Timer(
-                self.pause_ttl_seconds, self._expire_item, args=(item_id,)
-            )
-            timer.daemon = True
-            self._expiry_timers[item_id] = timer
-            # Start under the lock: the callback may block until the item is
-            # fully installed, but it can no longer be cancelled before start.
-            timer.start()
-
-        if evicted is not None:
-            evicted_id, evicted_flow = evicted
-            logger.warning(
-                "Interceptor pause cap (%d) reached; evicting oldest item %s",
-                self.max_paused_flows,
-                evicted_id,
-            )
-            self._release_flow(evicted_flow, kill=True)
-            self._schedule_async(self._mark_status(evicted_id, "evicted", "evicted"))
-            self._schedule_async(self._publish_event({
-                "type": "interceptor.item.evicted",
-                "item_id": evicted_id,
-                "reason": "capacity",
-            }))
-
-        self._schedule_async(self._db_save_intercepted(item_id, flow, direction))
-
-    def _evict_oldest_locked(self) -> tuple[str, http.HTTPFlow] | None:
-        """Remove and return the oldest paused flow. Caller must hold ``_lock``."""
-        if not self._paused_flows:
-            return None
-        item_id = next(iter(self._paused_flows))
-        flow = self._paused_flows.pop(item_id)
-        self.paused_items.pop(item_id, None)
-        timer = self._expiry_timers.pop(item_id, None)
-        if timer is not None:
-            timer.cancel()
-        return item_id, flow
-
-    def _expire_item(self, item_id: str):
-        """Kill a paused flow whose TTL elapsed. Never forwards it."""
-        with self._lock:
-            flow = self._paused_flows.pop(item_id, None)
-            self.paused_items.pop(item_id, None)
-            timer = self._expiry_timers.pop(item_id, None)
-        if timer is not None:
-            timer.cancel()
-        if flow is None:
-            return
-
-        logger.warning(
-            "Interceptor pause TTL (%.1fs) expired for item %s; dropping flow",
-            self.pause_ttl_seconds,
-            item_id,
-        )
-        self._release_flow(flow, kill=True)
-        self._schedule_async(self._mark_status(item_id, "expired", "expired"))
-        self._schedule_async(self._publish_event({
-            "type": "interceptor.item.expired",
-            "item_id": item_id,
-            "reason": "ttl",
-        }))
-
     async def _db_save_intercepted(self, item_id: str, flow: http.HTTPFlow, direction: str):
-        """Persist an intercepted item when possible and publish the paused event.
-
-        ``InterceptedItem.request_id`` is a NOT NULL foreign key. Older flows may
-        not carry ``nyx_request_id``; a random UUID used to be generated here,
-        which violated the FK and prevented the event from being published. In
-        that case the item remains visible through the in-memory paused list and
-        is still bounded by the TTL.
-        """
+        """Persist an intercepted item to the database and publish a paused event."""
         request_id = flow.metadata.get("nyx_request_id")
-        valid_request_id: uuid.UUID | None = None
-        if request_id:
-            try:
-                valid_request_id = uuid.UUID(str(request_id))
-            except (TypeError, ValueError, AttributeError):
-                logger.warning(
-                    "Intercepted flow has invalid request_id %r; skipping DB row",
-                    request_id,
-                )
+        async with AsyncSessionLocal() as db:
+            item = InterceptedItem(
+                id=uuid.UUID(item_id),
+                request_id=uuid.UUID(request_id) if request_id else uuid.uuid4(),
+                direction=direction,
+                status="paused",
+            )
+            db.add(item)
+            await db.commit()
 
-        if valid_request_id is not None:
-            try:
-                async with AsyncSessionLocal() as db:
-                    db.add(InterceptedItem(
-                        id=uuid.UUID(item_id),
-                        request_id=valid_request_id,
-                        direction=direction,
-                        status="paused",
-                    ))
-                    await db.commit()
-            except Exception as exc:
-                # A database outage must not hide the pause from the UI or leave
-                # an untracked flow behind; the TTL and cap still apply.
-                logger.warning(
-                    "Could not persist intercepted item %s: %s", item_id, exc
-                )
+        # A paused flow holds the target's connection open. If the operator
+        # closes the UI (or forgets the item), release it after a TTL instead of
+        # hanging the client forever (BUG-09).
+        if settings.INTERCEPTOR_PAUSE_TTL_SECONDS > 0:
+            asyncio.create_task(self._expire_item(item_id))
 
-        await self._publish_event({
+        await self.event_bus.publish({
             "type": f"interceptor.{direction}.paused",
             "item_id": item_id,
-            "request_id": str(request_id) if request_id else None,
+            "request_id": request_id,
             "direction": direction,
             "method": flow.request.method,
             "url": flow.request.pretty_url,
         })
 
-    async def _mark_status(
-        self,
-        item_id: str,
-        status: str,
-        action: str | None = None,
-        modifications: dict | None = None,
-    ):
-        """Best-effort database status update; never raises to the caller."""
+    async def _expire_item(self, item_id: str) -> None:
+        """Resume a paused flow after the TTL, answering 504 if unresolved."""
         try:
-            item_uuid = uuid.UUID(str(item_id))
-        except (TypeError, ValueError, AttributeError):
+            await asyncio.sleep(settings.INTERCEPTOR_PAUSE_TTL_SECONDS)
+        except asyncio.CancelledError:
             return
+
+        with self._lock:
+            flow = self._paused_flows.pop(item_id, None)
+            self.paused_items.pop(item_id, None)
+        if not flow:
+            return
+
+        try:
+            if flow.response is None:
+                flow.response = http.Response.make(
+                    504, b"Interceptor pause expired",
+                    {"Content-Type": "text/plain"},
+                )
+        except Exception as exc:
+            logger.debug("Could not attach expiry response to %s: %s", item_id, exc)
+
         try:
             async with AsyncSessionLocal() as db:
                 result = await db.execute(
-                    select(InterceptedItem).where(InterceptedItem.id == item_uuid)
+                    select(InterceptedItem).where(
+                        InterceptedItem.id == uuid.UUID(item_id)
+                    )
                 )
                 item = result.scalar_one_or_none()
-                if item is None:
-                    return
-                item.status = status
-                item.action = action or status
-                if modifications:
-                    if "method" in modifications:
-                        item.modified_method = modifications.get("method")
-                    if "url" in modifications:
-                        item.modified_url = modifications.get("url")
-                    if "headers" in modifications:
-                        item.modified_headers = modifications.get("headers")
-                    if "body" in modifications:
-                        body = modifications.get("body")
-                        item.modified_body = (
-                            body.decode("utf-8", "replace")
-                            if isinstance(body, (bytes, bytearray))
-                            else body
-                        )
-                await db.commit()
+                if item:
+                    item.status = "expired"
+                    item.action = "expired"
+                    await db.commit()
         except Exception as exc:
-            logger.warning(
-                "Could not update intercepted item %s to %s: %s",
-                item_id,
-                status,
-                exc,
-            )
+            logger.warning("Could not mark intercepted item %s expired: %s", item_id, exc)
 
-    async def _publish_event(self, event: dict):
-        """Publish an event without letting a subscriber failure break release."""
-        try:
-            await self.event_bus.publish(event)
-        except Exception as exc:
-            logger.warning(
-                "Could not publish %s: %s", event.get("type"), exc
-            )
+        if self._mitmproxy_loop:
+            self._mitmproxy_loop.call_soon_threadsafe(flow.resume)
+
+        await self.event_bus.publish({
+            "type": "interceptor.item.expired",
+            "item_id": item_id,
+        })
 
     def _get_cached_rules(self, direction: str) -> list[dict]:
         """Return enabled rules cached for the given direction scope."""
@@ -418,167 +402,278 @@ class InterceptorEngine:
         """Decode bytes to UTF-8, falling back to hex on failure."""
         return safe_decode(content, hex_limit=None)
 
-    def _release_flow(self, flow: http.HTTPFlow, *, kill: bool):
-        """Resume or kill a flow on mitmproxy's loop, with a direct fallback."""
-        action = flow.kill if kill else flow.resume
-        loop = self._mitmproxy_loop
-        try:
-            if loop is not None and loop.is_running():
-                loop.call_soon_threadsafe(action)
-                return
-        except Exception as exc:
-            logger.warning("Could not schedule flow release: %s", exc)
-        try:
-            action()
-        except Exception as exc:
-            logger.warning("Could not release flow directly: %s", exc)
-
-    def _schedule_async(self, coro):
-        """Run a coroutine on the FastAPI loop, or close it if no loop exists."""
-        loop = getattr(self.proxy_engine, "fastapi_loop", None)
-        try:
-            running = loop is not None and loop.is_running()
-        except Exception:
-            running = False
-        if running:
-            try:
-                asyncio.run_coroutine_threadsafe(coro, loop)
-                return
-            except Exception as exc:
-                logger.warning("Could not schedule interceptor task: %s", exc)
-        try:
-            coro.close()
-        except Exception:
-            pass
-
     def clear_paused_flows(self):
         """Kill all paused flows and clear internal state (called before proxy stop/switch)."""
-        self.enabled = False
         with self._lock:
-            flows = list(self._paused_flows.values())
-            timers = list(self._expiry_timers.values())
+            for flow in self._paused_flows.values():
+                try:
+                    if self._mitmproxy_loop:
+                        self._mitmproxy_loop.call_soon_threadsafe(flow.kill)
+                except Exception:
+                    pass
+            # Paused WebSocket frames were already dropped when captured; the
+            # live socket must stay open so later frames keep flowing.
+            for item in self._paused_ws.values():
+                timer = item.get("timer")
+                if timer:
+                    timer.cancel()
             self._paused_flows.clear()
+            self._paused_ws.clear()
             self.paused_items.clear()
-            self._expiry_timers.clear()
-        for timer in timers:
-            timer.cancel()
-        for flow in flows:
-            self._release_flow(flow, kill=True)
+
+    def _publish_threadsafe(self, event: dict) -> None:
+        if not self.event_bus or not self._mitmproxy_loop:
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self.event_bus.publish(event), self._mitmproxy_loop)
+        except Exception:
+            logger.debug("Could not publish interceptor event", exc_info=True)
+
+    def _expire_ws_item(self, item_id: str) -> None:
+        """Forget an unanswered frame after the TTL (it was already dropped)."""
+        with self._lock:
+            item = self._paused_ws.pop(item_id, None)
+            self.paused_items.pop(item_id, None)
+        if not item:
+            return
+        self._publish_threadsafe({
+            "type": "interceptor.websocket.expired",
+            "item_id": item_id,
+        })
 
     # --- API-facing methods ---
 
-    def _claim_item(self, item_id: str) -> tuple[http.HTTPFlow | None, dict | None]:
-        """Atomically remove an item from the paused set and cancel its timer."""
+    async def forward_item(self, item_id: str, modifications: dict | None = None):
+        """Apply optional modifications to a paused flow and resume it.
+
+        Response items edit ``flow.response``: changing ``flow.request`` for a
+        paused response would forward the original bytes back to the client and
+        silently ignore the operator's edit.
+        """
+        with self._lock:
+            ws_item = self._paused_ws.pop(item_id, None)
+        if ws_item is not None:
+            await self._forward_ws_item(item_id, ws_item, modifications)
+            return
+
         with self._lock:
             flow = self._paused_flows.pop(item_id, None)
-            item_info = self.paused_items.pop(item_id, None)
-            timer = self._expiry_timers.pop(item_id, None)
-            if timer is not None:
-                timer.cancel()
-        return flow, item_info
+            paused_info = self.paused_items.get(item_id) or {}
 
-    @staticmethod
-    def _apply_modifications(flow: http.HTTPFlow, modifications: dict):
-        """Apply operator modifications; raises on invalid values."""
-        if "method" in modifications:
-            method = modifications["method"]
-            if not isinstance(method, str) or not method.strip():
-                raise ValueError("method must be a non-empty string")
-            flow.request.method = method.strip().upper()
-        if "url" in modifications:
-            url = modifications["url"]
-            if not isinstance(url, str) or not url.strip():
-                raise ValueError("url must be a non-empty string")
-            flow.request.url = url.strip()
-        if "headers" in modifications:
-            headers = modifications["headers"]
-            if not isinstance(headers, dict):
-                raise ValueError("headers must be an object")
-            flow.request.headers.clear()
-            for key, value in headers.items():
-                flow.request.headers[str(key)] = str(value)
-        if "body" in modifications:
-            body = modifications["body"]
-            if isinstance(body, str):
-                body_bytes = body.encode("utf-8")
-            elif isinstance(body, (bytes, bytearray)):
-                body_bytes = bytes(body)
-            else:
-                raise ValueError("body must be a string or bytes")
-            flow.request.content = body_bytes
-
-    async def forward_item(self, item_id: str, modifications: dict | None = None):
-        """Apply optional modifications to a paused flow and resume it."""
-        flow, _item_info = self._claim_item(item_id)
-        if flow is None:
+        if not flow:
             raise ValueError("Item not found or already handled")
+        direction = paused_info.get("direction", "request")
 
-        try:
-            if modifications:
-                self._apply_modifications(flow, modifications)
-        except Exception as exc:
-            logger.warning(
-                "Invalid modifications for intercepted item %s: %s", item_id, exc
+        if modifications:
+            if direction == "response" and flow.response is not None:
+                if "status" in modifications and modifications["status"] is not None:
+                    flow.response.status_code = int(modifications["status"])
+                if "headers" in modifications and isinstance(modifications["headers"], dict):
+                    flow.response.headers.clear()
+                    for k, v in modifications["headers"].items():
+                        flow.response.headers[k] = str(v)
+                if "body" in modifications:
+                    body_bytes = modifications["body"]
+                    if isinstance(body_bytes, str):
+                        body_bytes = body_bytes.encode("utf-8")
+                    flow.response.content = body_bytes
+            else:
+                if "method" in modifications:
+                    flow.request.method = modifications["method"]
+                if "url" in modifications:
+                    flow.request.url = modifications["url"]
+                if "headers" in modifications and isinstance(modifications["headers"], dict):
+                    flow.request.headers.clear()
+                    for k, v in modifications["headers"].items():
+                        flow.request.headers[k] = str(v)
+                if "body" in modifications:
+                    body_bytes = modifications["body"]
+                    if isinstance(body_bytes, str):
+                        body_bytes = body_bytes.encode("utf-8")
+                    flow.request.content = body_bytes
+
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(
+                select(InterceptedItem).where(InterceptedItem.id == uuid.UUID(item_id))
             )
-            # Fail closed: the flow must never hang because a URL/header was
-            # invalid. Killing it is safer than forwarding unreviewed changes.
-            self._release_flow(flow, kill=True)
-            await self._mark_status(item_id, "failed", "dropped")
-            await self._publish_event({
-                "type": "interceptor.item.failed",
-                "item_id": item_id,
-                "reason": "invalid_modifications",
-            })
-            raise InvalidModificationError(
-                "Invalid modifications; the flow was dropped"
-            ) from exc
+            item = result.scalar_one_or_none()
+            if item:
+                if modifications:
+                    item.modified_method = modifications.get("method")
+                    item.modified_url = modifications.get("url")
+                    item.modified_status = modifications.get("status")
+                    item.modified_headers = modifications.get("headers")
+                    item.modified_body = modifications.get("body")
+                item.status = "forwarded"
+                item.action = "forwarded"
+                await db.commit()
 
-        # Release before the database update: a slow/failed DB must not keep the
-        # target connection hanging.
-        self._release_flow(flow, kill=False)
-        await self._mark_status(item_id, "forwarded", "forwarded", modifications)
-        await self._publish_event({
+        with self._lock:
+            self.paused_items.pop(item_id, None)
+
+        if self._mitmproxy_loop:
+            self._mitmproxy_loop.call_soon_threadsafe(flow.resume)
+
+        await self.event_bus.publish({
+            "type": "interceptor.item.forwarded",
+            "item_id": item_id,
+        })
+
+    def _inject_ws_message(self, flow, from_client: bool, content: bytes) -> None:
+        """Send a replacement WebSocket message on the live connection.
+
+        Called from the FastAPI thread, so the mitmproxy command is scheduled
+        on the proxy loop. ``inject.websocket`` appends a real message and the
+        WS layer relays it to the destination peer.
+        """
+
+        def deliver() -> None:
+            from mitmproxy import ctx
+
+            if flow.websocket is None or flow.websocket.timestamp_end is not None:
+                raise ValueError("WebSocket is already closed")
+            ctx.master.commands.call("inject.websocket", flow, from_client, content)
+
+        if self._mitmproxy_loop is None:
+            deliver()
+            return
+        done = threading.Event()
+        errors: list[Exception] = []
+
+        def deliver_on_loop() -> None:
+            try:
+                deliver()
+            except Exception as exc:  # noqa: BLE001 — re-raised in the caller
+                errors.append(exc)
+            finally:
+                done.set()
+
+        self._mitmproxy_loop.call_soon_threadsafe(deliver_on_loop)
+        if not done.wait(timeout=10):
+            raise TimeoutError("Timed out injecting WebSocket frame")
+        if errors:
+            raise errors[0]
+
+    async def _forward_ws_item(self, item_id: str, item: dict, modifications: dict | None) -> None:
+        flow = item["flow"]
+        content = item.get("content", b"")
+        try:
+            if modifications and modifications.get("body") is not None:
+                raw = modifications["body"]
+                if item.get("is_binary"):
+                    # The UI edits binary frames as hex; reject malformed input
+                    # instead of forwarding a half-decoded frame.
+                    content = raw if isinstance(raw, bytes) else bytes.fromhex(str(raw).strip())
+                else:
+                    content = raw if isinstance(raw, bytes) else str(raw).encode("utf-8")
+        except ValueError as exc:
+            # Put the item back so the operator can correct the hex.
+            with self._lock:
+                self._paused_ws[item_id] = item
+            raise ValueError(f"Invalid payload: {exc}") from exc
+
+        timer = item.get("timer")
+        if timer:
+            timer.cancel()
+        with self._lock:
+            self.paused_items.pop(item_id, None)
+        try:
+            self._inject_ws_message(flow, item.get("from_client", True), content)
+        except Exception as exc:
+            # Keep the item so the operator can retry while the socket lives.
+            with self._lock:
+                self._paused_ws[item_id] = item
+                self.paused_items[item_id] = self.paused_items.get(item_id) or {
+                    "id": item_id,
+                    "kind": "websocket",
+                    "direction": item.get("direction", "ws_sent"),
+                    "status": "paused",
+                    "url": flow.request.pretty_url,
+                    "body": item.get("content", b"").decode("utf-8", errors="replace"),
+                    "payload": item.get("content", b"").decode("utf-8", errors="replace"),
+                    "is_binary": bool(item.get("is_binary")),
+                    "body_encoding": "hex" if item.get("is_binary") else "text",
+                }
+            raise ValueError(f"Could not forward WebSocket frame: {exc}") from exc
+        self._publish_threadsafe({
             "type": "interceptor.item.forwarded",
             "item_id": item_id,
         })
 
     async def drop_item(self, item_id: str):
         """Kill a paused flow without forwarding it."""
-        flow, _item_info = self._claim_item(item_id)
-        if flow is None:
+        with self._lock:
+            ws_item = self._paused_ws.pop(item_id, None)
+        if ws_item is not None:
+            timer = ws_item.get("timer")
+            if timer:
+                timer.cancel()
+            # The original frame was already dropped when the pause started;
+            # discarding the paused item simply withholds the replacement.
+            with self._lock:
+                self.paused_items.pop(item_id, None)
+            self._publish_threadsafe({
+                "type": "interceptor.item.dropped",
+                "item_id": item_id,
+            })
+            return
+
+        with self._lock:
+            flow = self._paused_flows.pop(item_id, None)
+
+        if not flow:
             raise ValueError("Item not found or already handled")
 
-        # Release before the database update for the same reason as forward.
-        self._release_flow(flow, kill=True)
-        await self._mark_status(item_id, "dropped", "dropped")
-        await self._publish_event({
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(
+                select(InterceptedItem).where(InterceptedItem.id == uuid.UUID(item_id))
+            )
+            item = result.scalar_one_or_none()
+            if item:
+                item.status = "dropped"
+                item.action = "dropped"
+                await db.commit()
+
+        with self._lock:
+            self.paused_items.pop(item_id, None)
+
+        if self._mitmproxy_loop:
+            self._mitmproxy_loop.call_soon_threadsafe(flow.kill)
+
+        await self.event_bus.publish({
             "type": "interceptor.item.dropped",
             "item_id": item_id,
         })
 
-    def _release_all_paused(self):
-        """Resume every paused flow (used when interception is explicitly disabled)."""
+    async def forward_all(self, modifications: dict | None = None) -> int:
+        """Forward every paused item; returns how many were released."""
         with self._lock:
-            flows = list(self._paused_flows.items())
-            timers = list(self._expiry_timers.values())
-            self._paused_flows.clear()
-            self.paused_items.clear()
-            self._expiry_timers.clear()
-        for timer in timers:
-            timer.cancel()
-        for item_id, flow in flows:
-            self._release_flow(flow, kill=False)
-            self._schedule_async(self._mark_status(item_id, "released", "released"))
-            self._schedule_async(self._publish_event({
-                "type": "interceptor.item.released",
-                "item_id": item_id,
-                "reason": "interception_disabled",
-            }))
+            ids = list(self._paused_flows.keys()) + list(self._paused_ws.keys())
+        forwarded = 0
+        for item_id in ids:
+            try:
+                await self.forward_item(item_id, modifications)
+                forwarded += 1
+            except ValueError:
+                continue
+        return forwarded
+
+    async def drop_all(self) -> int:
+        """Drop every paused item; returns how many were released."""
+        with self._lock:
+            ids = list(self._paused_flows.keys()) + list(self._paused_ws.keys())
+        dropped = 0
+        for item_id in ids:
+            try:
+                await self.drop_item(item_id)
+                dropped += 1
+            except ValueError:
+                continue
+        return dropped
 
     def pause_intercept(self):
-        """Stop intercepting new flows and release every flow already paused."""
+        """Temporarily stop intercepting new flows."""
         self.enabled = False
-        self._release_all_paused()
 
     def resume_intercept(self):
         """Resume intercepting new flows."""
@@ -587,15 +682,4 @@ class InterceptorEngine:
     def get_paused(self) -> list[dict]:
         """Return a snapshot of all currently paused items."""
         with self._lock:
-            return [dict(item) for item in self.paused_items.values()]
-
-    def get_status(self) -> dict:
-        """Return operator-facing status including the pause safeguards."""
-        with self._lock:
-            paused_count = len(self._paused_flows)
-        return {
-            "enabled": self.enabled,
-            "paused_count": paused_count,
-            "max_paused": self.max_paused_flows,
-            "pause_ttl_seconds": self.pause_ttl_seconds,
-        }
+            return list(self.paused_items.values())

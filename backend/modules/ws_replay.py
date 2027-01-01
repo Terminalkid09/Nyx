@@ -1,4 +1,4 @@
-"""§11.7 — replay and fuzz captured WebSocket frames.
+"""Replay and fuzz captured WebSocket frames.
 
 The caller supplies a ws(s) URL, headers and a bounded list of text frames.
 Every frame is sent in order; replies are collected until the read timeout.
@@ -21,7 +21,7 @@ MAX_TOTAL_CHARS = 512 * 1024
 MAX_REPLIES = 100
 
 # websockets renamed extra_headers -> additional_headers and added the proxy
-# argument in newer releases; CI still runs Python 3.10 with the older API.
+# argument in newer releases; CI still runs older Python/websockets builds.
 _CONNECT_PARAMS = inspect.signature(websockets.connect).parameters
 
 
@@ -88,7 +88,9 @@ async def replay_frames(
                 await asyncio.sleep(max(0, delay_ms) / 1000)
                 try:
                     while len(replies) < MAX_REPLIES:
-                        replies.append(await asyncio.wait_for(socket.recv(), timeout=read_timeout))
+                        replies.append(
+                            await asyncio.wait_for(socket.recv(), timeout=read_timeout)
+                        )
                 except asyncio.TimeoutError:
                     pass
     except asyncio.TimeoutError:

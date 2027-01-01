@@ -3,7 +3,7 @@ import asyncio
 import logging
 import threading
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -48,8 +48,14 @@ class StatsCollector:
 
     def __init__(self, window_seconds: float = 1.0):
         self.window_seconds = window_seconds
-        self._packet_times: list[float] = []
-        self._packet_sizes: list[int] = []
+        # Deques, not lists: the old code did ``list.pop(0)`` once per expired
+        # sample, which is O(n) per packet and dominated the capture thread on
+        # a busy interface. ``popleft()`` is O(1), and the running byte total
+        # makes get_stats() O(1) instead of re-summing the whole window every
+        # second.
+        self._packet_times: deque[float] = deque()
+        self._packet_sizes: deque[int] = deque()
+        self._window_bytes = 0
         # The capture loop runs in a background thread while get_stats() is
         # called from the asyncio event loop, so both mutating paths must
         # share a lock (threading.Lock works in both sync and async contexts;
@@ -67,6 +73,7 @@ class StatsCollector:
         with self._lock:
             self._packet_times.append(now)
             self._packet_sizes.append(size)
+            self._window_bytes += size
             self._stats.packets_total += 1
             self._stats.bytes_total += size
             self._protocol_counters[protocol] += 1
@@ -78,8 +85,8 @@ class StatsCollector:
     def _cleanup_old(self, now: float):
         cutoff = now - self.window_seconds
         while self._packet_times and self._packet_times[0] < cutoff:
-            self._packet_times.pop(0)
-            self._packet_sizes.pop(0)
+            self._packet_times.popleft()
+            self._window_bytes -= self._packet_sizes.popleft()
 
     def get_stats(self, tcp_streams: int = 0, udp_flows: int = 0) -> NetworkStats:
         """Compute current statistics."""
@@ -94,7 +101,7 @@ class StatsCollector:
                     window = actual_window
 
             self._stats.pps = len(self._packet_times) / window if window > 0 else 0
-            self._stats.bps = sum(self._packet_sizes) / window if window > 0 else 0
+            self._stats.bps = self._window_bytes / window if window > 0 else 0
             self._stats.active_flows = tcp_streams + udp_flows
             self._stats.tcp_streams = tcp_streams
             self._stats.udp_flows = udp_flows
@@ -109,6 +116,7 @@ class StatsCollector:
         with self._lock:
             self._packet_times.clear()
             self._packet_sizes.clear()
+            self._window_bytes = 0
             self._protocol_counters.clear()
             self._port_counters.clear()
             self._stats = NetworkStats()

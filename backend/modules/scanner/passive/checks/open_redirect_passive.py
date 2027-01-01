@@ -14,7 +14,10 @@ class OpenRedirectPassiveCheck(BaseCheck):
             location = headers.get("location", "") or headers.get("Location", "")
             if location and location.startswith("http"):
                 parsed = urlparse(location)
-                request_host = (request_data.get("host") or "").lower()
+                request_host = (
+                    urlparse(str(event.get("url", ""))).netloc.lower()
+                    or (request_data.get("host") or "").lower()
+                )
                 if parsed.netloc and parsed.netloc.lower() != request_host:
                     results.append(CheckResult(
                         triggered=True,

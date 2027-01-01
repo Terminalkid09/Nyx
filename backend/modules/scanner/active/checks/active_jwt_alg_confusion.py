@@ -25,7 +25,6 @@ class ActiveJwtAlgConfusionCheck(BaseCheck):
                         resp = await client.request(**modified)
                         if resp.status_code in (200, 302, 303):
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="critical",
                                 title=f"JWT Algorithm Confusion ({alg})",
@@ -33,6 +32,7 @@ class ActiveJwtAlgConfusionCheck(BaseCheck):
                                 evidence=f"Payload: {jwt}\nStatus: {resp.status_code}",
                                 remediation="Enforce algorithm whitelist. Reject 'none' algorithm. Verify signature with correct key.",
                                 cwe="CWE-347",
+                                param=param,
                             ))
                     except Exception:
                         continue

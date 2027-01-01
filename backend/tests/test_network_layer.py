@@ -437,7 +437,7 @@ class TestQUICDecoder:
         """QUIC v2 uses a different version number but must decode as a long
         header (initial packet type, dcid/scid extracted)."""
         # first byte: long header (0x80) | initial packet type (0x00)
-        pkt = b"\x80" + struct.pack(">I", 0x00000002) + b"\x08\x08" + b"A" * 8 + b"B" * 8
+        pkt = b"\x80" + struct.pack(">I", 0x00000002) + b"\x08" + b"A" * 8 + b"\x08" + b"B" * 8
 
         flow = UDPFlow(five_tuple=FiveTuple("10.0.0.1", "1.1.1.1", 10000, 443, 17))
         flow.packets.append(UDPPacket(payload=pkt, timestamp=datetime.now(), length=len(pkt)))
@@ -454,7 +454,7 @@ class TestQUICDecoder:
 
     def test_long_header_handshake_packet_type(self):
         """0x20 packet type (first byte 0xA0) decodes as 'handshake'."""
-        pkt = b"\xa0" + struct.pack(">I", 1) + b"\x01\x01" + b"C" + b"D"
+        pkt = b"\xa0" + struct.pack(">I", 1) + b"\x01" + b"C" + b"\x01" + b"D"
         flow = UDPFlow(five_tuple=FiveTuple("10.0.0.1", "1.1.1.1", 10000, 443, 17))
         flow.packets.append(UDPPacket(payload=pkt, timestamp=datetime.now(), length=len(pkt)))
 
@@ -474,7 +474,7 @@ class TestQUICDecoder:
 
     def test_long_header_0rtt_packet_type(self):
         """0x10 packet type (first byte 0x90) decodes as 0rtt."""
-        pkt = b"\x90" + struct.pack(">I", 1) + b"\x01\x01" + b"C" + b"D"
+        pkt = b"\x90" + struct.pack(">I", 1) + b"\x01" + b"C" + b"\x01" + b"D"
         data = QUICDecoder()._parse_long_header(pkt)
         assert data["packet_type"] == "0rtt"
 
@@ -493,7 +493,7 @@ class TestQUICDecoder:
     @staticmethod
     def _long_initial(dcid: bytes) -> bytes:
         # long header | v1 | initial | dcil=8, scil=0 | dcid
-        return b"\xc0" + struct.pack(">I", 1) + b"\x08\x00" + dcid
+        return b"\xc0" + struct.pack(">I", 1) + b"\x08" + dcid + b"\x00"
 
     def test_aggregate_groups_by_dcid(self):
         """Two long-header DCIDs in one flow -> two aggregated summary frames."""
@@ -728,6 +728,36 @@ class TestStats:
         d = stats.to_dict()
         assert d["pps"] == 0.0
         assert d["active_flows"] == 0
+
+    def test_window_prunes_expired_samples_and_keeps_bytes_consistent(self):
+        """The sliding window must drop stale samples without corrupting the
+        byte total, and the running byte counter must match what is left.
+
+        Regression guard for the O(n)-per-packet ``list.pop(0)`` path: the
+        implementation now uses deques plus a running total, so an expiring
+        sample must subtract its own size and nothing else.
+        """
+        import time
+
+        collector = StatsCollector(window_seconds=0.05)
+        for size in (100, 200):
+            collector.record_packet(
+                RawPacket(timestamp=datetime.now(), raw_bytes=b"x" * size, interface="eth0")
+            )
+        time.sleep(0.08)
+        collector.record_packet(
+            RawPacket(timestamp=datetime.now(), raw_bytes=b"x" * 300, interface="eth0")
+        )
+
+        stats = collector.get_stats()
+        # Counters are cumulative for the capture, the window only drives rates.
+        assert stats.packets_total == 3
+        assert stats.bytes_total == 600
+        assert stats.pps == pytest.approx(20.0, rel=0.5)
+        assert stats.bps == pytest.approx(6000.0, rel=0.5)
+        # Only the fresh 300-byte sample survives the 50 ms window.
+        assert collector._window_bytes == 300
+        assert len(collector._packet_times) == len(collector._packet_sizes) == 1
 
     def test_record_packet_thread_safety(self):
         """The capture thread records while the event loop reads — the shared
@@ -1289,7 +1319,7 @@ class TestNetworkEngine:
             )
 
         dcid = bytes(range(8))
-        initial = b"\xc0" + struct.pack(">I", 1) + b"\x08\x00" + dcid
+        initial = b"\xc0" + struct.pack(">I", 1) + b"\x08" + dcid + b"\x00"
         short = b"\x43\x01\x02\x03"
 
         asyncio.run(engine._handle_packet(quic_pkt(initial)))

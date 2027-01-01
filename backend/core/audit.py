@@ -173,30 +173,23 @@ def flush_audit_sync() -> int:
         return 0
 
     try:
-        # Resolved once by core.config, so the emergency flush always writes
-        # to the same file as the async engine (never a CWD-relative path).
-        path = settings.sqlite_path
-        if path is None:
-            logger.warning(
-                "Audit trail emergency flush skipped: DATABASE_URL is not a "
-                "file-backed SQLite database"
-            )
+        db_path = settings.sqlite_path
+        if db_path is None:
             return 0
-        if not path.exists():
-            logger.warning(
-                "Audit trail emergency flush skipped: database file %s does not exist",
-                path,
-            )
-            return 0
-        conn = sqlite3.connect(str(path), timeout=5)
+        conn = sqlite3.connect(str(db_path), timeout=5)
         try:
             now = datetime.now(timezone.utc).isoformat()
             for entry in drained:
+                ts_value = entry.get("ts") or now
+                # sqlite3 removed the implicit datetime adapter in 3.12; pass
+                # ISO text so nothing relies on the deprecated default.
+                if isinstance(ts_value, datetime):
+                    ts_value = ts_value.isoformat()
                 conn.execute(
                     "INSERT INTO audit_trail (ts, actor, action, target, result, detail) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (
-                        entry.get("ts") or now,
+                        ts_value,
                         entry.get("actor") or "nyx-operator",
                         entry.get("action", ""),
                         entry.get("target"),

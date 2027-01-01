@@ -1,0 +1,9 @@
+# Optional TLS/HTTP2 impersonation backend.
+#
+# Install on top of requirements.txt:
+#   pip install -r requirements.txt -r requirements-stealth.txt
+#
+# curl_cffi is MIT licensed, supports Python 3.10+, and ships binary wheels.
+# Nyx imports it lazily: without this file the executor falls back to httpx and
+# the UI reports impersonation as unavailable.
+curl_cffi>=0.17.0,<0.18.0

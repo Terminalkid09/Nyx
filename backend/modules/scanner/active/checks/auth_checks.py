@@ -59,7 +59,6 @@ class ActiveAuthIdorCheck(BaseCheck):
                         body = resp.text.lower()
                         if test_id in body and resp.status_code == 200:
                             results.append(CheckResult(
-                                param=param,
                                 triggered=True,
                                 severity="high",
                                 title="Insecure Direct Object Reference (IDOR)",
@@ -67,6 +66,7 @@ class ActiveAuthIdorCheck(BaseCheck):
                                 evidence=f"Param: {param}, Value: {test_id}, Status: {resp.status_code}",
                                 remediation="Implement proper access control checks for every object reference.",
                                 cwe="CWE-639",
+                                param=param,
                             ))
                             break
                     except Exception:

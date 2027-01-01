@@ -2,11 +2,14 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Lightbulb, RefreshCw, X, ChevronRight, Bug, Zap, Shield, Search, FolderOpen, Globe } from 'lucide-react'
 import { apiClient } from '../../api/client'
+import { EmptyState } from '../ui/EmptyState'
 
 interface Recommendation {
   id: string; rule_id: string; label: string; description: string
+  why?: string; confidence?: number; limits?: string
+  prefill?: { url?: string; param?: string; location?: string; cwe?: string; request_id?: string }
   module: string; icon: string; priority: number
-  finding: { id: string; cwe: string; severity: string; title: string; module: string }
+  finding: { id: string; cwe: string; severity: string; title: string; module: string; url?: string; param?: string }
   created_at: string; dismissed: boolean; executed: boolean
 }
 
@@ -89,11 +92,12 @@ export function Recommendations() {
       {loading ? (
         <div className="text-center py-12 text-gray-500">Loading recommendations...</div>
       ) : recs.length === 0 ? (
-        <div className="text-center py-16">
-          <Lightbulb className="w-12 h-12 text-gray-700 mx-auto mb-3" />
-          <p className="text-gray-500 text-sm">No active recommendations.</p>
-          <p className="text-gray-600 text-xs mt-1">Findings from scans will generate actionable recommendations here.</p>
-        </div>
+        <EmptyState
+          icon={Lightbulb}
+          title="No active recommendations"
+          description="Recommendations are generated from confirmed findings, not from an empty dashboard. Each card explains why it exists, how confident the rule is and what it will pre-fill when you open it."
+          hint="Run a passive or active scan first. Dismissed and already-executed items are intentionally hidden; reload after a new finding appears."
+        />
       ) : (
         <div className="space-y-6">
           {stats.by_module && Object.keys(stats.by_module).length > 0 && (
@@ -131,6 +135,9 @@ export function Recommendations() {
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-medium text-gray-200">{rec.label}</div>
                         <div className="text-xs text-gray-500">{rec.description}</div>
+                        {rec.why && (
+                          <p className="text-[10px] text-gray-500 mt-1 leading-4">{rec.why}</p>
+                        )}
                         <div className="flex items-center gap-2 mt-1">
                           <span className={`text-[10px] font-mono px-1 py-0.5 rounded border ${SEV_COLORS[rec.finding.severity] || 'text-gray-500 bg-gray-800 border-gray-700'}`}>
                             {rec.finding.severity}
@@ -139,12 +146,28 @@ export function Recommendations() {
                           {rec.finding.cwe && (
                             <span className="text-[10px] text-gray-600 font-mono">{rec.finding.cwe}</span>
                           )}
+                          {typeof rec.confidence === 'number' && (
+                            <span className="text-[10px] text-cyan-500" title={rec.limits || undefined}>
+                              {Math.round(rec.confidence * 100)}% confidence
+                            </span>
+                          )}
+                          {rec.limits && (
+                            <span className="text-[10px] text-gray-600" title={rec.limits}>
+                              limits
+                            </span>
+                          )}
                         </div>
+                        {(rec.prefill?.url || rec.finding.url) && (
+                          <div className="text-[10px] text-purple-400/80 font-mono truncate mt-1">
+                            prefill: {rec.prefill?.param || rec.finding.param ? `${rec.prefill?.param || rec.finding.param} = ` : ''}
+                            {rec.prefill?.url || rec.finding.url}
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button onClick={() => execute(rec)}
                           className="p-1.5 rounded text-amber-400 hover:text-amber-300 hover:bg-amber-900/30 transition-colors"
-                          title="Execute">
+                          title={`${rec.label} — opens the tool with URL and parameter pre-filled`}>
                           <ChevronRight className="w-4 h-4" />
                         </button>
                         <button onClick={() => dismiss(rec.id)}

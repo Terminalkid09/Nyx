@@ -21,7 +21,6 @@ class ActiveXpathCookiesCheck(BaseCheck):
                         for pattern, desc in ERROR_PATTERNS:
                             if re.search(pattern, resp.text, re.IGNORECASE):
                                 results.append(CheckResult(
-                                    param=param,
                                     triggered=True,
                                     severity="high",
                                     title="XPath Injection in Cookies",
@@ -29,11 +28,11 @@ class ActiveXpathCookiesCheck(BaseCheck):
                                     evidence=f"Payload: {payload}\nResponse snippet: {resp.text[:300]}",
                                     remediation="Use parameterised XPath. Validate and sanitize all cookie input. Encode special characters.",
                                     cwe="CWE-643",
+                                    param=param,
                                 ))
                                 break
                     except httpx.TimeoutException:
                         results.append(CheckResult(
-                            param=param,
                             triggered=True,
                             severity="high",
                             title="XPath Injection in Cookies (Timeout)",
@@ -41,6 +40,7 @@ class ActiveXpathCookiesCheck(BaseCheck):
                             evidence=f"Payload: {payload}",
                             remediation="Use parameterised XPath. Validate and sanitize all cookie input. Encode special characters.",
                             cwe="CWE-643",
+                            param=param,
                         ))
                     except Exception:
                         continue

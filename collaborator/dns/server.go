@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Terminalkid09/nyx/collaborator/config"
+	"github.com/Terminalkid09/nyx/collaborator/netutil"
 	"github.com/Terminalkid09/nyx/collaborator/storage"
 )
 
@@ -15,6 +16,7 @@ type Server struct {
 	config *config.Config
 	store  *storage.Store
 	domain string
+	port   int
 }
 
 func New(cfg *config.Config, store *storage.Store) *Server {
@@ -26,14 +28,20 @@ func New(cfg *config.Config, store *storage.Store) *Server {
 }
 
 func (s *Server) Start() error {
-	addr := fmt.Sprintf(":%d", s.config.DNSPort)
-	pc, err := net.ListenPacket("udp", addr)
+	// 5353 and 15353 are the useful fallbacks when 53 is taken by another
+	// resolver. Callbacks only work when the target can reach this port, so the
+	// caller must be told when the preferred one moved.
+	pc, port, err := netutil.UDP(s.config.DNSPort, 50, 5353, 15353)
 	if err != nil {
 		return fmt.Errorf("dns listen: %w", err)
 	}
 	defer pc.Close()
+	if port != s.config.DNSPort {
+		log.Printf("[dns] port %d busy; using %d (OOB callbacks must target this port)", s.config.DNSPort, port)
+	}
+	s.port = port
 
-	log.Printf("[dns] listening on %s (domain: %s)", addr, s.domain)
+	log.Printf("[dns] listening on :%d (domain: %s)", port, s.domain)
 
 	buf := make([]byte, 512)
 	for {
@@ -51,7 +59,21 @@ func (s *Server) Start() error {
 	}
 }
 
+// Port is the UDP port the DNS listener actually owns, after fallback.
+func (s *Server) Port() int {
+	return s.port
+}
+
 func (s *Server) handle(pc net.PacketConn, addr net.Addr, data []byte) {
+	// DNS is unauthenticated and reachable from the LAN by design. A malformed
+	// datagram must never take the OAST helper down with a panic; parseName
+	// bounds are checked below and this recover is the last line of defense.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			log.Printf("[dns] ignored malformed packet: %v", recovered)
+		}
+	}()
+
 	if len(data) < 12 {
 		return
 	}
@@ -64,13 +86,20 @@ func (s *Server) handle(pc net.PacketConn, addr net.Addr, data []byte) {
 	}
 
 	offset := 12
-	qname, _, err := parseName(data, offset)
+	qname, next, err := parseName(data, offset)
 	if err != nil {
 		return
 	}
 
+	// The question's QTYPE/QCLASS follow the variable-length QNAME. Reading
+	// at the fixed offset 12 made a 13-byte packet panic with an index out of
+	// range; trust parseName's returned offset and require both fields.
+	if next+4 > len(data) {
+		return
+	}
+
 	qnameStr := strings.ToLower(string(qname))
-	qtype := uint16(data[offset])<<8 | uint16(data[offset+1])
+	qtype := uint16(data[next])<<8 | uint16(data[next+1])
 
 	if !strings.HasSuffix(qnameStr, "."+s.domain) && qnameStr != s.domain {
 		s.respondNX(pc, addr, data, id)
