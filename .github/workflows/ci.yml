@@ -111,6 +111,67 @@ jobs:
           TEST_POSTGRES_URL: postgresql+asyncpg://nyx:nyx@localhost:5432/nyx_test
         run: python -m pytest backend/tests/test_postgres_retention.py -q --tb=short
 
+  backend-tests-postgres:
+    name: Backend Full Test Suite (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nyx
+          POSTGRES_PASSWORD: nyx
+          POSTGRES_DB: nyx_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nyx -d nyx_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Run the full backend suite on PostgreSQL
+        run: python -m pytest backend/tests -q --tb=short
+        env:
+          PYTHONPATH: backend
+          DATABASE_URL: postgresql+asyncpg://nyx:nyx@localhost:5432/nyx_test
+          NYX_DB_NULL_POOL: '1'
+
+  backend-python-matrix:
+    name: Backend Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    # 3.15 is a canary until every dependency and OS integration is verified.
+    continue-on-error: ${{ matrix.python-version == '3.15' }}
+    strategy:
+      fail-fast: false
+      # Every supported CPython release (Python 3.10–3.15).
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Python dependencies
+        run: python backend/scripts/install_deps.py
+
+      - name: Run backend test suite
+        run: python -m pytest backend/tests -q --tb=short
+        env:
+          PYTHONPATH: backend
+
   backend-live-capture:
     name: Backend Live Capture (#6)
     runs-on: ubuntu-latest
