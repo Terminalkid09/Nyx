@@ -100,6 +100,27 @@ For intercepting traffic from other devices:
 
 > **💡 Already-connected target?** A Wi-Fi toggle only renews the old lease directly with the router (Nyx never sees it). Ask the target to **"forget the network"** and rejoin, or wait for the automatic ARP fallback. During the DHCP phase Nyx also NAKs the target's renewals to force it back to DISCOVER.
 
+### Network and Sensors (passive capture)
+
+The **Network** page captures traffic on this host (or imports a PCAP/PCAPNG),
+decodes passive protocols and exports `.pcap`/`.pcapng`.
+
+The **Sensors** page (`/sensors`) extends passive capture to a second host or
+network segment:
+
+1. Under **Pair a sensor**, enter a name, one or more scope CIDRs (comma or
+   newline separated) and optional ports. Click **Create pairing code**.
+2. Copy the generated command and run the Go agent on the Linux host or
+   Raspberry Pi. The one-time code expires in 10 minutes.
+3. Paired sensors show **Online**/**Offline**, forwarding and drop counters,
+   and buffered packet/frame counts. Click **Inspect** to see **Packets**,
+   **Frames**, **QUIC** and **SMB** for that sensor.
+4. Click **Revoke**, then **Confirm revoke**, to invalidate the sensor token
+   and drop its buffered state.
+
+The page is passive-only: no active probes or scans run from it. See
+[`NYX_SENSOR.md`](NYX_SENSOR.md) for build steps and agent flags.
+
 ### View Captured Traffic
 
 Go to **Proxy** → all requests appear in real-time.

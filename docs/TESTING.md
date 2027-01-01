@@ -26,7 +26,7 @@
 `cd desktop && npm run e2e` is the real-shell functional suite: real Electron,
 real backend, real proxy and `desktop/demo/target_server.py`. The current suite
 has **28 checks** covering version/executor contracts, per-window token, signed
-RoE and scope fail-closed, all 41 sidebar routes, docked browser provenance,
+RoE and scope fail-closed, all 42 sidebar routes, docked browser provenance,
 WebSocket capture and edit, Repeater, History→Verifier, active
 scanner, Crawler (7 URLs/3 forms), Site Map directory
 discovery (3 paths), Attack Path (graph nodes and edges render; the first
@@ -42,8 +42,8 @@ because the host could not reach the internet. This proves feature wiring, not
 detection coverage.
 
 `cd desktop && NYX_SOAK_MINUTES=2 npm run soak` is a diagnostic. It cycles the
-same 41 routes as the E2E suite, probes the version, proxy capture, MITM,
-network, interceptor and active-scanner APIs at every sample, and records
+same 42 routes as the E2E suite, probes the version, proxy capture, MITM,
+network, sensors, interceptor and active-scanner APIs at every sample, and records
 backend RSS/CPU plus the Electron working set/CPU. The release gate is **6
 hours** (`NYX_SOAK_MINUTES=360`) and fails when any route or component API was
 not covered. A 72-hour run is optional. The last six-hour attempt was partial

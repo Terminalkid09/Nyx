@@ -10,7 +10,7 @@ import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 import { WifiOff, RefreshCw, AlertTriangle, Loader2 } from 'lucide-react'
 
 // Route-level code splitting: every page loads on demand so the initial
-// bundle stays small (the app has 41 routes).
+// bundle stays small (the app has 42 routes).
 function lazyNamed<T extends Record<string, unknown>>(
   loader: () => Promise<T>,
   name: keyof T,
@@ -65,6 +65,7 @@ const Verifier = lazyNamed(() => import('./components/Verifier/Verifier'), 'Veri
 const AbTest = lazyNamed(() => import('./components/AbTest/AbTest'), 'AbTest')
 const Importer = lazyNamed(() => import('./components/Importer/Importer'), 'Importer')
 const Network = lazyNamed(() => import('./components/Network/Network'), 'Network')
+const Sensors = lazyNamed(() => import('./components/Sensors/Sensors'), 'Sensors')
 const RemoteInterception = lazyNamed(() => import('./components/RemoteInterception/RemoteInterception'), 'RemoteInterception')
 
 function RouteFallback() {
@@ -183,6 +184,7 @@ export default function App() {
                 <Route path="/ab-test" element={<RouteErrorBoundary><AbTest /></RouteErrorBoundary>} />
                 <Route path="/import" element={<RouteErrorBoundary><Importer /></RouteErrorBoundary>} />
                 <Route path="/network" element={<RouteErrorBoundary><Network /></RouteErrorBoundary>} />
+                <Route path="/sensors" element={<RouteErrorBoundary><Sensors /></RouteErrorBoundary>} />
                 </Routes>
               </Suspense>
             </main>

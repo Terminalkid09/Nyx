@@ -134,7 +134,7 @@ skipped when testfire.net is unreachable. It covers:
 - version and executor capabilities;
 - the per-window child token (the boot token stays in the main process);
 - signed RoE creation, scope/exclusion rejection and live deactivation;
-- all 41 routes in the smoke map render without the error boundary (37
+- all 42 routes in the smoke map render without the error boundary (38
   sidebar entries plus the Workbench tools);
 - docked browser traffic is proxied and tagged `source=browser`;
 - WebSocket text/binary capture and frame pause/edit/forward;

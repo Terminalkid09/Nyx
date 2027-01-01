@@ -17,7 +17,7 @@ feature works in all three; features marked **desktop** need the Electron shell
 | Capture | Proxy, docked browser, Repeater/Intruder/Scanner in one history | §1, §2 |
 | Control | HTTP and WebSocket interception, Match & Replace, trace evidence | §4, §5 |
 | Testing | Passive + active scanner, Triage, Verifier, Auto Exploit, A/B | §6, §8 |
-| Network | HTTPS MITM, LAN capture, DNS/ARP/NDP spoofing, PCAP | §3 |
+| Network | HTTPS MITM, LAN capture, Nyx Sensor (F-05), DNS/ARP/NDP spoofing, PCAP | §3 |
 | Operations | Signed RoE, reports, scheduling, desktop tokens, CLI/API | §9–§12 |
 
 ## Contents
@@ -149,7 +149,7 @@ network path, so it has explicit safety rails and rollback.
 | QUIC handling | `drop` (default) or `allow` | `drop` forces the TCP/TLS fallback that can be intercepted; `allow` preserves HTTP/3. Passive capture decrypts QUIC Initial packets to show SNI/ALPN/TLS versions/HTTP/3 (v1/v2) while application data stays encrypted — see [`QUIC_VISIBILITY.md`](QUIC_VISIBILITY.md) |
 | CA portal | `http://<nyx-ip>:18081` install/remove pages and QR | Exempt from the API token so the target's browser can reach it |
 | Network page | Npcap/Scapy capture, TCP/UDP streams, IPv4/IPv6 LAN metadata (ARP, ICMP, ICMPv6/NDP/RA, DNS/mDNS/LLMNR, DHCP/DHCPv6, SMB, STP, IGMP, QUIC connections with SNI/ALPN/HTTP/3), opt-in protocol toggles + **LAN protocols** preset, client-side visual filter, PCAP export | Passive; it does not parse HTTP/TLS (mitmproxy owns those flows) or decrypt TLS/QUIC application data. STP BPDUs are L2-only and may be missing on Wi-Fi/non-bridged interfaces |
-| Remote sensor (Nyx Sensor) | Passive capture from another segment with a Go agent: pairing code, scope allowlist, store-and-forward | See [`NYX_SENSOR.md`](NYX_SENSOR.md). Linux live capture (`AF_PACKET`) or PCAP replay; frames reuse the same decoders on `/api/sensors/{id}/*`. No active probes, no TLS decryption; bearer token over HTTP (use a private network/VPN/TLS proxy) |
+| Remote sensor (Nyx Sensor) | Passive capture from another segment with a Go agent: pairing code, scope allowlist, store-and-forward, plus the **Sensors** page (`/sensors`) to pair, monitor, inspect packets/frames/QUIC/SMB and revoke agents | See [`NYX_SENSOR.md`](NYX_SENSOR.md). Linux live capture (`AF_PACKET`) or PCAP replay; frames reuse the same decoders on `/api/sensors/{id}/*`. No active probes, no TLS decryption; bearer token over HTTP (use a private network/VPN/TLS proxy) |
 
 The Windows app requests administrator rights because firewall, forwarding and
 WinDivert operations need them. Stopping MITM restores firewall rules, IP

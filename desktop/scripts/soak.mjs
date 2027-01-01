@@ -43,6 +43,7 @@ const componentProbes = [
   ['proxy capture', '/api/proxy/capture'],
   ['mitm', '/api/mitm/status'],
   ['network', '/api/network/status'],
+  ['sensors', '/api/sensors'],
   ['interceptor', '/api/interceptor/status'],
   ['active scanner queue', '/api/active-scanner/queue/active'],
 ]

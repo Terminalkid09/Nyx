@@ -55,7 +55,7 @@ exist.
   action bar and documentation are the only entry points.
 - Unit coverage: `navigation.test.ts`, `CommandPalette.test.tsx`,
   `Dashboard.test.tsx`, `shortcuts.test.ts`. The real-shell route smoke covers
-  all 41 routes in the E2E map.
+  all 42 routes in the E2E map.
 
 ## Verification and limits
 

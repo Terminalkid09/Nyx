@@ -84,6 +84,28 @@ the operator API key: a remote sensor cannot hold it. They authenticate
 themselves (single-use code, per-sensor token), and every failure returns
 `401`. Everything else keeps the normal API-key/session validation.
 
+## Controller UI
+
+The **Sensors** page (`/sensors`, sidebar group **TRAFFIC**) exposes the
+controller API from the desktop UI:
+
+- **Pair a sensor:** enter a name, scope CIDRs (one per line or comma
+  separated) and optional ports to create a one-time pairing code. The page
+  shows the code, its expiry, the bound scope and the `nyx-sensor` command.
+- **Paired sensors:** online/offline state, scope and ports, packet
+  accepted/received/dropped counters, buffered packets/frames, QUIC connection
+  count and last-seen time. The list refreshes every 5 seconds while the page
+  is visible; **Refresh sensors** reloads it immediately.
+- **Inspect:** per-sensor tabs for **Packets**, **Frames**, **QUIC** and
+  **SMB**, using `GET /api/sensors/{sensor_id}/packets`, `/frames`, `/quic` and
+  `/smb`.
+- **Revoke:** an inline two-step confirmation calls
+  `DELETE /api/sensors/{sensor_id}` and removes the sensor from the list.
+
+The page shows a passive-only notice: no active probes or scans run from the
+UI or the agent. Component coverage lives in
+`frontend/src/components/__tests__/Sensors.test.tsx`.
+
 ## Scope and RoE enforcement
 
 The same rule runs in the agent **before** a packet enters the batch/spool and
@@ -186,12 +208,16 @@ sudo setcap cap_net_raw+ep ./nyx-sensor
 - `backend/tests/test_sensor_e2e.py` — real Go binary against a real uvicorn
   controller: pairing, PCAP replay with one in-scope and one out-of-scope DNS
   query, filtering, decoded frames, persisted-token reuse.
+- `frontend/src/components/__tests__/Sensors.test.tsx` — Sensors page: pairing
+  form and validation, paired sensor list, packet/frame/QUIC/SMB detail tabs
+  and two-step revoke.
 - CI: the `Nyx Sensor (Go + Python E2E)` job runs `go test ./...`,
   `go vet ./...`, `gofmt` check and the end-to-end test.
 
 ## Limits
 
-- No active probe / scan command yet; the agent captures and forwards frames.
+- Passive only: no active probe / scan command yet; the agent and the Sensors
+  page capture, forward and inspect frames without sending traffic.
 - Live capture is Linux-only in this build (`AF_PACKET`); PCAP replay works on
   Windows/macOS/Linux. Windows/macOS live capture would need Npcap or a pcap
   library.

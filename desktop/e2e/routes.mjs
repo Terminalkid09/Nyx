@@ -18,6 +18,7 @@ export const routeSmoke = [
   ['/reporter', 'Reporter'],
   ['/sitemap', 'Site Map'],
   ['/network', 'Network'],
+  ['/sensors', 'Sensors'],
   ['/mitm', 'MITM'],
   ['/remote-interception', 'Remote Interception'],
   ['/interceptor', 'Interceptor'],

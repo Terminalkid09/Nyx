@@ -53,10 +53,11 @@ NYX_SOAK_MINUTES=360 npm run soak
 ```
 
 - [ ] 6-hour run on a dedicated Windows machine; report archived.
-- [ ] Every one of the 41 routes in `desktop/e2e/routes.mjs` was visited.
+- [ ] Every one of the 42 routes in `desktop/e2e/routes.mjs` was visited.
 - [ ] Every component API (`/api/version`, `/api/proxy/capture`,
-      `/api/mitm/status`, `/api/network/status`, `/api/interceptor/status`,
-      `/api/active-scanner/queue/active`) answered on every sample.
+      `/api/mitm/status`, `/api/network/status`, `/api/sensors`,
+      `/api/interceptor/status`, `/api/active-scanner/queue/active`) answered on
+      every sample.
 - [ ] No crash, no error boundary, `/health` stays `ok`.
 - [ ] RSS at hour 6 is below 1.25× the hour-1 baseline; investigate any larger
       growth before shipping.
@@ -65,9 +66,11 @@ NYX_SOAK_MINUTES=360 npm run soak
       Ubuntu after the clean install.
 
 Current state (14 Dec 2026): the 6-hour all-component gate is **not passed**.
-An 8-minute diagnostic on `40c5b13` covered **41/41 routes and 7/7 checks**
-(`/health` plus the six component APIs), but that proves the loop and the memory
-floor, not a six-hour stable run. The old seven-route soak is replaced, so a
+An 8-minute diagnostic on `40c5b13` covered **41/41 routes and 7/7 checks** at
+that revision (`/health` plus the six component APIs), but that proves the loop
+and the memory floor, not a six-hour stable run. The map now includes `/sensors`
+(42 routes) and the sensors API probe (8 checks), so the next full run must
+cover **42/42 routes and 8/8 checks**. The old seven-route soak is replaced, so a
 previous short report is not evidence for this gate. Do not mark it green from
 a shorter run. The AP radio path is outside this gate and needs real hardware;
 see [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md).
@@ -138,7 +141,7 @@ see [`WIFI_AP_JOIN.md`](WIFI_AP_JOIN.md).
 | CI | CI, Dependency audit and Packaging green on `40c5b13` (runs `49367669559`, `49367678362`, `49367678418`, `49367678393`) | Green on the integrated `dev` commit |
 | Windows clean VM | Passed GitHub clean-install job on `40c5b13` (run `49367678393`); the same tree also built locally and passed `packaging:check` plus the packaged backend health/version smoke | Pass the job |
 | Ubuntu clean VM | Passed GitHub clean-install job on `40c5b13` (run `49367678393`) | Pass the job |
-| 6h soak (all components) | **Not met.** The gate now requires every route and component API, so the old seven-route reports do not count. Only short diagnostics have run on this tree | 6h report with 41/41 routes and 6/6 component APIs |
+| 6h soak (all components) | **Not met.** The gate now requires every route and component API, so the old seven-route reports do not count. Only short diagnostics have run on this tree | 6h report with 42/42 routes and 7/7 component APIs |
 | UX testers | Not used by explicit decision; automated E2E and route walkthrough | Green E2E + documented live self-test |
 | Juice Shop | SQLi detected; XSS positive and negative controls in the harness | Repeat on the release commit |
 | OWASP Benchmark | Chunked full run on the PR #14 tree: 89.54%, FP 0, 1,267 TP, 148 FN; hybrid hash/crypto and unobservable SQLi/CMDi limits documented in `benchmarks/README.md` | Published TPR/FPR/score with limitations |

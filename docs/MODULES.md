@@ -595,6 +595,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/api/endpoints/scanJobs.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/scanPolicies.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/search.ts` | source file; see architecture/API contract |
+| `frontend/src/api/endpoints/sensors.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/sessionHandling.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/sessions.ts` | source file; see architecture/API contract |
 | `frontend/src/api/endpoints/settings.ts` | source file; see architecture/API contract |
@@ -663,6 +664,7 @@ Testing/coverage: [TESTING.md](TESTING.md), [NYX_TEST_MATRIX.md](NYX_TEST_MATRIX
 | `frontend/src/components/Reporter/Reporter.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/RoE/RulesOfEngagement.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/ScanJobs/ScanJobs.tsx` | source file; see architecture/API contract |
+| `frontend/src/components/Sensors/Sensors.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/ScanPolicies/ScanPolicies.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Scanner/ActiveScanner.tsx` | source file; see architecture/API contract |
 | `frontend/src/components/Scanner/CustomChecks.tsx` | source file; see architecture/API contract |

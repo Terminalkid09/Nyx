@@ -20,6 +20,7 @@ import {
   PauseCircle,
   Play,
   Radio,
+  RadioTower,
   Replace,
   ScrollText,
   Search,
@@ -59,6 +60,7 @@ export const navDescriptions: Record<string, string> = {
   '/organizer': 'Notes and finding organisation',
   '/sitemap': 'Discovered endpoints and application structure',
   '/network': 'Hosts, ports and LAN observations',
+  '/sensors': 'Paired passive capture agents and their decoded traffic',
   '/mitm': 'Transparent capture, spoofing and certificate delivery',
   '/remote-interception': 'Authorized beyond-the-LAN interception with WireGuard or OpenWrt',
   '/interceptor': 'Pause, edit, forward or drop HTTP and WebSocket messages',
@@ -108,6 +110,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { to: '/sitemap', label: 'Site Map', icon: Globe, badgeKey: null },
       { to: '/network', label: 'Network', icon: NetworkIcon, badgeKey: null },
+      { to: '/sensors', label: 'Sensors', icon: RadioTower, badgeKey: null },
       { to: '/mitm', label: 'MITM', icon: Wifi, badgeKey: null },
       { to: '/remote-interception', label: 'Remote Intercept', icon: Globe, badgeKey: null },
       { to: '/interceptor', label: 'Interceptor', icon: PauseCircle, badgeKey: null },

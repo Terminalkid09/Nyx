@@ -15,6 +15,14 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Added
 
+- **Sensors page (F-05 UI).** The `/sensors` screen creates one-time pairing
+  codes with scope CIDRs and optional ports, lists paired Nyx Sensor agents
+  with online state and forwarding/drop counters, inspects each sensor's
+  buffered packets, decoded frames, QUIC and SMB connections, and revokes
+  sensors after an inline confirmation. The page states the passive-only
+  boundary (no active probes or scans) and polls sensor state every 5 seconds.
+  Covered by component tests; the sidebar, command palette, tab bar, E2E route
+  map and soak route list include the new route.
 - **PCAPNG export.** `GET /api/network/export?format=pcapng` and the Network
   page's **Export .pcapng** link download buffered packets as PCAPNG. The
   default remains classic `.pcap`.

@@ -5,7 +5,8 @@ The network layer has three inputs that share one decode pipeline:
 - **live capture** — scapy `AsyncSniffer` on an interface (see `core/network/capture.py`);
 - **offline import** — a `.pcap`/`.pcapng` file replayed through the same engine;
 - **remote sensor** (F-05) — raw frames forwarded by a paired Go agent (see
-  [`NYX_SENSOR.md`](NYX_SENSOR.md) and `/api/sensors/*`).
+  [`NYX_SENSOR.md`](NYX_SENSOR.md) and `/api/sensors/*`; the **Sensors** page at
+  `/sensors` pairs, monitors, inspects and revokes agents).
 
 All produce the same `/api/network/packets`, `/frames`, `/streams` and `/quic`
 payloads (sensor data lives under `/api/sensors/{id}/packets|frames|quic`), so
@@ -168,3 +169,6 @@ backend tests check that each new filter is accepted by `CaptureStartRequest`.
   raw-body upload, offline banner, passive LAN protocol toggles, the LAN
   protocols preset, opt-in BPF composition and the client-side visual filter
   (no extra API calls).
+- `frontend/src/components/__tests__/Sensors.test.tsx` — Sensors page: pairing
+  form and validation, paired sensor list, packet/frame/QUIC/SMB detail tabs
+  and two-step revoke.
