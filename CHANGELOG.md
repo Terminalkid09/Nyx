@@ -181,6 +181,9 @@ All notable, user-visible changes to Nyx. Format follows
 
 ### Fixed
 
+- ZAP JSON imports report how many malformed messages were skipped in the API
+  response, the inventory warning list and the Import page instead of dropping
+  them silently.
 - **AP clients had no working route to the proxy or the internet.** The
   masquerade rule matched every interface except the uplink, so AP traffic
   left the uplink with a private source address that routers drop. TCP 80/443

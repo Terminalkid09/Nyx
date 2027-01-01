@@ -81,6 +81,11 @@ def test_malformed_message_is_skipped_not_fatal():
 
     assert len(document.endpoints) == 1
     assert document.endpoints[0].url == "http://ok.test/"
+    assert document.skipped == 2
+
+    result = zap.inventory(document)
+    assert result["skipped"] == 2
+    assert any(warning["code"] == "messages_skipped" for warning in result["warnings"])
 
 
 def test_object_shape_still_works():
@@ -125,6 +130,8 @@ def test_duplicate_requests_collapse_to_one_endpoint():
     document = zap.parse_document(text)
     assert len(document.endpoints) == 2
     assert document.item_count == 3
+    assert document.skipped == 0
+    assert zap.inventory(document)["skipped"] == 0
 
 
 def test_inventory_shape_matches_the_other_importers():
@@ -175,6 +182,28 @@ async def test_endpoint_imports_a_raw_zap_export():
     assert payload["endpoint_count"] == 1
     assert payload["endpoints"][0]["path"] == "/"
     assert payload["spec"]["version"] == "zap-json"
+
+
+@pytest.mark.asyncio
+async def test_endpoint_reports_skipped_malformed_messages():
+    body = json.dumps(
+        {
+            "messages": [
+                "not a message",
+                _raw_message("GET https://ok.test/ HTTP/1.1\r\n\r\n"),
+            ]
+        }
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/import/zap",
+            json={"document": body, "filename": "session.json"},
+        )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["item_count"] == 2
+    assert payload["skipped"] == 1
+    assert any(warning["code"] == "messages_skipped" for warning in payload["warnings"])
 
 
 @pytest.mark.asyncio

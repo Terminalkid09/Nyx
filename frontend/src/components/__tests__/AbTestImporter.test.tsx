@@ -92,6 +92,14 @@ vi.mock('../../api/endpoints/imports', () => ({
     filename: 'acme.xml',
     scope: undefined,
   }),
+  importZap: vi.fn().mockResolvedValue({
+    ...INVENTORY,
+    spec: { version: 'zap-json', title: 'acme', api_version: '' },
+    item_count: 4,
+    skipped: 3,
+    filename: 'acme.zap.json',
+    scope: undefined,
+  }),
 }))
 
 import { runAbTest } from '../../api/endpoints/abTest'
@@ -197,5 +205,18 @@ describe('Importer', () => {
       }),
     )
     expect(importOpenApi).not.toHaveBeenCalled()
+  })
+
+  it('reports skipped malformed messages from a ZAP export', async () => {
+    render(<Importer />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'ZAP JSON' }))
+    fireEvent.change(screen.getByPlaceholderText(/"messages"/), {
+      target: { value: '{"messages":["not a message"]}' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /import document/i }))
+
+    await screen.findByText(/ZAP export · 4 messages · 3 skipped/)
+    expect(screen.getByText(/acme.zap.json/)).toBeInTheDocument()
   })
 })

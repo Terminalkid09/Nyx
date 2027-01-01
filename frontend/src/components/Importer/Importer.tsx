@@ -249,7 +249,7 @@ export function Importer() {
                 {result.spec.version === 'burp-xml'
                   ? `Burp export${result.item_count ? ` · ${result.item_count} items` : ''}`
                   : result.spec.version === 'zap-json'
-                    ? `ZAP export${result.item_count ? ` · ${result.item_count} messages` : ''}`
+                    ? `ZAP export${result.item_count ? ` · ${result.item_count} messages` : ''}${result.skipped ? ` · ${result.skipped} skipped` : ''}`
                     : `OpenAPI ${result.spec.version} · API ${result.spec.api_version || '—'}`}
                 {result.filename ? ` · ${result.filename}` : ''}
               </div>

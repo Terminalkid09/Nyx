@@ -46,6 +46,7 @@ export interface OpenApiInventory {
   // Only present on Burp exports: how many <item> entries the file held before
   // deduplication by (method, path).
   item_count?: number
+  skipped?: number
   scope?: OpenApiScopeResult
 }
 

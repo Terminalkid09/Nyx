@@ -58,6 +58,7 @@ class ZapDocument:
     hosts: list[str]
     item_count: int
     truncated: bool
+    skipped: int
 
 
 def _split_http(text: str) -> tuple[str, dict[str, str], str]:
@@ -196,19 +197,21 @@ def parse_document(text: str, *, max_items: int = MAX_ITEMS) -> ZapDocument:
     seen: dict[tuple[str, str], ZapEndpoint] = {}
     hosts: list[str] = []
     truncated = False
+    skipped = 0
 
     for index, message in enumerate(messages):
         if index >= max_items:
             truncated = True
             break
         if not isinstance(message, dict):
+            skipped += 1
             continue
         try:
             parsed = _entry(message)
         except (ZapImportError, AttributeError, TypeError, ValueError):
-            # One malformed message is skipped; it must not abort the import.
             parsed = None
         if parsed is None:
+            skipped += 1
             continue
         method, url, status, mimetype = parsed
         split = urlsplit(url)
@@ -241,6 +244,7 @@ def parse_document(text: str, *, max_items: int = MAX_ITEMS) -> ZapDocument:
         hosts=hosts,
         item_count=len(messages),
         truncated=truncated,
+        skipped=skipped,
     )
 
 
@@ -258,6 +262,16 @@ def inventory(doc: ZapDocument, filename: str | None = None) -> dict:
                 "severity": "low",
                 "code": "items_truncated",
                 "message": f"Only the first {MAX_ITEMS} messages of {doc.item_count} were imported.",
+                "method": None,
+                "path": None,
+            }
+        )
+    if doc.skipped:
+        warnings.append(
+            {
+                "severity": "low",
+                "code": "messages_skipped",
+                "message": f"{doc.skipped} malformed message(s) were skipped.",
                 "method": None,
                 "path": None,
             }
@@ -284,4 +298,5 @@ def inventory(doc: ZapDocument, filename: str | None = None) -> dict:
         "warnings": warnings,
         "filename": Path(filename).name if filename else None,
         "item_count": doc.item_count,
+        "skipped": doc.skipped,
     }
