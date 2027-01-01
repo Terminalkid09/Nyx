@@ -363,7 +363,7 @@ async function main() {
     await app.page.getByText(/\d+ paths · \d+ hits/).first().waitFor({ timeout: 20_000 })
     await screenshot(app.page, path.join(artifacts, '07-sitemap.png'))
 
-    await app.page.getByRole('button', { name: 'Discover' }).click()
+    await app.page.getByRole('button', { name: 'Discover', exact: true }).click()
     await app.page.getByText('Directory discovery', { exact: false }).waitFor({ timeout: 10_000 })
     const catalog = await app.api('GET', '/api/wordlists/')
     const discoveryWordlist = catalog.items.find((item) => item.path.endsWith('content_discovery.txt'))
