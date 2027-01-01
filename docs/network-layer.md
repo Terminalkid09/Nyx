@@ -159,6 +159,9 @@ backend tests check that each new filter is accepted by `CaptureStartRequest`.
   coverage: ICMPv6/NDP/RA, IPv6 summary metadata and presets, STP BPDUs, IGMP
   v1/v2/v3, DNS service labels (mDNS/LLMNR), DHCPv6 metadata, SMB1/SMB2
   aggregation and the shared packet-summary service labels.
+- `backend/tests/test_decoder_fuzz.py` — Hypothesis property tests feed
+  arbitrary payloads to DNS/DHCP/DHCPv6/QUIC/SMB, packet-level decoders and
+  PCAP/PCAPNG readers; malformed input must never raise or break decoding.
 - `backend/tests/test_sensor_api.py` / `test_sensor_e2e.py` — Nyx Sensor
   pairing, scope, forwarding and shared decoder integration.
 - `frontend/src/components/__tests__/Network.test.tsx` — import button,

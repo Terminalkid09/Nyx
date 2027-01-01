@@ -228,6 +228,13 @@ All notable, user-visible changes to Nyx. Format follows
 - Trust-boundary detection tolerates a one-character server-side trim and
   probes both the value and the name of an input.
 
+### Security
+
+- **Decoder fuzzing.** Hypothesis property tests feed arbitrary payloads to the
+  DNS, DHCP, DHCPv6, QUIC and SMB decoders, the packet-level ARP/ICMP/ICMPv6/
+  STP/IGMP decoders and the PCAP/PCAPNG readers; malformed input must never
+  raise an unhandled error. The suite runs in the normal backend test job.
+
 ## [2.0.0] - 2026-12-10
 
 Release candidate. The version is final only after the clean-install, benchmark
